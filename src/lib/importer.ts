@@ -12,6 +12,7 @@
  *
  * Everything here is pure; src/ui/views/importView.ts reads the files and saves the plan.
  */
+import { keepSignExtent } from './untimedSigns';
 import { normalisePayment, withPrunedPaidBy } from './payment';
 import { uid } from './db';
 import { systemSource } from './listPolicy';
@@ -1619,7 +1620,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.areaState ? { areaState: l.areaState } : {}),
       // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
       // longer enforced. A pending row leaves them as they were.
-      ...(d.pending ? {} : { untimedControls: keepPaidBy(l.untimedControls ?? [], target.untimedControls ?? [], d.paymentColumns, payment) }),
+      ...(d.pending ? {} : { untimedControls: keepPaidBy(keepSignExtent(l.untimedControls ?? [], target.untimedControls ?? []), target.untimedControls ?? [], d.paymentColumns, payment) }),
       payment,
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : keepPaidBy(l.restrictions, target.restrictions, d.paymentColumns, payment),

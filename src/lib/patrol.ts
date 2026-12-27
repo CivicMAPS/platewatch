@@ -190,6 +190,8 @@ interface PatrolPlugin {
   start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; hotPlates:string[]; sos?:boolean; torch?:boolean; state?:string; regoCheck?:RegoCheck}):Promise<void>;
   /** The hot lists changed during the patrol. */
   setHotPlates(options:{plates:string[]}):Promise<void>;
+  /** The red sign in force on the kerb ("CLEARWAY · until 09:30"), shown under the top bar; empty hides it. */
+  setSign(options:{text:string}):Promise<void>;
   stop():Promise<void>;
   /** Pre-1.6.0 match beep; kept for older callers. */
   alert():Promise<void>;

@@ -13,6 +13,11 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
 
 ## Order of checks on a timed list
 
+0. **Red sign in force** on the whole kerb (Clearway, No Stopping, No Parking; owner 27/12/2026):
+   permits, tags and earlier dismissals neither exempt nor stop the check. Clearway and No Stopping:
+   the sign is shown and the sighting recorded, no timer. No Parking: a 2-minute timer for every
+   vehicle; a 621 or an official warning can be issued from 5 minutes. A disability permit on record
+   makes the time allowed to stop 5 minutes.
 1. **No restriction in force** and no running timing → *Not in force*; nothing recorded.
 2. **Alert dismissed earlier in this restriction period** (same list, same plate) → recorded
    as exempt ("Exempt · <reason>"), no timer.
@@ -24,6 +29,23 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
    restriction → recorded as exempt at once when it is valid and applies here outright; otherwise
    the *permit* pop-up.
 5. Timing as before: re-sighting (within allowance / overstay) or new sighting.
+
+## Visitor permits in a permit zone (owner 27/12/2026)
+
+A vehicle with no permit applying in a permit zone shows as *Permit unconfirmed*. When a visitor
+permit is displayed, the officer taps **Visitor permit displayed**, on the result or on the patrol
+camera's alert. The 728 flag is dismissed with the reason, the officer number and the time. The read is
+kept as recorded, no timer starts and the plate is not tagged. The same button is on the *Verify permit*
+sheet, when a permit is on record but does not clearly apply. The patrol camera does not alert for
+that vehicle in that zone again that day while the app stays open.
+
+### Permit valid here (field report 27/12/2026)
+
+A permit on record that the lists cannot settle used to offer only **Record unconfirmed**. The sheet now
+also offers **Permit valid here** when the permit has no usable dates on record, is a border permit of
+this kerb's area (`12B` in area 12), or has no council or type held. The scan is saved as a valid permit, with
+"confirmed by officer" in its reason. It is not offered for an expired permit, one that has not started,
+or a permit for another area or council.
 
 ## Disability & PX2 permit list (owner direction 09/12/2026)
 

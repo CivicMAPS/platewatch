@@ -23,6 +23,8 @@ Owner direction, 15 December 2026. Four times appear on an infringement. They ar
 
 The officer enters none of these times. The wizard shows time from and offence time as locked, and captures time to and issued at finalisation. The server re-derives time from, offence time and time to from the signed hand-off, and refuses a number whose record disagrees (`time_from`, `offence_time`, `time_to`).
 
+**621 (No Parking, owner 27/12/2026).** Time from is the first sighting. Offence time is time from plus the time allowed to stop (2 minutes, or the time on the sign). There is no time to. The notice cannot be finalised until 5 minutes after time from, or the sign's own time when that is longer; the server refuses an earlier one (`too_early`).
+
 Worked example, from the owner: a vehicle is marked at 12:00 in a 2-hour space, the 5-minute grace passes, and the officer finalises at 14:15. The notice then shows:
 - time from: 12:00;
 - offence time: 14:00;
@@ -70,7 +72,7 @@ The hand-off (contract 1.0 and 1.1) already carries everything needed: `times.fi
 
 ## Not covered yet
 
-- **Statutory, on-the-spot offences** (for example No Stopping): offence time = time from, with no time to. PlateWatch issues only 701 and 702. The EnforcementMAPS field form in CivicMaps applies this rule separately.
+- **Statutory, on-the-spot offences** (for example No Stopping): offence time = time from, with no time to. PlateWatch records Clearway and No Stopping sightings but does not issue them. The EnforcementMAPS field form in CivicMaps applies this rule separately.
 - **In-ground sensors**: the offence time would be the sensor's arrival time plus the limit. No sensor feed exists yet.
 - **Precision**: times are stored to the second and printed to the minute (date `dd/mm/yy`, time `hh:mm am`).
 - **Daylight saving**: an offence time worked out by adding the limit is written in the local time in force at that moment, so a 701 across the change prints the right clock time.

@@ -9,7 +9,7 @@ export type Fix = { lat: number; lng: number; accuracyM?: number | null };
 
 export type SetScan = {
   id: string; capturedAt: number; outcome: string; officerNumber: string | null; officerSource?: string | null; claimedOfficer?: string | null; location: Fix | null; hasThumb: boolean; hasEvidence: boolean;
-  warning?: { offenceCode?: string } | null; infringement?: { offenceCode: string | null; status?: string } | null;
+  redSign?: string | null; warning?: { offenceCode?: string } | null; infringement?: { offenceCode: string | null; status?: string } | null;
 };
 export type Restriction = { code: string; limitMinutes?: number | null; days?: number[]; startTime?: string; endTime?: string; allDay?: boolean; description?: string };
 export type Detail = {
@@ -119,7 +119,7 @@ export const imagePath = (kind: 'thumb' | 'original', id: string, branch?: strin
  * the result is the warning or the scan's own outcome (Codex P2 on #114).
  */
 export function resultOf(d: Pick<Detail, 'scan' | 'infringement'>): Tag {
-  return outcomeTag({ outcome: d.scan.outcome, infringement: d.infringement && d.infringement.status !== 'voided' ? d.infringement : null, warning: d.scan.warning });
+  return outcomeTag({ outcome: d.scan.outcome, redSign: d.scan.redSign, infringement: d.infringement && d.infringement.status !== 'voided' ? d.infringement : null, warning: d.scan.warning });
 }
 
 /**

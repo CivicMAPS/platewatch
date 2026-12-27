@@ -4,6 +4,7 @@
  *   PLATEWATCH_TEST_DATABASE_URL=postgres://platewatch:platewatch@localhost/platewatch_test npm test
  * `npm run test:server` fails if it is not set, so CI cannot pass it silently.
  */
+import { restrictionInForce } from '../src/lib/restriction';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -164,7 +165,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -620,6 +621,40 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await issue(h728, '701')).res).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
     // ...and a 701 / 702 hand-off cannot be issued as 728.
     expect((await issue(handoff702(), '728')).res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid' } });
+  });
+
+  it('621 under hand-off contract 1.3 (owner 27/12/2026): issued from 5 minutes, refused earlier, under 1.2, without the position check or as another code', async () => {
+    const np = timed({ id: list.id, restrictions: [], untimedControls: [{ control: 'no_parking', label: 'No Parking', days: [0, 1, 2, 3, 4, 5, 6], allDay: true, startTime: '00:00', endTime: '24:00', description: '', extent: 'whole' }] });
+    const instance = restrictionInForce(np, t(9, 0))!;
+    const o621 = newObservation({ id: 'o621', list: np, plate: 'QXS987', scanId: 's621a', at: t(9, 0), instance });
+    const firstScan = scan('s621a', t(9, 0), { observationId: 'o621' });
+    const handoffAt = (m: number) => {
+      const again = scan('s621', t(9, m), { observationId: 'o621', outcome: 'overstay', positionCheck: { answer: 'same', at: t(9, m) } });
+      const offer = offenceFor(o621, t(9, m)) ?? offenceFor(o621, t(9, 3))!;
+      return buildHandoff({ handoffId: crypto.randomUUID(), list: np, observation: o621, scan: again, firstScan, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(9, m) } });
+    };
+    const issue = async (handoff: InfringementHandoff, code: '701' | '702' | '621', at: number) => {
+      const { number, allocation } = await nextAllocation(t(9, 3));
+      commit(allocation);
+      const record = buildIssuedRecord({ number, handoff, values: { ...values('701'), offenceCode: code }, issuedAt: toLocalIso(at) });
+      const closing = await close(number, allocation.hash, record, at);
+      const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's621', allocation, closing, record } });
+      commit(closing);
+      return { number, res: res.json };
+    };
+    const h = handoffAt(3);
+    expect(h).toMatchObject({ schemaVersion: '1.3', offence: { suggestedCode: '621', basis: 'no_parking', limitMinutes: 2 } });
+    expect((await issue(h, '621', t(9, 4, 59))).res).toMatchObject({ status: 'rejected', rejection: { code: 'too_early' } });
+    // Not seen again after the 2 minutes: refused however late it is finalised.
+    expect((await issue(handoffAt(1), '621', t(9, 8))).res).toMatchObject({ status: 'rejected', rejection: { code: 'too_early' } });
+    const { positionCheck: _p, ...sighting } = h.sighting as Record<string, unknown>;
+    expect((await issue({ ...h, sighting } as InfringementHandoff, '621', t(9, 6))).res).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
+    expect((await issue({ ...h, schemaVersion: '1.2' } as InfringementHandoff, '621', t(9, 6))).res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
+    expect((await issue(h, '701', t(9, 6))).res).toMatchObject({ status: 'rejected' });
+    const ok = await issue(h, '621', t(9, 5));
+    expect(ok.res).toMatchObject({ status: 'issued' });
+    const row = (await db.query<{ offence_code: string; time_from: Date; offence_at: Date; time_to: Date | null }>('select offence_code, time_from, offence_at, time_to from infringements where number = $1', [ok.number])).rows[0]!;
+    expect([row.offence_code, row.time_from.getTime(), row.offence_at.getTime(), row.time_to]).toEqual(['621', t(9, 0), t(9, 2), null]);
   });
 
   it('permits added at the vehicle keep their details; a permit-displayed tag from a dismissal keeps none (owner 15/12/2026)', async () => {
@@ -1446,7 +1481,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('analytics split 702 by the derived internal classification; the console never shows "702e" as a code', async () => {
     const a = await call('GET', '/api/console/analytics/offences', { staff: sup });
     const codes = a.json.byCode as { offence_code: string; variant: string; n: number }[];
-    expect(codes.every((x) => ['701', '702', '728'].includes(x.offence_code))).toBe(true);
+    expect(codes.every((x) => ['701', '702', '728', '621'].includes(x.offence_code))).toBe(true);
     expect(codes.find((x) => x.offence_code === '702' && x.variant === 'no_payment')?.n).toBeGreaterThan(0);
   });
 

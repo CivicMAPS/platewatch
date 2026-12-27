@@ -6,8 +6,9 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { formatInfringementNumber, type InfringementHandoff } from '../lib/infringement';
-import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceAtFor, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
+import { evidenceCount, issueOpensFor, issueProblems, MIN_EVIDENCE_IMAGES, offenceAtFor, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
 import { offenceChipText, type OffenceCode } from '../lib/offence';
+import { formatCountdown } from '../lib/time';
 import type { WizardOutcome } from '../lib/backend';
 import type { CouncilWarning } from '../lib/councilFilter';
 import { councilName } from '../lib/listIndex';
@@ -59,10 +60,14 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
 
   return new Promise<WizardOutcome>((resolve) => {
     let closed = false;
+    let opening: ReturnType<typeof setTimeout> | undefined;
+    /** No Parking: how long until the notice can be issued (owner 27/12/2026). */
+    const lockedMs = () => Math.max(0, (issueOpensFor(h, v.offenceCode) ?? 0) - Date.now());
     const finish = (o: WizardOutcome) => {
       // Photos still being saved would miss the signed record: the controls wait for them (Codex review, PR 27).
       if (photoBusy) return;
       closed = true;
+      clearTimeout(opening);
       render(nothing, host);
       host.remove();
       for (const url of thumbs.values()) URL.revokeObjectURL(url);
@@ -178,7 +183,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             ${row('Offence time (locked)', html`<span class="font-plate" data-testid="wiz-offence-at">${stamp(offenceAt())}</span>`)}
             ${row(v.offenceCode === '701' ? 'Time to and issue time' : 'Issue time', 'captured when the notice is finalised')}
           </dl>
-          <p class="mt-1 text-sm text-neutral-700">Time from is when the vehicle was first seen. ${v.offenceCode === '701' ? 'Offence time is when the time allowance expired.' : 'Offence time is when payment expired or non-payment was observed.'}</p>`;
+          <p class="mt-1 text-sm text-neutral-700">Time from is when the vehicle was first seen. ${v.offenceCode === '621' ? 'Offence time is when the time allowed to stop ended.' : v.offenceCode === '701' ? 'Offence time is when the time allowance expired.' : 'Offence time is when payment expired or non-payment was observed.'}</p>`;
       if (step === 3)
         return html`<p class="field-label">How will the notice be served?</p>
           <div class="grid gap-2" role="group" aria-label="Service">${(['hand', 'affix', 'post'] as const).map(
@@ -210,7 +215,10 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
 
     const draw = () => {
       const last = step === STEPS.length - 1;
-      const canIssue = confirmed && problems().length === 0 && !photoBusy;
+      const locked = lockedMs();
+      const canIssue = confirmed && problems().length === 0 && !photoBusy && !locked;
+      clearTimeout(opening);
+      if (locked && last) opening = setTimeout(draw, 1000);
       render(
         html`<div class="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="wiz-title" data-testid="infringement-wizard">
           <section class="flex max-h-[94vh] w-full max-w-lg flex-col rounded-t-xl border border-neutral-200 bg-surface shadow-xl sm:rounded-xl">
@@ -225,7 +233,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
               <button type="button" class="btn-ghost" data-testid="wiz-cancel" ?disabled=${photoBusy} @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
               <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>
               ${last
-                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>Issue</button>`
+                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>${locked ? html`Issue opens in <span class="font-plate">${formatCountdown(locked)}</span>` : 'Issue'}</button>`
                 : html`<button type="button" class="btn-primary" data-testid="wiz-next" ?disabled=${photoBusy} @click=${() => { step += 1; draw(); }}>Next</button>`}
             </footer>
           </section>

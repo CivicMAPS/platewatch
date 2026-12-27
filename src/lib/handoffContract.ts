@@ -7,6 +7,8 @@
  * 1.2 (`…v1.2.schema.json`, owner 15/12/2026) is 1.1 plus offence 728 (permit zone, no valid
  * permit): the values listed in V1_2_ADDITIONS. Only a 728 hand-off uses them, so 701 and 702 stay
  * 1.1 and a host that has not adopted 1.2 loses nothing: a 728 is stopped before its wizard opens.
+ * 1.3 (`…v1.3.schema.json`, owner 27/12/2026) is 1.2 plus offence 621 (No Parking): the values
+ * listed in V1_3_ADDITIONS. Only a 621 hand-off uses them.
  *
  * A hand-off is labelled with the lowest version that describes it, so one that uses none of the
  * 1.1 fields still validates against a host that only knows 1.0. Hosts say which versions they
@@ -18,7 +20,7 @@
  * with `server/handoffContract.ts`.
  */
 
-export const HANDOFF_VERSIONS = ['1.0', '1.1', '1.2'] as const;
+export const HANDOFF_VERSIONS = ['1.0', '1.1', '1.2', '1.3'] as const;
 export type HandoffVersion = (typeof HANDOFF_VERSIONS)[number];
 
 /** Versions accepted by a host that does not declare any (CivicMaps embedded PlateWatch 1.0.0). */
@@ -59,8 +61,21 @@ export function v1_2FeaturesUsed(h: unknown): string[] {
   return V1_2_ADDITIONS.filter((a) => a.present(h)).map((a) => a.path);
 }
 
+/** What 1.3 adds to 1.2: offence 621 in No Parking (owner 27/12/2026). */
+export const V1_3_ADDITIONS: readonly { path: string; why: string; present(h: unknown): boolean }[] = [
+  { path: '/offence/suggestedCode=621', why: 'Stopped contrary to a no parking sign (Road Safety Road Rules 2017 r 168(1)).', present: (h) => obj(obj(h)?.offence)?.suggestedCode === '621' },
+  { path: '/offence/basis=no_parking', why: 'Still there after the time allowed to stop.', present: (h) => obj(obj(h)?.offence)?.basis === 'no_parking' },
+  { path: '/offence/spaceType=no_parking', why: 'No Parking was in force on the kerb.', present: (h) => obj(obj(h)?.offence)?.spaceType === 'no_parking' },
+];
+
+/** The 1.3 additions a hand-off uses (their paths). */
+export function v1_3FeaturesUsed(h: unknown): string[] {
+  return V1_3_ADDITIONS.filter((a) => a.present(h)).map((a) => a.path);
+}
+
 /** The lowest contract version that describes this hand-off. */
 export function minimumHandoffVersion(h: unknown): HandoffVersion {
+  if (v1_3FeaturesUsed(h).length) return '1.3';
   if (v1_2FeaturesUsed(h).length) return '1.2';
   return v1_1FeaturesUsed(h).length ? '1.1' : '1.0';
 }

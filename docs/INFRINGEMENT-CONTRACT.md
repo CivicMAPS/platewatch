@@ -1,4 +1,4 @@
-# Infringement hand-off contract (1.0, 1.1 and 1.2)
+# Infringement hand-off contract (1.0, 1.1, 1.2 and 1.3)
 
 Workstream 1 of the CivicMaps integration readiness review (13/12/2026): *infringement contract
 compatibility*. This document covers the payload PlateWatch passes to the Issue Infringement wizard
@@ -19,7 +19,8 @@ compatibility*. This document covers the payload PlateWatch passes to the Issue 
 |---|---|---|
 | 1.0 | `schemas/platewatch-infringement-handoff.v1.schema.json` | **Frozen.** The contract CivicMaps embeds. Do not edit it. |
 | 1.1 | `schemas/platewatch-infringement-handoff.v1.1.schema.json` | **Frozen.** 1.0 plus the five additions below and nothing else. Every 701 and 702 hand-off. |
-| 1.2 | `schemas/platewatch-infringement-handoff.v1.2.schema.json` | Current (owner 15/12/2026). 1.1 plus offence 728 and nothing else. Only 728 hand-offs use it. |
+| 1.2 | `schemas/platewatch-infringement-handoff.v1.2.schema.json` | **Frozen** (owner 15/12/2026). 1.1 plus offence 728 and nothing else. Only 728 hand-offs use it. |
+| 1.3 | `schemas/platewatch-infringement-handoff.v1.3.schema.json` | Current (owner 27/12/2026). 1.2 plus offence 621 and nothing else. Only 621 hand-offs use it. |
 
 ### Which commits the 1.0 file is pinned to
 
@@ -80,11 +81,38 @@ The verifier (`server/verify.ts`) accepts offence 728 only from a hand-off that 
 The standalone server lists `handoff-1.2` on `/api/health`, and migration `022_offence_728` adds 728
 to the `infringements.offence_code` check.
 
+### What 1.3 adds (owner 27/12/2026)
+
+Offence **621**: stopped contrary to a no parking sign (Road Safety Road Rules 2017 r 168(1)). It is
+offered on a kerb whose No Parking sign is entered for the whole kerb, when a second scan shows the
+vehicle after the time allowed to stop.
+
+| Path | Purpose |
+|---|---|
+| `offence.suggestedCode = 621` | The offence. The wizard offers 621 only, and no other hand-off can be issued as 621. |
+| `offence.basis = no_parking` | Why: still there after the time allowed to stop. |
+| `offence.spaceType = no_parking` | Where. |
+
+`offence.limitMinutes` is the time allowed to stop: 2 minutes, the time on the sign when it shows one,
+or 5 with a disability permit on record. A 621 has no payment and no 702 classification, and it needs
+the position check, as a 701 does.
+
+**A host must not finalise a 621 before 5 minutes from `times.firstSightingAt`,** or `limitMinutes`
+when that is longer (`issueOpensFor` in `src/lib/issuance.ts`). The hand-off can arrive earlier, from
+2 minutes, so the officer can prepare it. The verifier refuses an early one with `too_early`, and a
+621 whose second scan is not past the allowance. The same wait applies to an official warning, on the
+handset.
+
+The verifier accepts 621 only from a hand-off that validates as 1.3. The standalone server lists
+`handoff-1.3` on `/api/health`, and migration `034_offence_621` adds 621 to the
+`infringements.offence_code` check. As for 1.2, there is no new release gate: a host without 1.3 stops
+a 621 before its wizard opens, with no number used, and keeps issuing the rest.
+
 ## Labelling (the builder)
 
 `buildHandoff` labels each payload with the **lowest version that describes it**
 (`minimumHandoffVersion`): `1.0` when it uses none of the additions, `1.2` when it uses a 1.2 addition
-(a 728), otherwise `1.1`.
+(a 728), `1.3` when it uses a 1.3 addition (a 621), otherwise `1.1`.
 
 ## Acceptance (the verifier)
 

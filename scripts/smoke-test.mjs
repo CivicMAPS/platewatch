@@ -268,6 +268,8 @@ async function main() {
   failureShot = () => shot('failure');
   const click = async (text) => {
     const el = await page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout: 15000 });
+    // Clear of the fixed header and footer, which would take the tap.
+    await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
     await el.click();
     await sleep(150);
   };
@@ -723,6 +725,46 @@ async function main() {
       await page.click('[data-testid=next-scan]');
     }
   }
+  // Owner 27/12/2026: a visitor permit displayed clears the 728 flag in one tap; the read is kept.
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'QQQ333');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=visitor-permit]', { visible: true });
+  await shot('visitor-permit');
+  await page.click('[data-testid=visitor-permit]');
+  await page.waitForSelector('[data-testid=visitor-permit]', { hidden: true });
+  await page.waitForFunction(() => /Visitor permit displayed/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+  await page.click('[data-testid=next-scan]');
+  // Field report 27/12/2026: a border permit with no dates on record offered only "Record unconfirmed".
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('platewatch');
+    open.onsuccess = () => {
+      const tx = open.result.transaction('lists', 'readwrite');
+      const req = tx.objectStore('lists').getAll();
+      req.onsuccess = () => {
+        const l = req.result.find((x) => x.type === 'allow');
+        const e = { ...l.entries[0], council: { code: 'com' }, permitNo: 'RPA-2026-0412', rpa: '12B', validFrom: '', validTo: '', address: undefined, streets: undefined };
+        tx.objectStore('lists').put({ ...l, entries: [...l.entries, { ...e, id: 'smoke-b1', plate: 'BRD412' }, { ...e, id: 'smoke-b2', plate: 'BRD413' }] });
+      };
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  for (const [plate, button, shown] of [['BRD412', 'permit-confirm', 'result-exempt'], ['BRD413', 'permit-visitor', 'alert-dismissed']]) {
+    await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 60000 });
+    await page.click('[data-testid=shutter]');
+    await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await type('[data-testid=plate-input]', plate);
+    await page.click('[data-testid=check]');
+    await page.waitForSelector(`[data-testid=${button}]`, { visible: true });
+    if (plate === 'BRD412') await shot('permit-confirm');
+    await page.$eval(`[data-testid=${button}]`, (el) => el.click());
+    await page.waitForSelector(`[data-testid=${shown}]`, { visible: true });
+    await page.click('[data-testid=next-scan]');
+  }
   // The added permit counts at the next scan of that car: recorded with no pop-up.
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
@@ -735,6 +777,90 @@ async function main() {
   await waitText('Permit unconfirmed');
   await waitText('Permit valid');
   log('permit zone: valid permit recorded with no pop-up; displayed permit photographed, read on the device, added and counted at the next scan; unconfirmed otherwise; 728 dismissed as DRTV, and as an official warning shown at the vehicle\'s next scan');
+
+  // Signs without a time limit (design approved 27/12/2026): entered on the form, shown on a scan.
+  {
+    // The No Parking timer rings the existing "Rescan now" alarm when it ends: confirmed as it comes.
+    const alarms = await page.evaluate(() => setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150));
+    // In the page: a mouse tap would land on the alarm while it is up.
+    const tap = (selector) => page.$eval(selector, (el) => el.click());
+    const scanRedSign = async (plate) => {
+      await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+      await tap('[data-testid=shutter]');
+      await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+      await type('[data-testid=plate-input]', plate);
+      await tap('[data-testid=check]');
+      await page.waitForSelector('[data-testid=red-sign-sheet]', { visible: true, timeout: 20000 });
+      return page.$eval('[data-testid=red-sign-sheet]', (e) => e.innerText.replace(/\s+/g, ' '));
+    };
+    const addKerb = async (street, chip) => {
+      await page.goto(`${ORIGIN}/#/new/timed`);
+      await page.waitForSelector('[data-testid=add-sign]', { visible: true });
+      await type('#street', street);
+      await type('#from', 'Johnston Street');
+      await type('#to', 'Gertrude Street');
+      await tap('[data-testid=add-sign]');
+      await page.waitForSelector('[data-testid=sign-editor]', { visible: true });
+      await tap(`[data-testid=${chip}]`);
+      await page.$$eval('[data-testid=sign-editor] fieldset button[aria-pressed=false]', (els) => els.forEach((e) => e.click()));
+      await tap('[data-testid=sign-all-day]');
+      await page.$eval('[data-testid=signs-section]', (e) => e.scrollIntoView());
+      await shot(`red-sign-form-${chip}`);
+      await click('Save list');
+      await page.waitForSelector('[data-testid=untimed-controls]', { visible: true });
+      if (!/whole kerb/.test(await page.$eval('[data-testid=untimed-controls]', (e) => e.textContent))) throw new Error('sign not saved for the whole kerb');
+      await click('Scan number plate');
+    };
+    await addKerb('Clear Street', 'sign-CW');
+    await page.waitForSelector('[data-testid=camera-red-sign]', { visible: true });
+    const cw = await scanRedSign('CWY111');
+    if (!/CLEARWAY/.test(cw) || !/No stopping allowed/.test(cw) || !/No timer started/.test(cw)) throw new Error(`clearway pop-up: ${cw}`);
+    if (await page.$('[data-testid=issue-infringement]')) throw new Error('a clearway sighting is recorded only');
+    await shot('red-sign-clearway');
+    await tap('[data-testid=red-sign-keep]');
+    await page.waitForSelector('[data-testid=red-sign-sheet]', { hidden: true });
+    await tap('[data-testid=next-scan]');
+    await scanRedSign('CWY222');
+    await tap('[data-testid=allowed-to-stop]');
+    await page.waitForFunction(() => /Allowed to stop/.test(document.querySelector('[data-testid=result-red-sign]')?.textContent ?? ''));
+
+    await addKerb('Parking Street', 'sign-NP');
+    const started = await scanRedSign('NPK111');
+    if (!/2 min timer started/i.test(started) || !/(2:00|1:5\d) left/.test(started) || !/Can issue from/.test(started)) throw new Error(`no parking first scan: ${started}`);
+    await shot('red-sign-np-started');
+    await tap('[data-testid=red-sign-ok]');
+    await tap('[data-testid=next-scan]');
+    const backdate = (minutes) => page.evaluate((ms) => new Promise((resolve, reject) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('observations', 'readwrite');
+        const store = tx.objectStore('observations');
+        store.getAll().onsuccess = (ev) => {
+          const o = ev.target.result.find((x) => x.plate === 'NPK111' && x.status === 'active');
+          if (!o) return reject(new Error('No Parking timing missing'));
+          store.put({ ...o, startedAt: o.startedAt - ms, allowanceEndsAt: o.allowanceEndsAt - ms });
+        };
+        tx.oncomplete = () => resolve();
+      };
+    }), minutes * 60_000);
+    await backdate(3);
+    await page.evaluate(() => { window.EnforcementMAPS = { officerNumber: '9001', handoffVersions: ['1.3'], startInfringement: async () => ({ status: 'cancelled' }) }; });
+    const locked = await scanRedSign('NPK111');
+    if (!/2 minutes passed/i.test(locked) || !/Prepare infringement · 621/.test(locked) || !/Issue opens in [12]:/.test(locked) || !/Official warning in [12]:/.test(locked)) throw new Error(`no parking locked: ${locked}`);
+    if (!(await page.$eval('[data-testid=warning-locked]', (b) => b.disabled))) throw new Error('official warning open before 5 minutes');
+    await shot('red-sign-np-locked');
+    await tap('[data-testid=red-sign-sheet] [data-testid=issue-infringement]');
+    await page.waitForSelector('[data-testid=red-sign-sheet]', { hidden: true });
+    await page.goto(`${ORIGIN}/#/`);
+    await backdate(3);
+    await page.goBack();
+    const open = await scanRedSign('NPK111');
+    if (!/5 minutes passed/i.test(open) || !/Issue infringement · 621/.test(open) || /opens in/.test(open)) throw new Error(`no parking open: ${open}`);
+    await shot('red-sign-np-open');
+    await tap('[data-testid=np-warning]');
+    await page.waitForFunction(() => /621 warning recorded/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+    await page.evaluate((id) => { clearInterval(id); delete window.EnforcementMAPS; }, alarms);
+  }
+  log('signs without a time limit: Clearway pop-up with no timer, kept or dismissed; No Parking 2-minute timer, prepared but locked to 5 minutes, then 621 and an official warning');
 
   // Hot list
   await page.goto(`${ORIGIN}/#/new/hot`);

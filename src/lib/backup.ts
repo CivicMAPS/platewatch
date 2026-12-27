@@ -342,7 +342,13 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
       if (Array.isArray(l.untimedControls))
         l.untimedControls = (l.untimedControls as unknown[]).filter(
           (u) => isObj(u) && typeof u.control === 'string' && typeof u.label === 'string' && Array.isArray(u.days) && typeof u.allDay === 'boolean',
-        );
+        ).map((u) => {
+          const { extent, signMinutes, ...rest } = u as Record<string, unknown>;
+          return {
+            ...rest, ...(extent === 'whole' || extent === 'part' ? { extent } : {}),
+            ...(Number.isInteger(signMinutes) && (signMinutes as number) >= 1 && (signMinutes as number) <= 60 ? { signMinutes } : {}),
+          };
+        });
       else delete l.untimedControls;
     }
     // Provenance (OQ26-5): keep only a well-formed source; anything else counts as an officer list.

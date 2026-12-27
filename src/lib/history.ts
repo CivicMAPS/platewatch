@@ -20,7 +20,7 @@ import { comparePlates, plateKey } from './plate';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, HotEntry, HotList, Observation, PlateList, ScanRecord, TimedList } from './types';
 
-export type AlertKind = 'overstay_701' | 'payment_702' | 'hot_list' | 'lookalike' | 'expired_permit' | 'payment_unchecked';
+export type AlertKind = 'overstay_701' | 'no_parking_621' | 'payment_702' | 'hot_list' | 'lookalike' | 'expired_permit' | 'payment_unchecked';
 export type AlertState = 'open' | 'dismissed' | 'issued';
 
 export interface AlertRow {
@@ -59,7 +59,7 @@ export function is702(s: ScanRecord, all: readonly ScanRecord[] = [s], firstScan
 export function alertKinds(s: ScanRecord, all: readonly ScanRecord[] = [s]): AlertKind[] {
   const out: AlertKind[] = [];
   if (s.outcome === 'hot_sighting') out.push('hot_list');
-  if (s.outcome === 'overstay') out.push('overstay_701');
+  if (s.outcome === 'overstay') out.push(s.meta.restriction?.redSign === 'no_parking' ? 'no_parking_621' : 'overstay_701');
   if (is702(s, all)) out.push('payment_702');
   if (s.lookalikes?.some((l) => l.choice === 'same' || l.choice === 'hot_confirmed' || l.choice === 'permit_plate')) out.push('lookalike');
   if (s.expiredPermit) out.push('expired_permit');

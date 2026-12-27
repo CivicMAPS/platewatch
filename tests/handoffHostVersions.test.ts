@@ -55,6 +55,15 @@ describe('development backend host: hand-off versions come from its server', () 
     await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.1' })).resolves.toBeUndefined();
   });
 
+  it('a server that lists handoff-1.3 takes a 621; one that stops at 1.2 does not (owner 27/12/2026)', async () => {
+    backendUrl = 'https://np-server.example';
+    stub({ features: ['handoff-1.1', 'handoff-1.2', 'handoff-1.3'] });
+    expect(await serverHandoffVersions()).toEqual(['1.0', '1.1', '1.2', '1.3']);
+    backendUrl = 'https://pz-server.example';
+    stub({ features: ['handoff-1.1', 'handoff-1.2'] });
+    await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.3' })).rejects.toThrow(/cannot take hand-off 1\.3/);
+  });
+
   it('offline: the server\'s last answer holds, so an officer can still issue', async () => {
     backendUrl = 'https://field-server.example';
     stub({ features: ['handoff-1.1'] });

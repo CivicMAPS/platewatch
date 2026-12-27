@@ -18,7 +18,9 @@
  * so the handset's later statements, already chained onto it, are not refused as chain breaks.
  */
 import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
-import { offenceLocked, legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
+import { issueOpensFor, offenceAtFor, offenceLocked, legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
+import { isOffenceCode } from '../src/lib/offence';
+import { toLocalIso } from '../src/lib/time';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import { UNKNOWN_DECIDED_SQL, type Tx } from './db';
@@ -188,9 +190,15 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   const position = positionCheckRefusal(r.handoff, { offenceCode: r.offenceCode, profile: contract.profile });
   if (position) return reject(c, number, officer, new HttpError(422, 'position_check', position), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
-  if (r.offenceCode !== '701' && r.offenceCode !== '702' && r.offenceCode !== '728') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701, 702 or 728.'), r);
+  if (!isOffenceCode(r.offenceCode)) return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701, 702, 728 or 621.'), r);
   // 728 (permit zone, no valid permit) exists from hand-off contract 1.2 (owner 15/12/2026).
   if (r.offenceCode === '728' && contract.profile !== '1.2') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence 728 needs hand-off contract 1.2.'), r);
+  // 621 (No Parking) exists from hand-off contract 1.3 (owner 27/12/2026).
+  if (r.offenceCode === '621') {
+    if (contract.profile !== '1.3') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence 621 needs hand-off contract 1.3.'), r);
+    const early = noParkingRefusal(handoff, r);
+    if (early) return reject(c, number, officer, new HttpError(422, 'too_early', early), r);
+  }
   if (offenceLocked(handoff, r.offenceCode) && r.offenceCode !== handoff.offence.suggestedCode)
     return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
   const timesRefusal = r.offenceAt === undefined
@@ -255,6 +263,16 @@ function timesRefusalFor(h: InfringementHandoff, r: IssuedRecord): { code: strin
 }
 
 /**
+ * No Parking (owner 27/12/2026): the second sighting must be past the time allowed to stop, and the
+ * notice finalised no earlier than 5 minutes after the first (or the sign's own time when longer).
+ */
+function noParkingRefusal(h: InfringementHandoff, r: IssuedRecord): string | null {
+  if (!(Date.parse(String(h.times.scanAt ?? h.times.timeTo)) >= Date.parse(offenceAtFor(h, '621')))) return 'The vehicle was not seen again after the time allowed in No Parking.';
+  const opens = issueOpensFor(h, '621')!;
+  return Date.parse(r.issuedAt) >= opens ? null : `A No Parking infringement cannot be issued before ${toLocalIso(opens)}.`;
+}
+
+/**
  * Records without an offence time were signed under the rule before 15/12/2026, by handsets on 1.6.2
  * or earlier. They are accepted only if issued before this date, which leaves time for every handset
  * to update and its offline queue to drain; later ones must carry the four times.
@@ -263,7 +281,7 @@ export const LEGACY_TIMES_UNTIL = '2027-02-01T00:00:00+11:00';
 
 /** Records signed before 15/12/2026 (no offence time): the rule they were issued under. */
 function legacyTimesRefusal(h: InfringementHandoff, r: IssuedRecord): { code: string; message: string } | null {
-  if (r.offenceCode === '728') return { code: 'offence_time', message: '728 requires the observation time.' };
+  if (r.offenceCode === '728' || r.offenceCode === '621') return { code: 'offence_time', message: `${r.offenceCode} requires the offence time.` };
   const lockedFrom = legacyTimeFromFor(h, r.offenceCode);
   if (!same(r.timeFrom, lockedFrom)) return { code: 'time_from', message: `Time from must be the locked ${lockedFrom}.` };
   if (!(r.timeTo !== undefined && Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return { code: 'time_to', message: 'Time to is before time from.' };

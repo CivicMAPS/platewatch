@@ -1,3 +1,4 @@
+import { emptySign } from '../src/lib/kerbForm';
 import { describe, expect, it } from 'vitest';
 import {
   bayText, buildKerbList, directionProblem, draftFromList, draftFromReport, emptyKerbDraft, emptyRestriction, kerbKey, kerbName, kerbProblems, parseBayText, readKerbDraft, rowLimit,
@@ -207,5 +208,39 @@ describe('WS7: the kerb form edits the other areas a kerb accepts', () => {
     expect(l.acceptedAreas).toEqual(['24', '23B']);
     expect(buildKerbList(filled({ rpa: '23', acceptedAreas: '' }), { id: 'k', now: 1, from: 'x', base: { acceptedAreas: ['24'] } }).acceptedAreas).toBeUndefined();
     expect(readKerbDraft({ acceptedAreas: '24, 23B' }).acceptedAreas).toBe('24, 23B');
+  });
+});
+
+describe('signs without a time limit (design approved 27/12/2026)', () => {
+  const own = () => timed({ untimedControls: [
+    { control: 'clearway', label: 'CLEARWAY TOW AWAY', days: [1, 2, 3, 4, 5], allDay: false, startTime: '07:00', endTime: '09:30', description: '' },
+    { control: 'permit_zone', label: 'Permit zone', days: [6], allDay: true, startTime: '00:00', endTime: '24:00', description: '' },
+  ] });
+  const build = (d: KerbDraft, base = own()) => buildKerbList(d, { id: 'k1', now: 9, base, from: 'c' }).untimedControls;
+
+  it('a published sign is marked "Whole kerb" with its wording kept; permit hours are not touched', () => {
+    const d = draftFromList(own());
+    expect(d.signs).toHaveLength(1);
+    expect(build(d)).toEqual(own().untimedControls);
+    const [cw, pz] = build({ ...d, signs: [{ ...d.signs![0]!, extent: 'whole' }] })!;
+    expect(cw).toMatchObject({ control: 'clearway', label: 'CLEARWAY TOW AWAY', extent: 'whole' });
+    expect(pz).toEqual(own().untimedControls![1]);
+    expect(build({ ...d, signs: [] })).toEqual([own().untimedControls![1]]);
+  });
+  it('a kerb can be published with signs only, read back from the server as sent', () => {
+    const np = { ...emptySign('n1'), control: 'no_parking' as const, minutes: '10', allDay: true };
+    const d = readKerbDraft(JSON.parse(JSON.stringify(filled({ restrictions: [], signs: [np] }))));
+    expect(kerbProblems(d)).toEqual({});
+    expect(buildKerbList(d, { id: 'k', now: 1, from: 'x' }).untimedControls).toEqual([
+      { control: 'no_parking', label: 'No Parking', days: [1, 2, 3, 4, 5], allDay: true, startTime: '00:00', endTime: '24:00', description: '', extent: 'whole', signMinutes: 10 },
+    ]);
+  });
+  it('names a sign with no days, bad hours or a bad time', () => {
+    const e = kerbProblems(filled({ signs: [{ ...emptySign('a'), days: [] }, { ...emptySign('b'), endTime: '7' }, { ...emptySign('c'), control: 'no_parking', minutes: 'x' }] }));
+    expect(Object.keys(e)).toEqual(['s-a', 's-b', 's-c']);
+  });
+  it('a save from a console page without this section leaves the signs as they are', () => {
+    const { signs: _, ...old } = draftFromList(own());
+    expect(build(readKerbDraft(old))).toEqual(own().untimedControls);
   });
 });

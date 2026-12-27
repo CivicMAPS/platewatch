@@ -1,3 +1,4 @@
+import { allowanceEnd } from '../../lib/offence';
 import { kerbIdLines, paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllObservations, getFlags, getLists } from '../../lib/db';
@@ -131,7 +132,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
 
   const counts = (l: TimedList, now: number) => {
     const obs = active.filter((o) => o.listId === l.id && o.windowEndsAt > now);
-    return { tracked: obs.length, overdue: obs.filter((o) => !o.paymentOnly && now - o.startedAt >= (o.limitMinutes + o.graceMinutes) * 60_000).length };
+    return { tracked: obs.length, overdue: obs.filter((o) => !o.paymentOnly && now >= allowanceEnd(o)).length };
   };
 
   const scanButton = (l: PlateList) => html`<button type="button" class="btn-primary min-h-11 flex-none px-3" aria-label=${`Scan ${l.name}`} data-testid="row-scan" @click=${() => app.navigate(`/scan/${l.id}`)}>${icon('camera')}</button>`;

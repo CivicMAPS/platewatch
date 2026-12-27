@@ -1,5 +1,6 @@
-import type { SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
+import type { RedSign, SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 import { atMinutes, localMidnight, parseHhmm } from './time';
+import { NO_PARKING_ISSUE_MINUTES, NO_PARKING_MINUTES } from './offence';
 
 export interface RestrictionInstance {
   restriction: TimedRestriction;
@@ -122,13 +123,47 @@ function instanceFor(r: TimedRestriction, at: number): RestrictionInstance | nul
   return null;
 }
 
+/** Red signs, the strictest first: the code and the words on the sign. */
+export const RED_SIGNS: readonly { sign: RedSign; code: string; label: string }[] = [
+  { sign: 'clearway', code: 'CW', label: 'Clearway' },
+  { sign: 'no_stopping', code: 'NS', label: 'No Stopping' },
+  { sign: 'no_parking', code: 'NP', label: 'No Parking' },
+];
+export const redSignOf = (v: unknown) => RED_SIGNS.find((s) => s.sign === v);
+
+/** A No Parking sign's time: how long a vehicle may stop, and from there to when issuing opens. */
+export function noParkingTimes(signMinutes?: number): { limitMinutes: number; graceMinutes: number } {
+  const limitMinutes = signMinutes && signMinutes > 0 ? signMinutes : NO_PARKING_MINUTES;
+  return { limitMinutes, graceMinutes: Math.max(0, NO_PARKING_ISSUE_MINUTES - limitMinutes) };
+}
+
+/** The kerb's red signs that act on a scan (whole kerb only), as restrictions, the strictest first. */
+function redSignRestrictions(list: Pick<TimedList, 'restrictions' | 'untimedControls'>): TimedRestriction[] {
+  const signs = (list.untimedControls ?? []).flatMap((c): TimedRestriction[] => {
+    const sign = c.extent === 'whole' ? redSignOf(c.control) : undefined;
+    return sign ? [{
+      id: `sign-${sign.sign}`, code: sign.code, redSign: sign.sign, spaceType: 'timed', days: c.days, allDay: c.allDay, startTime: c.startTime, endTime: c.endTime,
+      description: c.description ?? '', ...(sign.sign === 'no_parking' ? noParkingTimes(c.signMinutes) : { limitMinutes: 0, graceMinutes: 0 }),
+    }] : [];
+  });
+  // A scan re-checked later carries the sign it was taken under as its restriction (corrections.ts).
+  const rank = (r: TimedRestriction) => RED_SIGNS.findIndex((s) => s.sign === r.redSign);
+  return [...signs, ...list.restrictions.filter((r) => r.redSign)].sort((a, b) => rank(a) - rank(b));
+}
+
 /**
- * The restriction in force on a segment at `at`. When several overlap, the
- * most restrictive (shortest allowance) wins.
+ * The restriction in force on a segment at `at`. A red sign (Clearway, No Stopping, No Parking) wins
+ * over a time limit (owner 27/12/2026). When several time limits overlap, the most restrictive
+ * (shortest allowance) wins.
  */
 export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): RestrictionInstance | null {
+  for (const r of redSignRestrictions(list)) {
+    const inst = instanceFor(r, at);
+    if (inst) return inst;
+  }
   let best: RestrictionInstance | null = null;
   for (const r of list.restrictions) {
+    if (r.redSign) continue;
     // A PZ row is a permit zone, not a time limit (permitZoneInForce).
     if (isPermitZoneCode(r.code)) continue;
     const inst = instanceFor(r, at);
@@ -169,10 +204,10 @@ export function permitZoneRowInForce(list: { restrictions?: readonly TimedRestri
   return (list.restrictions ?? []).some((r) => isPermitZoneCode(r.code) && !!instanceFor(r, at));
 }
 
-/** Next time (within 8 days) any restriction on the segment comes into force. */
-export function nextRestrictionStart(list: Pick<TimedList, 'restrictions'>, from: number): RestrictionInstance | null {
+/** Next time (within 8 days) any restriction on the segment, or a red sign on the whole kerb, comes into force. */
+export function nextRestrictionStart(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, from: number): RestrictionInstance | null {
   let best: RestrictionInstance | null = null;
-  for (const r of list.restrictions) {
+  for (const r of [...redSignRestrictions(list), ...list.restrictions.filter((x) => !x.redSign)]) {
     if (isPermitZoneCode(r.code)) continue;
     const days = new Set<number>(r.days);
     const s = r.allDay ? 0 : parseHhmm(r.startTime);

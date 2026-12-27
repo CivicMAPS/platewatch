@@ -6,6 +6,7 @@
  *   - time from: when the vehicle was first seen, observed or marked (the first sighting);
  *   - offence time: 701, the minute the time allowance expired (time from + limit, no grace);
  *     702, the minute the paid session expired, or the minute non-payment was observed;
+ *     621, the minute the time allowed to stop ended (time from + limit);
  *   - time to: the time the notice was finalised and printed, for overstay (701) only;
  *   - issued: the time the notice was finalised and printed.
  *   All are locked: the officer enters none of them. Records issued before this rule (no
@@ -18,7 +19,7 @@
 import { toLocalIso } from './time';
 import { dueDate, penaltyFor } from './offenceCatalogue';
 import type { InfringementHandoff } from './infringement';
-import type { OffenceCode } from './offence';
+import { NO_PARKING_ISSUE_MINUTES, type OffenceCode } from './offence';
 import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
 
 export const MIN_EVIDENCE_IMAGES = 3;
@@ -65,7 +66,7 @@ export function offenceAtFor(h: HandoffLike, code: OffenceCode): string {
   const from = timeFromFor(h);
   const seenAt = String(h.times.scanAt ?? h.times.timeTo);
   if (code === '728') return seenAt;
-  if (code === '701') {
+  if (code === '701' || code === '621') {
     const limit = Number((h.offence as Record<string, unknown>).limitMinutes);
     // Without a limit on the hand-off there is no allowance to expire: use when it was observed.
     return Number.isFinite(limit) && limit > 0 ? isoAt(Date.parse(from) + limit * 60_000) : later(from, seenAt);
@@ -74,6 +75,17 @@ export function offenceAtFor(h: HandoffLike, code: OffenceCode): string {
   if (p?.paidTo && Date.parse(p.paidTo) <= Date.parse(seenAt)) return later(from, p.paidTo);
   if (p?.status === 'not_found' && (p as { checkedAt?: string }).checkedAt) return later(from, String((p as { checkedAt?: string }).checkedAt));
   return later(from, seenAt);
+}
+
+/**
+ * No Parking (621, owner 27/12/2026): the earliest the notice can be finalised (epoch ms), 5 minutes
+ * after the first sighting or the sign's own time when that is longer. Null for any other offence.
+ * Worked out here, not read from the hand-off, so the server's check does not rest on the handset.
+ */
+export function issueOpensFor(h: HandoffLike, code: OffenceCode): number | null {
+  if (code !== '621') return null;
+  const limit = Number((h.offence as Record<string, unknown>).limitMinutes);
+  return Date.parse(timeFromFor(h)) + Math.max(NO_PARKING_ISSUE_MINUTES, Number.isFinite(limit) ? limit : 0) * 60_000;
 }
 
 export interface NoticeTimes {
@@ -166,11 +178,12 @@ export function buildIssuedRecord(args: {
 
 /**
  * The offence is the sighting's decision and cannot be changed in the wizard: a timed-list decision
- * (time first, 701 before 702), and a permit-zone 728 (owner 15/12/2026), which is never
- * interchangeable with a timing offence either way.
+ * (time first, 701 before 702), and a permit-zone 728 (owner 15/12/2026) or a No Parking 621 (owner
+ * 27/12/2026), which are never interchangeable with another offence either way.
  */
 export function offenceLocked(h: Pick<HandoffLike, 'offence'>, chosen: OffenceCode): boolean {
-  return h.offence.decisionRule === 'time_first' || h.offence.suggestedCode === '728' || chosen === '728';
+  const own = (code: string) => code === '728' || code === '621';
+  return h.offence.decisionRule === 'time_first' || own(h.offence.suggestedCode) || own(chosen);
 }
 
 /** The codes the wizard offers for a hand-off: the decision alone when it is locked. */

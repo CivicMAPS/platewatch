@@ -144,6 +144,8 @@ export interface TimedRestriction {
   spaceType?: SpaceType;
   /** A signed paid control with no time allowance. */
   paymentOnly?: boolean;
+  /** Set on the restriction a red sign without a time limit puts in force (`restrictionInForce`); never on a stored row. */
+  redSign?: RedSign;
   id: string;
   /** Signage code, e.g. "2P", "1/2P", "P15". */
   code: string;
@@ -208,7 +210,10 @@ export interface BayPoint {
   sign?: string;
 }
 
-/** A signed control without a time allowance; kept for reference and export, not timed. */
+/** Red signs that stop a vehicle, shown on a scan (owner 27/12/2026). */
+export type RedSign = 'clearway' | 'no_stopping' | 'no_parking';
+
+/** A signed control without a time allowance; kept for reference and export. */
 export interface UntimedControl {
   /** civicmaps.kerbside_release rule type: no_stopping, no_parking, permit_zone, loading_zone… */
   control: 'time_limit' | 'metered' | 'ticket' | 'loading_zone' | 'permit_zone' | 'no_stopping' | 'no_parking' | 'clearway' | 'bus_zone' | 'taxi_zone' | 'accessible' | 'works_zone' | 'other';
@@ -221,6 +226,13 @@ export interface UntimedControl {
   description: string;
   /** A paid sign without an allowance: the segment's payment numbers that pay for it, as on a restriction. */
   paidBy?: PaidBy;
+  /**
+   * How much of the kerb the sign covers. Only `whole` acts on a scan (red signs): a No Stopping sign
+   * often covers the last few metres. Absent on signs stored before it existed: shown on the kerb card only.
+   */
+  extent?: 'whole' | 'part';
+  /** No Parking only: the sign's own time in minutes. Absent: the 2 minutes of road rule 168. */
+  signMinutes?: number;
 }
 
 export interface TimedList extends BaseList {
@@ -567,7 +579,7 @@ export interface IssuedRecord {
   number: string;
   handoffId: string;
   handoff: Record<string, unknown>;
-  offenceCode: '701' | '702' | '728';
+  offenceCode: '701' | '702' | '728' | '621';
   offenceOverridden: boolean;
   internalVariant?: 'no_payment' | 'expired_session' | 'unknown';
   /**
@@ -712,7 +724,7 @@ export interface ScanRecord {
    * RPA also keeps the officer who dismissed it and, for an RPA, the permit as entered. The scan's
    * outcome stays as read (`permit_unconfirmed`): the dismissal records why no 728 followed.
    */
-  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728'; officerNumber?: string; permit?: DisplayedPermit };
+  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728' | '621'; officerNumber?: string; permit?: DisplayedPermit };
   /** Owner 15/12/2026: an official warning recorded instead of an infringement. */
   warning?: OfficialWarning;
   /**
@@ -829,7 +841,9 @@ export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | '
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
 export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning'
   /** Field report 22/12/2026: a permit-zone (728) flag dismissed at the vehicle. */
-  | 'visitor_permit' | 'rpa_displayed';
+  | 'visitor_permit' | 'rpa_displayed'
+  /** Owner 27/12/2026: a red sign, and the vehicle is allowed to stop (a taxi or bus setting down). */
+  | 'allowed_to_stop';
 
 /** The permit the officer saw displayed when dismissing a permit-zone flag (field report 22/12/2026). */
 export interface DisplayedPermit {
@@ -846,7 +860,7 @@ export interface DisplayedPermit {
  * so later scans of the vehicle show it.
  */
 export interface OfficialWarning {
-  offenceCode: '701' | '702' | '728';
+  offenceCode: '701' | '702' | '728' | '621';
   /** When the offence applied from (the offer's time from). */
   timeFrom: number;
   at: number;
@@ -926,6 +940,12 @@ export type TimingPayment = { status: 'paid' | 'not_found'; paidTo?: number; che
 
 export interface Observation {
   paymentOnly?: boolean;
+  /**
+   * A No Parking timing (owner 27/12/2026). `limitMinutes` is how long a vehicle may stop; the
+   * infringement (621) can be prepared from there. `graceMinutes` runs from there to when it, or an
+   * official warning, can be issued.
+   */
+  redSign?: 'no_parking';
   timingLocation?: TimingLocation;
   id: string;
   listId: string;

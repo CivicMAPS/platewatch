@@ -118,16 +118,22 @@ export const OUTCOME_LABEL: Record<string, string> = {
   recorded: 'Recorded', within_allowance: 'Within allowance', overstay: 'Overstay', hot_sighting: 'Hot sighting', permit_unconfirmed: 'Permit unconfirmed',
   permit_valid: 'Valid permit', flag_confirmed: 'Flag confirmed', reviewed: 'Reviewed',
 };
-const OFFENCES = ['701', '702', '728'];
+const OFFENCES = ['701', '702', '728', '621'];
 
 export type Tag = { text: string; tone: 'alert' | 'pending' | 'active' | 'inactive' | 'issued' };
 /**
  * The one outcome tag of a row (ws2/designs): an infringement in force, else an official warning,
  * shows its code ("702 · Warning") in place of the current page's second line.
  */
-export function outcomeTag(s: { outcome: string; infringement?: { offenceCode: string | null } | null; warning?: { offenceCode?: string } | null }): Tag {
+/** The red sign a scan was taken under (owner 27/12/2026). */
+const RED_SIGN_LABEL: Record<string, string> = { clearway: 'Clearway', no_stopping: 'No Stopping', no_parking: 'No Parking' };
+
+export function outcomeTag(s: { outcome: string; redSign?: string | null; infringement?: { offenceCode: string | null } | null; warning?: { offenceCode?: string } | null }): Tag {
   if (s.infringement) return { text: `${s.infringement.offenceCode ?? ''} · Infringement`.replace(/^ · /, ''), tone: 'issued' };
   if (s.warning?.offenceCode && OFFENCES.includes(s.warning.offenceCode)) return { text: `${s.warning.offenceCode} · Warning`, tone: 'alert' };
+  const sign = RED_SIGN_LABEL[s.redSign ?? ''];
+  if (sign && s.outcome === 'reviewed') return { text: sign, tone: 'alert' };
+  if (sign && s.outcome === 'overstay') return { text: `${sign} · time ended`, tone: 'alert' };
   const tone: Tag['tone'] = ['overstay', 'hot_sighting', 'flag_confirmed'].includes(s.outcome) ? 'alert' : s.outcome === 'permit_valid' ? 'active' : s.outcome === 'permit_unconfirmed' ? 'pending' : 'inactive';
   return { text: OUTCOME_LABEL[s.outcome] ?? s.outcome, tone };
 }

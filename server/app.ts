@@ -276,11 +276,12 @@ export function createApp(db: Db, cfg: Config) {
     // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
     // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
     // handoff-1.2: and 1.2, which adds offence 728 (permit zone, no valid permit; owner 15/12/2026).
+    // handoff-1.3: and 1.3, which adds offence 621 (No Parking; owner 27/12/2026).
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
     // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
-    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
     const w = cfg.watchdog?.();
     // Public: the error itself, which can name a hit or an alert, is in the server log only (review PW12).
     // A pass runs every 5 s; a minute without one means hits the handsets could not report are not being raised.

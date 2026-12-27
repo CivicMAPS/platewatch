@@ -20,7 +20,7 @@ import type { PhotoStorage } from './photoStorage';
 import { councilDay } from './safety';
 import { offenceLabel, type OffenceCode } from '../src/lib/offence';
 
-export const OFFENCE_TYPES = ['701', '702', '728'] as const satisfies readonly OffenceCode[];
+export const OFFENCE_TYPES = ['701', '702', '728', '621'] as const satisfies readonly OffenceCode[];
 export const OUTCOME_TYPES = { overstay: 'Overstay', permit_valid: 'Valid permit', within_allowance: 'Within allowance', recorded: 'Recorded' } as const;
 export type SightingType = (typeof OFFENCE_TYPES)[number] | keyof typeof OUTCOME_TYPES;
 export const PAGE_SIZES = [50, 100, 150, 200] as const;
@@ -122,7 +122,7 @@ export function sightingsWhere(q: SightingsQuery, timeZone: string, schema?: str
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 type ScanRow = {
   id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; claimed_officer: string | null;
-  list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; has_thumb: boolean; has_evidence: boolean; payment: unknown; warning: unknown;
+  list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; has_thumb: boolean; has_evidence: boolean; payment: unknown; warning: unknown; red_sign?: string | null;
   infringement: { offenceCode: string | null; status: string } | null; place: { street: string | null; suburb: string | null } | null;
   branch?: string;
 };
@@ -132,7 +132,7 @@ type ScanRow = {
  */
 const columns = (schema?: string) => `s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m,
   (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${tableIn(schema)('evidence')} e where e.scan_id = s.id) as has_evidence,
-  s.data->'payment' as payment, s.data->'warning' as warning,
+  s.data->'payment' as payment, s.data->'warning' as warning, s.data->'meta'->'restriction'->>'redSign' as red_sign,
   (select json_build_object('offenceCode', i.offence_code, 'status', i.status) from ${tableIn(schema)('infringements')} i
     where i.scan_id = s.id and i.status in ('issued', 'void_requested', 'paid') order by i.issued_at desc nulls last limit 1) as infringement,
   (select json_build_object('street', l.body->'segment'->>'street', 'suburb', l.body->'segment'->>'suburb') from ${tableIn(schema)('lists')} l
@@ -141,6 +141,7 @@ const scanOut = (s: ScanRow) => ({
   id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null,
   ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id,
   location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning,
+  ...(s.red_sign ? { redSign: s.red_sign } : {}),
   ...(s.infringement ? { infringement: s.infringement } : {}), ...(s.place ? { place: s.place } : {}),
   ...(s.branch ? { branch: s.branch } : {}),
 });
@@ -243,7 +244,7 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
     // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114). A voided notice is not in
     // force: left out here, as the rows leave it out.
     q.query(
-      `select s.id, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
+      `select s.id, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning, s.data->'meta'->'restriction'->>'redSign' as red_sign,
          (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i where i.status <> 'voided') as infringement,
          (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
        from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
@@ -275,7 +276,7 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
   const ms = (d: Date) => d.getTime();
   return {
     // With how the officer was recorded, as the Sightings rows show it (Codex P2 on #114).
-    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
+    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning, ...(captured?.redSign ? { redSign: captured.redSign as string } : {}) },
     segment,
     restriction,
     timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
@@ -283,7 +284,7 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
     set: set.rows.map((x) => ({
       id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, officerSource: x.officer_source ?? null, ...(x.claimed_officer ? { claimedOfficer: x.claimed_officer } : {}),
       location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence,
-      warning: x.warning ?? null, infringement: x.infringement ?? null,
+      ...(x.red_sign ? { redSign: x.red_sign as string } : {}), warning: x.warning ?? null, infringement: x.infringement ?? null,
     })),
     setTotal: total.rows[0]!.n,
     setFirstAt: ms(total.rows[0]!.first),

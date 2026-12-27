@@ -219,7 +219,7 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     expect(r.status).toBe(200);
     expect(r.json.peAreas).toEqual([{ value: '3' }, { value: '9', name: 'Sample Central' }]);
     expect(r.json.rpAreas).toEqual([{ value: '12' }]);
-    expect(r.json.types.map((t: { value: string }) => t.value)).toEqual(['701', '702', '728', 'overstay', 'permit_valid', 'within_allowance', 'recorded']);
+    expect(r.json.types.map((t: { value: string }) => t.value)).toEqual(['701', '702', '728', '621', 'overstay', 'permit_valid', 'within_allowance', 'recorded']);
     expect(r.json.types[0]).toEqual({ value: '701', label: 'Parked longer than indicated', group: 'offence' });
     expect(r.json.officers).toEqual([
       { number: '4402', left: true },

@@ -10,8 +10,8 @@
 import { spaceTypeOf } from './restriction';
 import { host } from './host';
 import { sameVehicleLink } from './lookalike';
-import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceCode, type OffenceOffer } from './offence';
-import { formatClock, formatDuration, toLocalIso } from './time';
+import { isOffenceCode, OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceCode, type OffenceOffer } from './offence';
+import { formatClock, formatDuration, formatMinutes, toLocalIso } from './time';
 import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, PermitZoneList, ScanRecord, TimedList, VehicleDetails } from './types';
 import { plateReentry } from './vehicle';
 import { offenceAtFor, timeFromFor, variantFor } from './issuance';
@@ -68,6 +68,8 @@ export function notesTemplate(args: { offer: OffenceOffer; observation: Observat
     const allowanceEnds = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
     lines.push(`First sighted ${hms(o.startedAt)}, re-sighted ${hms(scanAt)}, ${args.code} allowance exceeded by ${formatDuration(scanAt - allowanceEnds)}.`);
     if (p?.status === 'paid' && p.paidTo !== undefined) lines.push(`Paid to ${hms(p.paidTo)} (${paidWith(p)}).`);
+  } else if (offer.code === '621') {
+    lines.push(`First sighted ${hms(o.startedAt)}, re-sighted ${hms(scanAt)}: stopped ${formatDuration(scanAt - o.startedAt)} in a No Parking area (${formatMinutes(o.limitMinutes)} allowed).`);
   } else if (offer.basis === 'no_payment_found') {
     lines.push(
       p?.status === 'paid' && p.paidTo !== undefined
@@ -203,7 +205,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: o.paymentOnly ? (isTicket(r) ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
+      spaceType: o.redSign ? 'no_parking' : o.paymentOnly ? (isTicket(r) ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),
@@ -342,7 +344,7 @@ export function buildPermitZoneHandoff(args: {
 /** The wizard's result as the record kept on the scan (shared by timed offences and 728). */
 export function infringementRecordOf(handoff: InfringementHandoff, result: InfringementResult & { number: string }): InfringementRecord {
   const suggested = handoff.offence.suggestedCode;
-  const code = result.offenceCode === '701' || result.offenceCode === '702' || result.offenceCode === '728' ? result.offenceCode : suggested;
+  const code = isOffenceCode(result.offenceCode) ? result.offenceCode : suggested;
   return {
     status: result.status === 'issued' ? 'issued' : 'cancelled',
     sync: result.sync ?? 'pending',

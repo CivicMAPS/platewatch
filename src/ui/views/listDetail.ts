@@ -1,3 +1,4 @@
+import { allowanceEnd } from '../../lib/offence';
 import { partText } from '../../lib/displayText';
 import { paymentLines, restrictionPaymentLabel } from '../../lib/payment';
 import { zoneLabel } from '../../lib/listIndex';
@@ -16,7 +17,7 @@ import {
   getScan,
   getScansForList,
 } from '../../lib/db';
-import { describeRestriction, nextRestrictionStart, restrictionInForce, summariseDays } from '../../lib/restriction';
+import { redSignOf, describeRestriction, nextRestrictionStart, restrictionInForce, summariseDays } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatUntil, localDateString } from '../../lib/time';
 import {
   RISK_LEVEL_LABELS,
@@ -53,13 +54,17 @@ const OUTCOME_STATUS: Record<ScanRecord['outcome'], { kind: StatusKind; text: st
 };
 
 /** Outcome pill; a dismissed overstay alert adds a grey "Dismissed · reason" pill (history keeps both). */
-export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'alertDismissal' | 'flagCheck' | 'exemption'>, expired = false): TemplateResult {
+export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'alertDismissal' | 'flagCheck' | 'exemption' | 'meta'>, expired = false): TemplateResult {
   const ex = scan?.exemption;
+  const sign = redSignOf(scan?.meta?.restriction?.redSign);
   const main =
     // Field test 2026-12-07 1.3: the sighting's timing is past its allowance (or period): EXPIRED.
     expired ? html`<span data-testid="expired-chip">${statusPill('overdue', 'Expired')}</span>`
     : ex?.by === 'dismissed_earlier'
       ? statusPill('permit_valid', `Exempt · ${DISMISS_LABEL[ex.reason]}`)
+      // Owner 27/12/2026: a scan under a red sign says which sign.
+      : sign && o === 'reviewed' ? statusPill('overstay', sign.label)
+      : sign && o === 'overstay' ? statusPill('overstay', `${sign.label} · time ended`)
       : statusPill(OUTCOME_STATUS[o].kind, OUTCOME_STATUS[o].text);
   const dismissal = scan?.alertDismissal;
   return dismissal
@@ -163,7 +168,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
 
   const observationRow = (o: Observation, now: number): TemplateResult => {
     const elapsed = now - o.startedAt;
-    const over = elapsed >= (o.limitMinutes + o.graceMinutes) * 60_000;
+    const over = now >= allowanceEnd(o);
     const expired = timingDisplay(o, now) === 'expired';
     const first = firstScans.get(o.id);
     return html`<li>
@@ -198,13 +203,13 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         ${l.untimedControls?.length
           ? html`<p class="mt-2 text-xs font-semibold text-neutral-600">Other signs (not timed)</p>
               <ul class="grid gap-0.5 text-sm text-neutral-700" data-testid="untimed-controls">
-                ${l.untimedControls.map((u) => html`<li>${u.label} · ${summariseDays(u.days)} ${u.allDay ? 'all times' : `${u.startTime}–${u.endTime}`}${u.description ? html` <span class="text-neutral-500">— ${u.description}</span>` : nothing}</li>`)}
+                ${l.untimedControls.map((u) => html`<li>${u.label} · ${summariseDays(u.days)} ${u.allDay ? 'all times' : `${u.startTime}–${u.endTime}`}${redSignOf(u.control) ? ` · ${u.extent === 'whole' ? 'whole kerb' : 'part of kerb'}` : ''}${u.description ? html` <span class="text-neutral-500">— ${u.description}</span>` : nothing}</li>`)}
               </ul>`
           : nothing}
         ${l.noTimedRestrictions || l.noPermitRestrictions
           ? html`<p class="mt-2 text-sm text-neutral-700" data-testid="no-restrictions">${[l.noTimedRestrictions ? 'No timed restrictions' : '', l.noPermitRestrictions ? 'No residential permit restrictions' : ''].filter(Boolean).join(' · ')}</p>`
           : nothing}
-        ${!l.restrictions.length && !l.noTimedRestrictions ? html`<div class="mt-2">${banner('alert', 'Restrictions to enter', 'Imported without restrictions. Add them with Edit before scanning here.', 'pending-note')}</div>` : nothing}
+        ${isPlaceholderList(l) ? html`<div class="mt-2">${banner('alert', 'Restrictions to enter', 'Imported without restrictions. Add them with Edit before scanning here.', 'pending-note')}</div>` : nothing}
         <ul class="mt-3 grid gap-1 text-sm" data-testid="restriction-lines">
           ${l.restrictions.map(
             (r) => html`<li class="flex flex-wrap items-center gap-2">

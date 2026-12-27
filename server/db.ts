@@ -33,6 +33,7 @@ import migration030 from './migrations/030_missing_list_reports.sql?raw';
 import migration031 from './migrations/031_report_resolution.sql?raw';
 import migration032 from './migrations/032_sightings_indexes.sql?raw';
 import migration033 from './migrations/033_watchdog_passes.sql?raw';
+import migration034 from './migrations/034_offence_621.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -80,6 +81,7 @@ export const MIGRATIONS: Migration[] = [
   { id: '031_report_resolution', sql: migration031 },
   { id: '032_sightings_indexes', sql: migration032 },
   { id: '033_watchdog_passes', sql: migration033 },
+  { id: '034_offence_621', sql: migration034 },
 ];
 
 /** The migration ids in the order they run (tests/migrations.test.ts). */

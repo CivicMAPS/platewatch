@@ -23,6 +23,7 @@ import { sightingExpired } from '../../lib/timingLife';
 
 const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
   overstay_701: () => statusPill('overstay', 'Overstay · 701'),
+  no_parking_621: () => statusPill('overstay', '621 · No Parking'),
   payment_702: () => statusPill('overstay', '702 · No valid payment'),
   hot_list: () => statusPill('hot_sighting', 'Hot list'),
   lookalike: () => statusPill('verify', 'Look-alike'),

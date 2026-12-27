@@ -1,7 +1,7 @@
 # Signs without a time limit, and the red-sign pop-up
 
-**Status:** design for the owner's approval. Nothing is built.
-**Asked for (owner, 27/12/2026):** a way to enter signs that have no time allocated, and a pop-up on a scan showing the red sign restriction. Clearway (CW) and No Stopping (NS) show the sign; No Parking (NP) starts a 5-minute timer for all vehicles.
+**Status:** approved by the owner on 27/12/2026, with the No Parking timing below.
+**Asked for (owner, 27/12/2026):** a way to enter signs that have no time allocated, and a pop-up on a scan showing the red sign restriction. Clearway (CW) and No Stopping (NS) show the sign; No Parking (NP) is timed for all vehicles.
 
 Boards: [handset](2026-12-27-untimed-signs/signs-handset.png), [console](2026-12-27-untimed-signs/signs-console.png), [source](2026-12-27-untimed-signs/signs-mock.html). All data in them is made up.
 
@@ -15,12 +15,13 @@ Boards: [handset](2026-12-27-untimed-signs/signs-handset.png), [console](2026-12
 | Case | Scan result | Patrol camera |
 | --- | --- | --- |
 | CW or NS in force | Amber pop-up with the sign in red, the plate and "No stopping allowed". No timer. | The same alert, once per vehicle. The sign stays on screen while in force. |
-| NP in force, first scan | Blue pop-up with the sign in red; the 5-minute timer starts. | Timer starts; brief confirmation, no pause. |
-| NP, scanned again within 5 minutes | Time left. | Silent. |
-| NP, scanned again after 5 minutes | Amber pop-up with the time over. | The same alert. |
+| NP in force, first scan | Blue pop-up with the sign in red; the 2-minute timer starts. "Can issue from" shows first seen plus 5 minutes. | Timer starts; brief confirmation, no pause. |
+| NP, scanned again within 2 minutes | Time left. | Silent. |
+| NP, scanned again from 2 to 5 minutes | Amber pop-up. The infringement can be prepared. Issuing it, or an official warning, is locked with a countdown. | The same alert, once per vehicle. |
+| NP, 5 minutes or more after the first scan | The infringement (621) and official warning unlock. | The same alert, unlocked. |
 | Sign not in force | As today. | As today. |
 
-- Permits, disability permits and tags neither exempt a vehicle nor lengthen the 5 minutes.
+- Permits, disability permits and tags neither exempt a vehicle nor change when issuing opens.
 - The officer can dismiss for a vehicle that is allowed to stop, such as a taxi picking up in a clearway.
 - Hot list alerts always come first.
 - When a red sign and a time limit overlap, the red sign wins.
@@ -40,11 +41,22 @@ Road Safety Road Rules 2017 (Vic), authorised version 018 (1 July 2022). A later
 | --- | --- | --- |
 | 167 No Stopping | Must not stop | No timer |
 | 176 Clearway | Must not stop, except a public bus or commercial passenger vehicle dropping off or picking up passengers | No timer; dismiss button |
-| 168 No Parking | Only while dropping off or picking up, staying within 3 metres, and within the time on the sign. **2 minutes** if the sign gives none; **5 minutes** with a disability permit | See decision 1 |
+| 168 No Parking | Only while dropping off or picking up, staying within 3 metres, and within the time on the sign. **2 minutes** if the sign gives none; **5 minutes** with a disability permit | See No Parking timing |
 
-A 5-minute timer never alerts too early for a sign that shows no time. A sign showing a longer time needs that time instead.
+## No Parking timing (owner, 27/12/2026)
 
-## Decisions for the owner
+The rule allows 2 minutes. Councils add a small allowance on top, making 5. So:
 
-1. **No Parking time.** The rule gives 5 minutes only with a disability permit; other vehicles get 2. Recommended: keep 5 minutes for all as the owner directed, as an operational allowance. Screens say "5 minutes passed", never that 5 minutes is the legal limit.
-2. **Issuing.** PlateWatch issues only 701, 702 and 728. The codes for these signs (621 No Parking, 793 No Stopping, 800 Clearway) are in its offence catalogue but cannot be issued. Recommended: this work records only. An overstay on the No Parking timer must never offer 701, which is a different offence.
+- The timer is 2 minutes, stored as a 2-minute limit with 3 minutes' grace.
+- The infringement process can start after 2 minutes, once a second scan shows the vehicle still there.
+- Neither an infringement nor an official warning can be issued until 5 minutes after the first scan. The server refuses an earlier one too, so the lock does not depend on the handset alone.
+- If the sign shows its own time, that time replaces the 2 minutes. Issuing opens at 5 minutes or at the sign's time, whichever is later.
+- With a disability permit recorded, the rule itself allows 5 minutes, so preparing also waits until 5.
+
+## Issuing
+
+PlateWatch issues only 701, 702 and 728 today. No Parking needs 621 (rule 168(1)), whose wording is already in the offence catalogue. It needs a new hand-off version (1.3), a server migration and a verifier rule, as 728 did. EnforcementMAPS must also accept 1.3 before a 621 can be issued through it. The No Parking timer never offers 701, which is a different offence.
+
+## Not in this work
+
+Clearway (800) and No Stopping (793) are recorded only, as approved. Issuing them needs the owner's word first.

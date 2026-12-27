@@ -16,7 +16,7 @@ h2{font-size:16px;margin:0 0 10px}h3{font-size:13px;margin:12px 0 6px;font-weigh
 .chips{display:flex;flex-wrap:wrap;gap:7px}.c{min-height:44px;min-width:44px;padding:0 13px;border-radius:22px;border:1px solid var(--ln2);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:600;font-size:14px}.c.on{background:var(--p);border-color:var(--p);color:#fff}.c b{font-family:ui-monospace,monospace;margin-right:6px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.in{border:1px solid var(--ln2);border-radius:6px;min-height:46px;padding:11px 12px;background:#fff}.ck{display:flex;gap:10px;align-items:center;margin:11px 0 0}.box{width:20px;height:20px;border:2px solid var(--ln2);border-radius:4px;flex:none}
 .hint{font-size:13px;color:var(--mut);margin:7px 0 0}
-.btn{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:9px;border:1px solid var(--ln2);background:#fff;font-weight:700;margin-top:10px}.btn.pr{background:var(--p);border-color:var(--p);color:#fff}
+.btn{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:9px;border:1px solid var(--ln2);background:#fff;font-weight:700;margin-top:10px}.btn.off{background:var(--sub);color:var(--mut)}.btn.pr{background:var(--p);border-color:var(--p);color:#fff}
 .line{display:inline-block;background:#fff;border:2px solid var(--red);color:var(--red);border-radius:4px;font-weight:700;font-size:13px;padding:2px 7px;margin:0 5px 5px 0}.line.g{border-color:var(--grn);color:var(--grn)}
 .dim{position:absolute;inset:0;background:rgba(0,0,0,.42)}.pop{position:absolute;left:16px;right:16px;top:86px;background:#fff;border:3px solid var(--al);border-radius:14px;padding:18px;text-align:center}
 .pop.pe{border-color:var(--pe)}
@@ -50,31 +50,32 @@ table{width:100%;border-collapse:collapse}th{text-align:left;font-size:13px;colo
 <div class="btn pr">Keep record</div><div class="btn">Allowed to stop · dismiss</div>
 <p class="hint">Allowed on a clearway: a bus, taxi or rideshare picking up or dropping off passengers.</p></div></div></figure>
 
-<figure><figcaption>3. No Parking, first scan<small>The 5-minute timer starts for every vehicle</small></figcaption><div class="ph">
+<figure><figcaption>3. No Parking, first scan<small>The 2-minute timer starts for every vehicle</small></figcaption><div class="ph">
 <div class="bar"><span>←</span><span class="g">Result<small>SAMPLE ST, demo rd &amp; example pde</small></span></div><div class="bd"></div><div class="dim"></div>
-<div class="pop pe"><div class="sign">NO PARKING<span>MON-FRI 8:00-18:00</span></div><span class="pill p">◷ 5 MIN TIMER STARTED</span><div style="margin-top:14px"><span class="pl big">ABC123</span></div>
-<div class="time m">4:58</div><p>Check again from <b class="m">10:07:12</b></p>
-<div class="kv"><span>First seen</span><b class="m">10:02:12</b><span>Permits</span><b>Do not extend the 5 minutes</b></div>
-<div class="btn pr">OK</div><div class="btn">Allowed to stop · dismiss</div></div></div></figure>
+<div class="pop pe"><div class="sign">NO PARKING<span>MON-FRI 8:00-18:00</span></div><span class="pill p">◷ 2 MIN TIMER STARTED</span><div style="margin-top:14px"><span class="pl big">ABC123</span></div>
+<div class="time m">1:58</div><p>Time ends at <b class="m">10:04:12</b></p><div class="kv"><span>First seen</span><b class="m">10:02:12</b><span>Can issue from</span><b class="m">10:07:12</b><span>Permits</span><b>Do not exempt here</b></div><div class="btn pr">OK</div><div class="btn">Allowed to stop · dismiss</div></div></div></figure>
 
-<figure><figcaption>4. No Parking, time passed<small>Scanned again after 5 minutes</small></figcaption><div class="ph">
+<figure><figcaption>4. After 2 minutes<small>Prepare now; issuing is locked</small></figcaption><div class="ph">
 <div class="bar"><span>←</span><span class="g">Result<small>SAMPLE ST, demo rd &amp; example pde</small></span></div><div class="bd"></div><div class="dim"></div>
-<div class="pop"><div class="sign">NO PARKING<span>MON-FRI 8:00-18:00</span></div><span class="pill a">⚠ 5 MINUTES PASSED</span><div style="margin-top:14px"><span class="pl big">ABC123</span></div>
-<div class="time m" style="color:var(--als)">6m 31s</div><p>since the first scan · <b>1m 31s over</b></p>
-<div class="kv"><span>First seen</span><b class="m">10:02:12</b><span>Seen again</span><b class="m">10:08:43</b></div>
-<div class="btn pr">Keep record</div><div class="btn">Vehicle moved · restart timer</div><div class="btn">Allowed to stop · dismiss</div></div></div></figure>
+<div class="pop "><div class="sign">NO PARKING<span>MON-FRI 8:00-18:00</span></div><span class="pill a">⚠ 2 MINUTES PASSED</span><div style="margin-top:14px"><span class="pl big">ABC123</span></div>
+<div class="time m" style="color:var(--als)">3m 10s</div><p>since the first scan</p><div class="kv"><span>First seen</span><b class="m">10:02:12</b><span>Seen again</span><b class="m">10:05:22</b><span>Can issue from</span><b class="m">10:07:12</b></div><div class="btn pr">Prepare infringement · 621</div><div class="btn off">🔒 Issue opens in 1:50</div><div class="btn off">🔒 Official warning in 1:50</div><div class="btn">Driver returned</div></div></div></figure>
 
-<figure><figcaption>5. On patrol<small>Sign stays on screen; each vehicle alerts once</small></figcaption><div class="ph">
+<figure><figcaption>5. After 5 minutes<small>Infringement and official warning unlock</small></figcaption><div class="ph">
+<div class="bar"><span>←</span><span class="g">Result<small>SAMPLE ST, demo rd &amp; example pde</small></span></div><div class="bd"></div><div class="dim"></div>
+<div class="pop "><div class="sign">NO PARKING<span>MON-FRI 8:00-18:00</span></div><span class="pill a">⚠ 5 MINUTES PASSED</span><div style="margin-top:14px"><span class="pl big">ABC123</span></div>
+<div class="time m" style="color:var(--als)">5m 04s</div><p>since the first scan</p><div class="kv"><span>First seen</span><b class="m">10:02:12</b><span>Seen again</span><b class="m">10:05:22</b><span>Offence</span><b>621 · No Parking</b></div><div class="btn pr">Issue infringement · 621</div><div class="btn">Official warning</div><div class="btn">Driver returned</div><div class="btn">Vehicle moved · restart timer</div></div></div></figure>
+
+<figure><figcaption>6. On patrol<small>Sign stays on screen; each vehicle alerts once</small></figcaption><div class="ph">
 <div class="cam"><div style="display:flex;gap:12px;align-items:center;padding:13px 14px 0"><span>←</span><div style="flex:1"><b>Sample St</b><br><small>Demo Rd to Example Pde</small></div><b class="sos">SOS</b></div>
 <div class="strip"><span>CLEARWAY</span><span>until 09:30</span></div>
 <div style="position:absolute;left:46px;right:46px;top:300px;border:4px solid var(--acc);border-radius:8px;background:#fff;color:#111;text-align:center;padding:10px" class="m"><span style="font-size:44px">ABC 123</span></div>
 <div class="al"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="line" style="margin:0;font-size:16px;padding:4px 10px">CLEARWAY</span><span class="pl">ABC123</span></div><p style="margin:10px 0 0;font-weight:700;font-size:18px">No stopping allowed</p><p style="margin:2px 0 0">In force until 09:30</p><div class="two"><div class="btn">Dismiss</div><div class="btn pr">Keep record</div></div></div></div></div></figure>
 </section>
 
-<section class="board" id="console"><figure style="width:1250px"><figcaption>6. Console kerb form<small>A second table under Parking restrictions, with the same choices as the handset</small></figcaption><div class="con"><div class="top">PlateWatch</div><main><h1 style="margin:0 0 14px;font-size:24px">Sample Street</h1>
+<section class="board" id="console"><figure style="width:1250px"><figcaption>7. Console kerb form<small>A second table under Parking restrictions, with the same choices as the handset</small></figcaption><div class="con"><div class="top">PlateWatch</div><main><h1 style="margin:0 0 14px;font-size:24px">Sample Street</h1>
 <div class="card"><h2>Parking restrictions</h2><table><tr><th>Sign code</th><th>Allowance</th><th>Days</th><th>Hours</th><th>Grace</th><th>Space type</th><th>Notes</th></tr><tr><td><div class="in m">2P</div></td><td><div class="in">120 min</div></td><td><span class="d on">M</span><span class="d on">T</span><span class="d on">W</span><span class="d on">T</span><span class="d on">F</span><span class="d">S</span><span class="d">S</span></td><td><div class="in m">09:30 – 16:00</div></td><td><div class="in">0</div></td><td><div class="in">Ticket ▾</div></td><td><div class="in" style="color:var(--mut)">Optional</div></td></tr></table><span class="add">+ Add restriction</span></div>
 <div class="card"><h2>Signs without a time limit</h2><table><tr><th>Sign</th><th>Days</th><th>Hours</th><th>Applies to</th><th>When a vehicle is scanned</th><th>Notes</th></tr>
 <tr><td><div class="in"><b class="m">CW</b> Clearway ▾</div></td><td><span class="d on">M</span><span class="d on">T</span><span class="d on">W</span><span class="d on">T</span><span class="d on">F</span><span class="d">S</span><span class="d">S</span></td><td><div class="in m">07:00 – 09:30</div></td><td><div class="in">Whole kerb ▾</div></td><td>Pop-up, no timer</td><td><div class="in">Tow away</div></td></tr>
-<tr><td><div class="in"><b class="m">NP</b> No Parking ▾</div></td><td><span class="d on">M</span><span class="d on">T</span><span class="d on">W</span><span class="d on">T</span><span class="d on">F</span><span class="d">S</span><span class="d">S</span></td><td><div class="in m">16:00 – 18:30</div></td><td><div class="in">Whole kerb ▾</div></td><td>Pop-up, 5 min timer</td><td><div class="in" style="color:var(--mut)">Optional</div></td></tr>
+<tr><td><div class="in"><b class="m">NP</b> No Parking ▾</div></td><td><span class="d on">M</span><span class="d on">T</span><span class="d on">W</span><span class="d on">T</span><span class="d on">F</span><span class="d">S</span><span class="d">S</span></td><td><div class="in m">16:00 – 18:30</div></td><td><div class="in">Whole kerb ▾</div></td><td>Pop-up, 2 min timer, issue from 5 min</td><td><div class="in" style="color:var(--mut)">Optional</div></td></tr>
 <tr><td><div class="in"><b class="m">NS</b> No Stopping ▾</div></td><td><span class="d on">M</span><span class="d on">T</span><span class="d on">W</span><span class="d on">T</span><span class="d on">F</span><span class="d on">S</span><span class="d on">S</span></td><td><div class="in">All day</div></td><td><div class="in">Part of kerb ▾</div></td><td>Shown on the kerb card only</td><td><div class="in">Last 10 m</div></td></tr></table><span class="add">+ Add sign</span></div></main></div></figure></section>
 </body></html>

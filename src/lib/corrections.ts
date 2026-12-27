@@ -54,10 +54,14 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     : currentList;
   if (!list) throw new Error('List unavailable.');
   const at = s.meta.capturedAt;
+  // Taken inside a section with no time limit then (a bus zone, or a loading zone out of hours): only a
+  // timing of that section can continue, never one from the rest of the kerb.
+  const untimedSection = s.meta.section?.inside && !s.meta.restriction ? s.meta.section : undefined;
   const eligible: Observation[] = [];
   if (list.type === 'timed') {
     for (const o of (await obs.getAll()).map(toMidnight)) {
       if (o.key !== plateKey(plate) || o.windowEndsAt <= at || (o.closedAt && o.closedAt <= at)) continue;
+      if (untimedSection && !(untimedSection.id && o.sectionId === untimedSection.id)) continue;
       const timingLocation = o.timingLocation?.extentId !== undefined ? o.timingLocation
         : capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
       const candidate = { ...o, timingLocation };
@@ -65,6 +69,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     }
   }
   const result = evaluate({at, plate, list, timingLocation: location, hotLists: lists.filter(l => l.type === 'hot'),
+    ...(untimedSection?.id ? { sectionId: untimedSection.id } : {}),
     allowLists: lists.filter(l => l.type === 'allow'), observations: eligible.filter(o => o.startedAt <= at).map(o => ({...o,status:'active'}))});
   // A permit pop-up cannot be asked again here: a permit applying here keeps the record exempt;
   // otherwise the timing behind it applies.

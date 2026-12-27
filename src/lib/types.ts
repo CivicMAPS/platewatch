@@ -441,7 +441,7 @@ export interface CaptureMeta {
   restriction?: TimedRestriction | null;
   payment?: PaymentAreas;
   /** The kerb section the scan was placed against: in it (GPS or the officer), or outside it on the officer's word. */
-  section?: { name: string; inside: boolean; by: 'gps' | 'officer'; toEndM?: number };
+  section?: { id?: string; name: string; inside: boolean; by: 'gps' | 'officer'; toEndM?: number };
   /**
    * The permit zone the scan was checked against: on a permit zone list (with its schedule, if
    * any), or on a timed kerb that was a permit zone at that moment ("PZ at all other times"; the

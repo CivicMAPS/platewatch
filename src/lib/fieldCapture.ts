@@ -88,7 +88,8 @@ const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
 
 /** Zones and signs surveyors name in words or codes, in the capture's text or its name ("LZ15", "TAXI ZONE"). */
 const ZONES: readonly (readonly [RegExp, string, string])[] = [
-  [/\b(?:LOADING\s+ZONE|LZ)\s*(?:(\d+)\s*(?:MINUTES|MINS?|M)?\b)?/i, 'loading_zone', 'LZ'],
+  // A number that opens a time range ("LOADING ZONE 0800-1800") or a fraction is not its minutes.
+  [/\b(?:LOADING\s+ZONE|LZ)\s*(?:(?!\d{1,2}:?\d{2}\s+\d{3,4}\b|\d+(?::\d{2})?\s*(?:-|–|to|\/)\s*\d)(\d{1,3})\s*(?:MINUTES?|MINS?|M)?\b)?/i, 'loading_zone', 'LZ'],
   [/\bBUS\s+(?:ZONE|STOP)\b/i, 'bus_zone', 'Bus zone'],
   [/\bTAXI\s+ZONE\b/i, 'taxi_zone', 'Taxi zone'],
   [/\bWORKS?\s+ZONE\b/i, 'works_zone', 'Works zone'],
@@ -98,6 +99,8 @@ const ZONES: readonly (readonly [RegExp, string, string])[] = [
   [/\bNO\s+PARKING\b/i, 'no_parking', 'No Parking'],
   [/\bCLEARWAY\b/i, 'clearway', 'Clearway'],
 ];
+/** A time in words: "10 MIN", "1 HOUR". */
+const DURATION = /\b(\d{1,3})\s*(MINUTES?|MINS?|HOURS?|HRS?)\b/i;
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
 /** Where the sign's days or hours start; whole day names only, as "Montague" is a street. */
@@ -153,7 +156,13 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     }
     return null;
   };
-  zone = zoneIn(take) ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : zoneIn((re) => re.exec(title)));
+  const inText = zoneIn(take);
+  zone = inText ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : zoneIn((re) => re.exec(title)));
+  // The time on the zone's sign: No Parking and loading zones run by it; on any other sign it is told of.
+  const lasts = zone && !/^LZ\d/.test(zone.sign) ? take(DURATION) ?? (inText ? null : DURATION.exec(title)) : null;
+  const minutes = lasts ? Number(lasts[1]) * (/^H/i.test(lasts[2]!) ? 60 : 1) : 0;
+  if (zone && lasts && zone.control === 'loading_zone') zone.sign = `LZ${minutes}`;
+  else if (zone && lasts && zone.control === 'no_parking') zone.minutes = String(minutes);
 
   // The sign: the rest of the text from the first sign code (or PERMIT ZONE), days or hours.
   const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, /\bP\s+(?:TICKET|METER)\b/i].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
@@ -171,6 +180,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const notes = [source];
   if (payStayTitle) notes.push(`PayStay zone ${payStayTitle} from the capture's name.`);
   if (!side) notes.push('Side not recorded: check on site.');
+  if (zone && lasts && !zone.minutes && zone.control !== 'loading_zone') notes.push(`Also on the sign, not imported: ${lasts[0]}.`);
   const row: CaptureRow = {
     road_segment_id: roadSegmentId,
     patrol_zone: pea,
@@ -200,6 +210,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
       restrictions_status: 'supplied',
       control: zone ? zone.control : kind === 'ticket' ? 'ticket' : kind === 'meter' ? 'metered' : 'time_limit',
       sign: zone ? zone.sign : sign![1]!.toUpperCase(),
+      ...(zone?.minutes ? { minutes: zone.minutes } : {}),
       days: days.replace(/\s+/g, ' ').trim(),
       start: t ? pad(t[1]!, t[2]!) : '',
       end: t ? pad(t[3]!, t[4]!) : '',
@@ -238,11 +249,33 @@ export function pinsToSection(captures: readonly FieldCapture[]): KerbSection | 
   return ends ? { a: ends[0], b: ends[1] } : { a: pins[0]! };
 }
 
-/** The same sign on the same kerb: captures at the start and end of a zone give one row. */
-export function captureKey(r: CaptureRow): string {
+/** The kerb as captured: its street, cross streets in either order, and side. */
+function captureKerb(r: CaptureRow): string {
   const a = r.from_street!.toLowerCase();
   const b = r.to_street!.toLowerCase();
-  return [r.street!.toLowerCase(), a < b ? `${a}|${b}` : `${b}|${a}`, r.side, r.restrictions_status, r.control ?? '', r.sign ?? '', r.days ?? '', r.start ?? '', r.end ?? '', r.paystay_zones, r.meter_ids].join('::');
+  return [r.street!.toLowerCase(), a < b ? `${a}|${b}` : `${b}|${a}`, r.side].join('::');
+}
+
+/** The same sign on the same kerb: captures at the start and end of a zone give one row. */
+export const captureKey = (r: CaptureRow): string =>
+  [captureKerb(r), r.restrictions_status, r.control ?? '', r.sign ?? '', r.minutes ?? '', r.days ?? '', r.start ?? '', r.end ?? '', r.paystay_zones, r.meter_ids].join('::');
+
+/** Said of a capture that does not record which of two roads of the same name it is on. */
+export const UNCLEAR_ROAD = '?';
+
+/**
+ * Two roads can have the same street, cross streets and side. Captures there are told apart by road
+ * segment ID, else by suburb: '' when there is one road, else which one.
+ */
+export function captureRoads(rows: readonly CaptureRow[]): string[] {
+  const kerbs = new Map<string, CaptureRow[]>();
+  for (const r of rows) kerbs.set(captureKerb(r), [...(kerbs.get(captureKerb(r)) ?? []), r]);
+  const several = (on: readonly CaptureRow[], field: string) => new Set(on.map((r) => r[field]?.toLowerCase()).filter(Boolean)).size > 1;
+  return rows.map((r) => {
+    const on = kerbs.get(captureKerb(r))!;
+    const field = several(on, 'road_segment_id') ? 'road_segment_id' : on.every((x) => x.road_segment_id) || !several(on, 'suburb') ? null : 'suburb';
+    return field ? r[field]?.toLowerCase() || UNCLEAR_ROAD : '';
+  });
 }
 
 /* ───────────────────────────── Readers ───────────────────────────── */

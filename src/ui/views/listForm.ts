@@ -9,7 +9,7 @@ import { sectionMap } from '../sectionMap';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllowLists, getList, getTimedLists, putList, uid } from '../../lib/db';
 import { patrolZones, zoneNames } from '../../lib/listIndex';
-import { formatBays, parseBays } from '../../lib/importer';
+import { formatBays, parseBays } from '../../lib/segmentText';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy, withPrunedPaidBy } from '../../lib/payment';
 import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, isPermitZoneCode, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';

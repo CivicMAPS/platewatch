@@ -111,7 +111,7 @@ export function emptyRestriction(id = newRestrictionId()): RestrictionDraft {
 const signDraft = (c: UntimedControl, id: string): SignDraft => ({
   id, control: c.control, extent: c.extent === 'whole' ? 'whole' : 'part', days: [...(c.days ?? [])], allDay: c.allDay === true,
   startTime: c.startTime ?? '', endTime: c.endTime ?? '', minutes: c.signMinutes ? String(c.signMinutes) : '', description: c.description ?? '',
-  ...(c.section ? { section: c.section } : {}),
+  ...(c.section ? { section: readSection(c.section)! } : {}),
 });
 export const emptySign = (id = newRestrictionId()): SignDraft => signDraft(newSign(), id);
 
@@ -121,8 +121,8 @@ function signOf(s: SignDraft, was?: UntimedControl): UntimedControl {
   const { signMinutes: _m, extent: _e, ...base } = withControl(was ?? { ...newSign(), control: 'other', label: '' }, s.control);
   return cleanSign({
     ...base, days: s.days, allDay: s.allDay, startTime: s.startTime, endTime: s.endTime, description: s.description,
-    // A sign stored before this setting stays without one until it is marked "Whole kerb".
-    ...(s.extent === 'whole' || !was || was.extent ? { extent: s.extent } : {}),
+    // A sign stored before this setting stays without one until it is marked "Whole kerb" or given an end.
+    ...(s.extent === 'whole' || !was || was.extent || s.section?.a || s.section?.b ? { extent: s.extent } : {}),
     ...(s.minutes.trim() ? { signMinutes: Number(s.minutes) } : {}),
     ...(s.section ? { section: s.section } : {}),
   });
@@ -378,9 +378,13 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
   const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
   // An end placed in the console is marked with who saved it, by number.
-  const known = new Set((base?.untimedControls ?? []).flatMap((c) => [c.section?.a, c.section?.b]).map((p) => JSON.stringify(p)));
+  // The database does not keep the order of an end's fields, so they are compared one by one.
+  const known = (base?.untimedControls ?? []).flatMap((c) => [c.section?.a, c.section?.b]).flatMap((p) => (p ? [p] : []));
+  const samePin = (p: SectionPoint, q: SectionPoint) => p.lat === q.lat && p.lng === q.lng && p.source === q.source;
   const placed = (p: SectionPoint | undefined) => {
-    if (!p || p.source !== 'map' || known.has(JSON.stringify(p))) return p;
+    if (!p || p.source !== 'map') return p;
+    const stored = known.find((q) => samePin(p, q) && p.at === q.at && p.officer === q.officer) ?? known.find((q) => samePin(p, q));
+    if (stored) return stored;
     const { officer: _o, ...rest } = p;
     return { ...rest, at: a.now, ...(a.officer ? { officer: a.officer } : {}) };
   };

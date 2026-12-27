@@ -3,7 +3,7 @@ import { isNoList, NO_LIST, openTimings } from '../../lib/noList';
 import { markListUsed } from '../../lib/recentLists';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
-import { defaultListName } from '../../lib/importer';
+import { defaultListName } from '../../lib/segmentText';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentInForce, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';

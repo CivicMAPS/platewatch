@@ -245,6 +245,22 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query("delete from lists where id = 'kerb-trial'");
   });
 
+  it('an end of a section placed on the map keeps who placed it when the kerb comes back from PostgreSQL (review of PR #197)', async () => {
+    const end = (lng: number) => ({ lat: -37.81, lng, source: 'map' as const, at: 100, officer: '111' });
+    const base = {
+      id: 'jsonb-kerb', type: 'timed', name: '', notes: '', createdAt: 1, updatedAt: 1, allowListIds: [], restrictions: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: '' },
+      untimedControls: [{ control: 'bus_zone', label: 'Bus zone', days: [1], allDay: true, startTime: '00:00', endTime: '24:00', description: '', extent: 'part', section: { a: end(144.96), b: end(144.961) } }],
+    };
+    const stored = (await db.query('select $1::jsonb as body', [JSON.stringify(base)])).rows[0].body;
+    expect(Object.keys(stored.untimedControls[0].section.a)).not.toEqual(Object.keys(end(1)));
+    const { buildKerbList, draftFromList, readKerbDraft } = await import('../src/lib/kerbForm');
+    const draft = readKerbDraft(JSON.parse(JSON.stringify({ ...draftFromList(stored), suburb: 'Testville' })));
+    const saved = buildKerbList(draft, { base: stored, id: stored.id, now: 200, from: 'test', officer: '222' });
+    expect(saved.segment.suburb).toBe('Testville');
+    expect(saved.untimedControls).toEqual(base.untimedControls);
+  });
+
   it('decisions 3e and 3f: a manager publishes one kerb list from the console form; from a report, the report is marked published in the same transaction', async () => {
     const jpeg = Buffer.from('fake-sign-for-the-kerb-form');
     const sha = createHash('sha256').update(jpeg).digest('hex');

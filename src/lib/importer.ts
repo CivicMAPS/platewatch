@@ -42,18 +42,24 @@ import {
   type VehicleDetails,
   type Weekday,
 } from './types';
-import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, pinsToSection, type FieldCapture } from './fieldCapture';
-import { sectionAccuracy, sectionLength } from './kerbSection';
+import { captureKey, captureRoads, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, pinsToSection, UNCLEAR_ROAD, type FieldCapture } from './fieldCapture';
+import { compareSections, sectionAccuracy, sectionLength, sectionPlaceName, sectionSignName } from './kerbSection';
 import { distanceToPoints, segmentNameKey, segmentPoints, type LatLng } from './segmentPosition';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
 import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
 import { manualPermitError, type ManualPermitInput } from './permitList';
 import { localDateString } from './time';
 import { parseCsv } from './csv';
+import { defaultListName, describeSegment, formatBays, normName, parseBays, segmentKey, shortName } from './segmentText';
+
+export { defaultListName, describeSegment, formatBays, normName, parseBays, segmentKey, shortName };
 
 /* ───────────────────────────── Results ───────────────────────────── */
 
 type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
+
+/** One sign (or meter) recorded on site: where its pins are, and its section when it covers part of the kerb. */
+interface CapturedRow { line: number; row: Row; pins?: KerbSection; section?: KerbSection }
 
 export interface TimedDraft {
   /** A blank provider column clears sign assignments. An omitted column leaves them alone. */
@@ -62,8 +68,12 @@ export interface TimedDraft {
   list: Draftable<TimedList>;
   /** The same published list ID is used by local import and the manager console. */
   systemId?: string;
-  /** From pins recorded on site: they add their signs to the kerb and say nothing of its others. */
-  captured?: boolean;
+  /**
+   * From pins recorded on site: they add their signs to the kerb and say nothing of its others. The rows
+   * are kept, as the kerb is made again from those whose pins are accepted. `road` tells apart two roads
+   * of the same name (captureRoads).
+   */
+  captured?: { file: string; rows: CapturedRow[]; road: string };
   /** No timed rules yet (still to be surveyed): imported so the segment exists. */
   pending: boolean;
   /** File (and row) it came from, for the import report. */
@@ -335,74 +345,6 @@ function parseRuleTime(time: string): { allDay: boolean; startTime: string; endT
   return m ? parseTimes(m[1]!, m[2]!) : null;
 }
 
-/** "54-62;70", "54, 55, 56" → sorted bay numbers. */
-export function parseBays(input: string): number[] | null {
-  const out = new Set<number>();
-  for (const part of input.split(/[;,\s]+/).filter(Boolean)) {
-    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
-    if (!m) return null;
-    const a = Number(m[1]);
-    const b = m[2] ? Number(m[2]) : a;
-    if (b < a || b - a > 500) return null;
-    for (let n = a; n <= b; n++) out.add(n);
-  }
-  return [...out].sort((x, y) => x - y);
-}
-
-/** [54, 55, 56, 61] → "54–56, 61" (display); "54-56;61" with ascii = true (CSV). */
-export function formatBays(bays: readonly number[] | undefined, ascii = false): string {
-  const sorted = [...new Set(bays ?? [])].sort((x, y) => x - y);
-  const parts: string[] = [];
-  for (let i = 0; i < sorted.length; i++) {
-    let j = i;
-    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j]! + 1) j++;
-    parts.push(j > i ? `${sorted[i]}${ascii ? '-' : '–'}${sorted[j]}` : `${sorted[i]}`);
-    i = j;
-  }
-  return parts.join(ascii ? ';' : ', ');
-}
-
-
-/* ───────────────────────────── Segments and names ───────────────────────────── */
-
-const SUFFIX: Record<string, string> = { st: 'street', rd: 'road', ave: 'avenue', av: 'avenue', pde: 'parade', pl: 'place', hwy: 'highway', cres: 'crescent', ct: 'court', dr: 'drive', tce: 'terrace', bvd: 'boulevard', blvd: 'boulevard', cl: 'close', sq: 'square' };
-const SHORT: Record<string, string> = { street: 'St', road: 'Rd', avenue: 'Ave', parade: 'Pde', place: 'Pl', highway: 'Hwy', crescent: 'Cres', court: 'Ct', drive: 'Dr', terrace: 'Tce', boulevard: 'Bvd', lane: 'Lane' };
-
-/** Lower case, single spaces, a trailing St/Rd/Ave… spelled out ("Smith St" = "smith street"). */
-export function normName(s: string | undefined | null): string {
-  const words = (s ?? '').toLowerCase().replace(/[.']/g, '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  if (words.length > 1) words[words.length - 1] = SUFFIX[words[words.length - 1]!] ?? words[words.length - 1]!;
-  return words.join(' ');
-}
-
-/** Short display name: "Little Bourke Street" → "Little Bourke St". */
-export function shortName(s: string): string {
-  const words = s.trim().split(/\s+/);
-  const last = words[words.length - 1]?.toLowerCase() ?? '';
-  if (words.length > 1 && SHORT[last]) words[words.length - 1] = SHORT[last];
-  return words.join(' ');
-}
-
-/**
- * Identity of a timed list for matching on re-import: street, the unordered pair of cross
- * streets, the side, and the sub-segment bounds.
- */
-export function segmentKey(seg: StreetSegment): string {
-  const a = normName(seg.fromStreet);
-  const b = normName(seg.toStreet);
-  const sub = [normName(seg.subFrom), normName(seg.subTo)].filter(Boolean).join('>');
-  return [normName(seg.street), a < b ? `${a}|${b}` : `${b}|${a}`, seg.side, sub].join('::');
-}
-
-const SIDE_LETTER: Record<StreetSide, string> = { both: '', north: 'N', south: 'S', east: 'E', west: 'W', centre: 'C', odd: 'odd', even: 'even' };
-
-/** "Little Bourke St, Swanston St – Elizabeth St (S) · Bay 58 – Bay 72". */
-export function defaultListName(seg: StreetSegment): string {
-  const side = SIDE_LETTER[seg.side] ? ` (${SIDE_LETTER[seg.side]})` : '';
-  const sub = seg.subFrom ? ` · ${shortName(seg.subFrom)}${seg.subTo ? ` – ${shortName(seg.subTo)}` : ''}` : '';
-  return `${shortName(seg.street)}, ${shortName(seg.fromStreet)} – ${shortName(seg.toStreet)}${side}${sub}`;
-}
-
 /** "northern", "North side", "N", "centre", "both sides", "odd" → a StreetSide. */
 export function parseSide(input: string | null | undefined): StreetSide | null {
   const s = (input ?? '').trim().toLowerCase();
@@ -495,33 +437,39 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
 
 /** Field captures (CSV or KML from a mapping app): one template row per sign, with its pins as A and B. */
 function fieldCaptures(file: string, captures: FieldCapture[], out: ImportResult): void {
-  const rows: { line: number; row: Row; pins: FieldCapture[]; section?: KerbSection }[] = [];
-  const seen = new Map<string, (typeof rows)[number]>();
+  const read: { c: FieldCapture; row: Row; source: string }[] = [];
   for (const c of captures) {
     const { row, problem, source } = captureToRow(c);
-    if (!row) {
-      out.issues.push({ file, row: c.line, message: problem! });
-      continue;
-    }
-    const key = captureKey(row);
-    const earlier = seen.get(key);
-    if (earlier) {
-      // The same sign again (the other end of the zone): one row, with both captures noted.
-      earlier.row.notes = `${earlier.row.notes} ${source}`;
-      earlier.pins.push(c);
-      continue;
-    }
-    const r = { line: c.line, row, pins: [c] };
-    seen.set(key, r);
-    rows.push(r);
+    if (row) read.push({ c, row, source: source ?? '' });
+    else out.issues.push({ file, row: c.line, message: problem! });
   }
-  for (const r of rows) if (r.row.control && r.row.control !== 'permit_zone') r.section = pinsToSection(r.pins);
-  timedFromRows(file, rows, out, true);
+  const roads = captureRoads(read.map((r) => r.row));
+  const signs = new Map<string, { line: number; row: Row; road: string; captures: FieldCapture[] }>();
+  read.forEach(({ c, row, source }, i) => {
+    const key = `${roads[i]}::${captureKey(row)}`;
+    const earlier = signs.get(key);
+    if (!earlier) {
+      signs.set(key, { line: c.line, row, road: roads[i]!, captures: [c] });
+      return;
+    }
+    // The same sign again (the other end of the zone): one row, with both captures noted.
+    earlier.row.notes = `${earlier.row.notes} ${source}`;
+    for (const k of ['road_segment_id', 'suburb']) earlier.row[k] ||= row[k] ?? '';
+    earlier.captures.push(c);
+  });
+  const byRoad = new Map<string, CapturedRow[]>();
+  for (const { line, row, road, captures: on } of signs.values()) {
+    const pins = pinsToSection(on);
+    byRoad.set(road, [...(byRoad.get(road) ?? []), { line, row, ...(pins ? { pins, ...(row.control && row.control !== 'permit_zone' ? { section: pins } : {}) } : {}) }]);
+  }
+  for (const [road, rows] of byRoad) timedFromRows(file, rows, out, road);
 }
 
-function timedFromRows(file: string, rows: readonly { line: number; row: Row; section?: KerbSection }[], out: ImportResult, captured = false): void {
+/** `road` is given for rows recorded on site (captureRoads). */
+function timedFromRows(file: string, rows: readonly CapturedRow[], out: ImportResult, road?: string): void {
   const groups = new Map<string, { draft: TimedDraft; notes: string[]; untimed: UntimedControl[]; timed: number; lines: number[] }>();
-  for (const { line, row, section } of rows) {
+  for (const given of rows) {
+    const { line, row, section } = given;
     const issue = (message: string) => out.issues.push({ file, row: line, message });
     if (!row.street || !row.from_street || !row.to_street) {
       issue('road, between_from and between_to are required.');
@@ -609,7 +557,11 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row; se
       } else {
         const c = (control || (parsed && 'control' in parsed ? parsed.control : 'other')) as UntimedControl['control'];
         const label = parsed && 'note' in parsed ? parsed.note : row.sign || CONTROL_TEXT[c] || 'Other';
-        untimed = { control: c, label, days, ...times, description: exceptions };
+        if (c === 'no_parking' && override > 60) {
+          issue(`limit_minutes "${row.minutes}": the time on a No Parking sign is 1 to 60 minutes.`);
+          continue;
+        }
+        untimed = { control: c, label, days, ...times, description: exceptions, ...(c === 'no_parking' && Number.isFinite(override) ? { signMinutes: override } : {}) };
       }
       // Pins say where the sign is. One pin does not make a time limit less than the kerb's; it is the
       // first end of a zone, which never covers a whole kerb by itself.
@@ -632,7 +584,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row; se
         draft: {
           kind: 'timed',
           pending: true,
-          ...(captured ? { captured } : {}),
+          ...(road === undefined ? {} : { captured: { file, rows: [], road } }),
           paymentColumns: { parkingArea: 'parking_area' in row, easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row, meters: 'meter_ids' in row },
           source: `${file} row ${line}`,
           list: {
@@ -654,6 +606,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row; se
       groups.set(key, g);
     }
     g.lines.push(line);
+    g.draft.captured?.rows.push(given);
     const l = g.draft.list;
     // First value given wins for single-valued fields; lists of IDs are combined.
     if (!l.patrolZone && row.patrol_zone) l.patrolZone = row.patrol_zone;
@@ -788,10 +741,6 @@ function baysFromCsv(file: string, table: string[][], out: ImportResult): void {
   out.drafts.push(...groups.values());
 }
 
-export function describeSegment(seg: StreetSegment): string {
-  const sub = seg.subFrom ? `, ${seg.subFrom}${seg.subTo ? ` – ${seg.subTo}` : ''}` : '';
-  return `${seg.street} ${seg.fromStreet} – ${seg.toStreet}, ${seg.side === 'both' ? 'both sides' : `${seg.side} side`}${sub}`;
-}
 
 /* ───────────────────────────── Allow and hot CSV ───────────────────────────── */
 
@@ -1444,14 +1393,25 @@ export function parseImportFile(text: string, file: string, now = Date.now()): I
 /** Pins further than this from the kerb's line are held for review. The line is the middle of the road; pins of the right kerb were up to 26 m from it on St Kilda Road and its side streets. */
 export const PIN_FAR_M = 30;
 
+/** What the pins of one sign say, for the officer to look over. */
 export interface ImportedSection {
   id: string;
   segment: StreetSegment;
-  sign: UntimedControl & { section: KerbSection };
+  /** "Bus zone", "Loading zone 15 min", "1P"; and as named in a sentence. */
+  name: string;
+  place: string;
+  /** Its pins. */
+  section: KerbSection;
+  /** The sign covers the part between its pins, not the whole kerb. */
+  part: boolean;
   line: LatLng[] | null;
   /** How far the furthest pin is from the kerb, when that is too far. */
   farM?: number;
-  /** Too far, and the officer has not said the street is right: not imported. */
+  /** The same sign is already on the kerb and the pins do not tell whether this is that one. */
+  overlaps?: boolean;
+  /** The pins give another road than the kerb has, or do not tell which of two roads of the name they are on. */
+  road?: string;
+  /** In doubt, and the officer has not confirmed it: not imported. */
   held: boolean;
   /** Too short for a scan at ±4 m to be clearly inside. */
   short: boolean;
@@ -1511,6 +1471,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     const systemId = d.kind === 'timed' ? d.systemId : undefined;
     const found = systemId && d.kind === 'timed'
       ? byId.get(systemId) ?? index.get(`ext:${d.list.externalId}`)
+      : d.kind === 'timed' && d.captured ? kerbForPins(d, byId.values())
       : keys.map((k) => index.get(k)).find(Boolean);
     if (systemId && found && found.type !== 'timed' && found.type !== 'permit_zone') {
       leftAlone.add(found.id);
@@ -1545,7 +1506,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
       const own = target?.type === 'timed' || target?.type === 'permit_zone' ? target.segment : d.list.segment;
       // A kerb not entered yet, or with no line, is on the same block as its other side.
       const line = segmentPoints(own) ?? blocks.get(blockOf(own)) ?? null;
-      const checked = checkPins(d, own, line, opts.confirmed);
+      const checked = checkPins(d, target, own, line, opts.confirmed);
       sections.push(...checked.sections);
       if (!checked.draft) continue;
       d = checked.draft;
@@ -1583,53 +1544,132 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
   };
 }
 
-/** A captured kerb's sections against the kerb's line: signs with pins too far away are taken out. Null: nothing is left. */
-function checkPins(d: TimedDraft, segment: StreetSegment, line: LatLng[] | null, confirmed: ReadonlySet<string> | undefined): { draft: TimedDraft | null; sections: ImportedSection[] } {
+/** How a captured road differs from a kerb's: by road segment ID, else by suburb. Empty: it does not. */
+function roadDiffers(d: TimedDraft, kerb: PlateList): string {
+  const l = d.list;
+  const id = 'roadSegmentId' in kerb ? kerb.roadSegmentId?.trim() : '';
+  if (id && l.roadSegmentId) return id === l.roadSegmentId ? '' : `The pins say road segment ${l.roadSegmentId}; this kerb is ${id}.`;
+  const [suburb, has] = [l.segment.suburb, 'segment' in kerb ? kerb.segment?.suburb ?? '' : ''].map((x) => x.trim());
+  return suburb && has && normName(suburb) !== normName(has) ? `The pins say ${suburb}; this kerb is in ${has}.` : '';
+}
+
+/** The kerb pins belong to, of those with its street, cross streets and side: the same road first. */
+function kerbForPins(d: TimedDraft, lists: Iterable<PlateList>): PlateList | undefined {
+  const key = segmentKey(d.list.segment);
+  const same = [...lists].filter((l) => (l.type === 'timed' || (l.type === 'permit_zone' && l.externalId)) && segmentKey(l.segment) === key);
+  const id = d.list.roadSegmentId;
+  return same.find((l) => id && 'roadSegmentId' in l && l.roadSegmentId?.trim() === id) ?? same.find((l) => !roadDiffers(d, l)) ?? same[0];
+}
+
+/** What one captured row puts on the kerb. */
+function signOfRow(file: string, row: CapturedRow, road: string): { sign?: UntimedControl; limit?: TimedRestriction } {
+  const out: ImportResult = { file, kind: 'field-capture', drafts: [], issues: [], skipped: [] };
+  timedFromRows(file, [row], out, road);
+  const l = out.drafts[0]?.kind === 'timed' ? out.drafts[0].list : undefined;
+  return { ...(l?.untimedControls?.[0] ? { sign: l.untimedControls[0] } : {}), ...(l?.restrictions[0] ? { limit: l.restrictions[0] } : {}) };
+}
+
+/**
+ * A captured kerb's rows against the kerb. A row in doubt is left out whole, with its payment numbers,
+ * until the officer confirms it; the confirmation is of these pins with this sign, so another file of
+ * the same name asks again. Null: nothing is left.
+ */
+function checkPins(d: TimedDraft, target: PlateList | undefined, segment: StreetSegment, line: LatLng[] | null, confirmed: ReadonlySet<string> | undefined): { draft: TimedDraft | null; sections: ImportedSection[] } {
+  const { file, rows, road } = d.captured!;
   const sections: ImportedSection[] = [];
-  const left = (d.list.untimedControls ?? []).filter((c, i) => {
-    const { section } = c;
-    if (!section?.a) return true;
-    const far = line ? Math.max(...[section.a, section.b].flatMap((p) => (p ? [distanceToPoints(p, line)] : []))) : 0;
-    const id = `${d.source}#${i}`;
-    const held = far > PIN_FAR_M && !confirmed?.has(id);
-    const length = sectionLength(section, line);
-    sections.push({
-      id, segment, sign: { ...c, section }, line, held, short: length !== null && length <= sectionAccuracy(section.a) + sectionAccuracy(section.b!) + 8,
-      ...(far > PIN_FAR_M ? { farM: Math.round(far) } : {}),
-    });
+  const pinsId = (r: CapturedRow) => [captureKey(r.row), ...[r.pins?.a, r.pins?.b].map((p) => (p ? `${p.lat},${p.lng}` : ''))];
+  const kerbId = [file, segmentKey(segment), target && 'roadSegmentId' in target ? target.roadSegmentId ?? '' : '', d.list.roadSegmentId ?? '', d.list.segment.suburb];
+
+  const doubt = road === UNCLEAR_ROAD ? 'Another road has the same street, cross streets and side, and the pins do not say which one this is.' : target ? roadDiffers(d, target) : '';
+  if (doubt) {
+    const id = JSON.stringify([...kerbId, doubt, ...rows.map(pinsId)]);
+    const held = !confirmed?.has(id);
+    sections.push({ id, segment, name: rows.length === 1 ? '1 sign or meter' : `${rows.length} signs or meters`, place: '', section: {}, part: false, line, road: doubt, held, short: false });
+    if (held) return { draft: null, sections };
+  }
+
+  const accepted = rows.filter((r) => {
+    if (!r.pins?.a) return true;
+    const { sign, limit } = signOfRow(file, r, road);
+    const far = line ? Math.max(...[r.pins.a, r.pins.b].flatMap((p) => (p ? [distanceToPoints(p, line)] : []))) : 0;
+    const overlaps = !!sign?.section && target?.type === 'timed' && signOnKerb(sign, target.untimedControls ?? [], segmentPoints(target.segment)).unclear;
+    const doubtful = far > PIN_FAR_M || overlaps;
+    const id = JSON.stringify([...kerbId, far > PIN_FAR_M, overlaps, ...pinsId(r)]);
+    const held = doubtful && !confirmed?.has(id);
+    if (sign?.section || doubtful) {
+      const shown = sign ?? (limit ? { control: 'time_limit' as const, label: 'Time limit', signMinutes: limit.limitMinutes } : { control: 'other' as const, label: r.row.control === 'permit_zone' ? 'Permit zone' : 'Meter or kerb details' });
+      const length = sign?.section ? sectionLength(r.pins, line) : null;
+      sections.push({
+        id, segment, name: sectionSignName(shown), place: sectionPlaceName(shown), section: r.pins, part: !!sign?.section, line, held,
+        short: length !== null && length <= sectionAccuracy(r.pins.a) + sectionAccuracy(r.pins.b!) + 8,
+        ...(far > PIN_FAR_M ? { farM: Math.round(far) } : {}), ...(overlaps ? { overlaps } : {}),
+      });
+    }
     return !held;
   });
-  if (!sections.some((s) => s.held)) return { draft: d, sections };
-  if (!left.length && !d.list.restrictions.length) return { draft: null, sections };
-  return { draft: { ...d, list: { ...d.list, untimedControls: left } }, sections };
+  if (accepted.length === rows.length) return { draft: d, sections };
+  const again: ImportResult = { file, kind: 'field-capture', drafts: [], issues: [], skipped: [] };
+  timedFromRows(file, accepted, again, road);
+  const draft = again.drafts[0];
+  return { draft: draft?.kind === 'timed' ? { ...draft, source: d.source } : null, sections };
 }
 
 const timesKey = (c: { days: readonly number[]; allDay: boolean; startTime: string; endTime: string }, what: string) =>
   [what, [...c.days].sort().join(''), c.allDay ? 'all' : `${c.startTime}-${c.endTime}`].join('|');
 const untimedKey = (c: UntimedControl) => timesKey(c, `${c.control}|${c.control === 'time_limit' || c.control === 'loading_zone' ? c.signMinutes ?? '' : c.control === 'other' ? c.label.toLowerCase() : ''}`);
+/** A limit row by what it is: a loading zone is not ordinary parking for the same time. */
+const limitKey = (r: TimedRestriction) => timesKey(r, `${/^LZ|\bloading\b/i.test(`${r.code} ${r.description}`) ? 'loading_zone' : 'time_limit'}|${r.limitMinutes}`);
+
+/** Which of the kerb's signs a sign with pins is: the one at its place, else one with no ends yet. `unclear`: the pins do not tell. */
+function signOnKerb(c: UntimedControl, was: readonly UntimedControl[], line: LatLng[] | null, taken?: ReadonlySet<number>): { at?: number; unclear: boolean } {
+  const same: number[] = [], free: number[] = [];
+  let part = false;
+  was.forEach((x, i) => {
+    if (taken?.has(i) || untimedKey(x) !== untimedKey(c)) return;
+    if (!x.section?.a && !x.section?.b) free.push(i);
+    else {
+      const how = c.section ? compareSections(x.section, c.section, line) : 'same';
+      if (how === 'same') same.push(i);
+      else if (how === 'part') part = true;
+    }
+  });
+  const at = same.length === 1 ? same[0] : same.length ? undefined : free[0];
+  return { ...(at === undefined ? {} : { at }), unclear: same.length > 1 || (!same.length && part) };
+}
 
 /**
- * Pins add their signs to the kerb's own. The same sign is not entered twice: a limit now known to
- * cover part of the kerb no longer covers all of it, and ends set on site or on a map stay. A limit for
- * the whole kerb takes the place of the kerb's limits, as from any other file.
+ * Pins add their signs to the kerb's own. A sign already at that place is not entered twice, and its ends
+ * set on site or on a map stay; the same sign elsewhere on the kerb is another one. A limit now known to
+ * cover part of the kerb no longer covers all of it. A limit for the whole kerb takes the place of the
+ * kerb's limits, as from any other file.
  */
 function withCaptured(target: TimedList, l: TimedDraft['list']): Pick<TimedList, 'restrictions' | 'untimedControls'> {
   const was = target.untimedControls ?? [];
-  const added = (l.untimedControls ?? []).map((c) => {
-    const old = was.filter((x) => untimedKey(x) === untimedKey(c));
-    const one = old.length === 1 ? old[0]! : undefined;
-    const better = one?.section && [one.section.a, one.section.b].some((p) => p && p.source !== 'avenza');
-    return better || (one?.section?.b && !c.section?.b) ? { ...c, extent: one!.extent, section: one!.section } : { ...c, ...(one?.section?.label && c.section ? { section: { ...c.section, label: one.section.label } } : {}) };
-  }).map((c) => {
-    const paidBy = c.paidBy ?? was.find((x) => untimedKey(x) === untimedKey(c))?.paidBy ?? target.restrictions.find((r) => c.signMinutes && timesKey(r, String(r.limitMinutes)) === timesKey(c, String(c.signMinutes)))?.paidBy;
-    return paidBy ? { ...c, paidBy } : c;
-  });
-  const keys = new Set(added.map(untimedKey));
-  const inPart = new Set(added.filter((c) => c.signMinutes && c.section?.b).map((c) => timesKey(c, String(c.signMinutes))));
-  return {
-    restrictions: l.restrictions.length ? l.restrictions : target.restrictions.filter((r) => !inPart.has(timesKey(r, String(r.limitMinutes)))),
-    untimedControls: [...was.filter((c) => !keys.has(untimedKey(c))), ...added],
-  };
+  const signs = [...was];
+  const taken = new Set<number>();
+  const line = segmentPoints(target.segment);
+  const inPart = new Set<string>();
+  for (const c of l.untimedControls ?? []) {
+    const { at } = signOnKerb(c, was, line, taken);
+    const old = at === undefined ? undefined : was[at]!;
+    const [had, given] = [old?.section, c.section];
+    const keepEnds = !!had && ([had.a, had.b].some((p) => p && p.source !== 'avenza') || (!!had.b && !given?.b));
+    const whole = c.signMinutes ? timesKey(c, `${c.control}|${c.signMinutes}`) : '';
+    if (whole && given?.b) inPart.add(whole);
+    const paidBy = c.paidBy ?? old?.paidBy ?? (whole ? target.restrictions.find((r) => limitKey(r) === whole)?.paidBy : undefined);
+    const minutes = c.signMinutes ?? old?.signMinutes;
+    const next: UntimedControl = {
+      ...c, ...(minutes ? { signMinutes: minutes } : {}), ...(paidBy ? { paidBy } : {}),
+      ...(keepEnds ? { extent: old!.extent, section: had } : had?.label && given ? { section: { ...given, label: had.label } } : {}),
+    };
+    if (at === undefined) signs.push(next);
+    else {
+      taken.add(at);
+      // Said again without pins: nothing new is known of where it is.
+      signs[at] = given || !old!.extent ? next : { ...next, extent: old!.extent, ...(had ? { section: had } : {}) };
+    }
+  }
+  return { restrictions: l.restrictions.length ? l.restrictions : target.restrictions.filter((r) => !inPart.has(limitKey(r))), untimedControls: signs };
 }
 
 /** Payment numbers read off pins join the kerb's own; a pin without one clears nothing. */
@@ -1738,7 +1778,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
       ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
       ...(l.rpa ? { rpa: l.rpa } : {}),
-      ...(l.roadSegmentId ? { roadSegmentId: l.roadSegmentId } : {}),
+      ...(l.roadSegmentId && !(d.captured && target.roadSegmentId) ? { roadSegmentId: l.roadSegmentId } : {}),
       ...(l.bays?.length && (!d.systemId || !target.bays?.length) ? { bays: l.bays } : {}),
       ...(l.bayPoints?.length ? { bayPoints: l.bayPoints } : {}),
       ...(l.roadReference ? { roadReference: l.roadReference } : {}),
@@ -1749,7 +1789,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       // longer enforced. A pending row leaves them as they were.
       ...(d.pending ? {} : { untimedControls: keepPaidBy(signs.untimedControls ?? [], target.untimedControls ?? [], cols, payment) }),
       payment,
-      segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
+      segment: { ...target.segment, ...(l.segment.suburb && !(d.captured && target.segment.suburb) ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : keepPaidBy(signs.restrictions, target.restrictions, cols, payment),
       notes: l.notes || target.notes,
       updatedAt: now,

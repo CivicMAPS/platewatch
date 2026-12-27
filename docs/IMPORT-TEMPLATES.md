@@ -186,5 +186,7 @@ capture is noted on the list with its time, position and photos. A placemark wit
 with no sign is imported as a placeholder. A permit zone also needs its council, which a raw capture does not
 carry, so it is listed as an issue: enter it in the timed-segments template with a `segment_id`.
 
+Pins are also held until the officer confirms them when their road segment ID (or, without one, their suburb) is not the kerb's, or when the same sign is already on the kerb close by and the pins do not tell whether it is another one. Held pins bring nothing to the kerb, payment numbers and meters included. A minute time on a No Parking sign (1 to 60) is kept as that sign's own time.
+
 The KMZ's photos are not imported. Check the captures against them and keep a checked timed-segments CSV with the
 data, as in [datasets/copp-field-capture-2026-12](../datasets/copp-field-capture-2026-12/README.md).

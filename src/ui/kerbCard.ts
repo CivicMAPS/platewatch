@@ -8,7 +8,7 @@ import { isPlaceholderList } from '../lib/restrictionReport';
 import { formatUntil } from '../lib/time';
 import { normStreet, type KerbList } from '../lib/segmentPosition';
 import type { TimedList } from '../lib/types';
-import { formatBays } from '../lib/importer';
+import { formatBays } from '../lib/segmentText';
 import { statusPill } from './components';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {

@@ -7,7 +7,7 @@
 import { gradeFix } from './fixQuality';
 import { formatClock, formatDate } from './time';
 import { permitZoneInForce, periodInForce, redSignOf, restrictionInForce, sectionKey } from './restriction';
-import { segmentPoints, type LatLng } from './segmentPosition';
+import { distanceToPoints, segmentPoints, type LatLng } from './segmentPosition';
 import type { CaptureMeta, GeoFix, KerbSection, SectionPoint, TimedList, TimedRestriction, UntimedControl } from './types';
 
 /** Furthest accuracy (m) taken for "Starts here" and "Ends here". */
@@ -46,6 +46,32 @@ function along(a: LatLng, b: LatLng, line: readonly LatLng[] | null | undefined)
 
 export const sectionLength = (s: KerbSection, line?: readonly LatLng[] | null): number | null =>
   s.a && s.b ? Math.abs(along(s.a, s.b, line)(s.b)) : null;
+
+/**
+ * Whether two recorded sections are the same stretch of kerb: `same` when they share at least half of
+ * the shorter one, `part` when they share less. One end alone is the same place when it is in or, within
+ * the two accuracies, at an end of the other.
+ */
+export function compareSections(a: KerbSection, b: KerbSection, line?: readonly LatLng[] | null): 'same' | 'part' | 'apart' {
+  const [whole, other] = a.a && a.b ? [a, b] : [b, a];
+  const p = other.a ?? other.b;
+  if (!p) return 'apart';
+  if (!whole.a || !whole.b) {
+    const q = whole.a ?? whole.b;
+    return q && distanceToPoints(p, [q]) <= sectionAccuracy(p) + sectionAccuracy(q) ? 'same' : 'apart';
+  }
+  const at = along(whole.a, whole.b, line);
+  const end = at(whole.b);
+  const [lo, hi] = [Math.min(0, end), Math.max(0, end)];
+  if (!other.a || !other.b) {
+    const t = at(p);
+    const nearest = Math.abs(t) <= Math.abs(t - end) ? whole.a : whole.b;
+    return Math.max(lo - t, t - hi) <= sectionAccuracy(p) + sectionAccuracy(nearest) ? 'same' : 'apart';
+  }
+  const [t, u] = [at(other.a), at(other.b)].sort((x, y) => x - y) as [number, number];
+  const shared = Math.min(hi, u) - Math.max(lo, t);
+  return shared <= 0 ? 'apart' : shared >= Math.min(hi - lo, u - t) / 2 ? 'same' : 'part';
+}
 
 export interface SectionPlace {
   where: 'inside' | 'outside' | 'near';
@@ -191,7 +217,7 @@ export function kerbView(list: TimedList, at: number, position: ScanPosition | u
   }
   const said = within[0] ?? placed.find((p) => position.answers?.[p.g.id] === false);
   const decided = said && {
-    name: sectionSignName((said.g.signs.find(({ c }) => periodInForce([c], at)) ?? said.g.signs[0]!).c), inside: said.where === 'inside',
+    id: said.g.id, name: sectionSignName((said.g.signs.find(({ c }) => periodInForce([c], at)) ?? said.g.signs[0]!).c), inside: said.where === 'inside',
     by: position.answers?.[said.g.id] === undefined ? 'gps' as const : 'officer' as const,
     ...(said.place.toEnd === null ? {} : { toEndM: Math.round(said.place.toEnd * 10) / 10 }),
   };

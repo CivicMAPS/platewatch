@@ -3,7 +3,7 @@ import { partText } from '../../lib/displayText';
 import { paymentLines, restrictionPaymentLabel } from '../../lib/payment';
 import { zoneLabel } from '../../lib/listIndex';
 import { markListUsed } from '../../lib/recentLists';
-import { formatBays } from '../../lib/importer';
+import { formatBays } from '../../lib/segmentText';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { PERMIT_TYPE_LABEL, permitTypesOf, permitValidity } from '../../lib/permit';

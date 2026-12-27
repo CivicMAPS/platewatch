@@ -28,7 +28,7 @@ import { chooseListView } from './ui/views/chooseList';
 import { listsView, newListTypeView } from './ui/views/lists';
 import { overviewView } from './ui/views/overview';
 import { dismissedView } from './ui/views/dismissed';
-import { importView } from './ui/views/importView';
+import { lazyView } from './ui/lazyView';
 import { listDetailView } from './ui/views/listDetail';
 import { listFormView } from './ui/views/listForm';
 import { recordView } from './ui/views/record';
@@ -77,7 +77,7 @@ const app = new App(root)
   .route('/plate/:plate', (p, app) => plateView(p, app, 'summary'))
   .route('/plate/:plate/scans', (p, app) => plateView(p, app, 'scans'))
   .route('/plate/:plate/lists', (p, app) => plateView(p, app, 'lists'))
-  .route('/import', importView)
+  .route('/import', lazyView('Import lists', () => import('./ui/views/importView').then((m) => m.importView)))
   .route('/settings', settingsView)
   .route('/settings/:page', settingsView);
 

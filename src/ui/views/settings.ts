@@ -3,7 +3,6 @@ import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../lib/backup';
-import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, getLists, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
 import { BackendError, backendSettingsChanged, backendState, council, holdSync, homeCouncil, onBackendChange, registerDevice, releaseHeldRecords, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
@@ -244,6 +243,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       const now = Date.now();
+      const { parseImportFile } = await import('../../lib/importer');
       const r = parseImportFile(await file.text(), file.name, now);
       if (r.kind !== 'permits-csv') throw new Error('Not a PlateWatch backup or a disability & PX2 permits CSV.');
       const permits = r.permits ?? [];

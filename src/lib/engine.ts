@@ -118,6 +118,8 @@ export interface EngineInput {
   flags?: readonly PlateFlag[];
   /** Where the scan was taken, for signs that cover part of the kerb. Absent: those signs do not act. */
   position?: ScanPosition;
+  /** The section a saved scan was in, when it is checked again without its position. */
+  sectionId?: string;
 }
 
 export interface EngineResult {
@@ -352,7 +354,7 @@ function decideTimed(input: EngineInput, view: KerbView, expireIds: Set<string>)
   const { list } = view;
   const { at, plate } = input;
   const key = plateKey(plate);
-  const rest = decideTiming(input, list, expireIds, view.sectionId);
+  const rest = decideTiming(input, list, expireIds, view.sectionId ?? input.sectionId);
   if (rest.kind === 'timed_not_in_force' && view.zone) return { kind: 'section_zone', zone: view.zone };
   if (rest.kind === 'timed_not_in_force') {
     // No time limit in force, but the kerb is a permit zone now ("PZ at all other times", or a

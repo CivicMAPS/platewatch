@@ -71,9 +71,11 @@ const sameSign = (a: UntimedControl, b: UntimedControl) =>
  * what was entered for it, so importing the file again never switches its pop-up off.
  */
 export function keepSignExtent(next: readonly UntimedControl[], was: readonly UntimedControl[]): UntimedControl[] {
-  return next.map((c) => {
+  return next.flatMap((c) => {
     if (c.extent) return c;
     const old = was.filter((x) => sameSign(x, c));
+    // One row for a sign the kerb has in several places: each keeps its ends.
+    if (old.length > 1 && old.every((x) => x.section) && next.filter((x) => sameSign(x, c)).length === 1) return old;
     return old.length === 1 ? { ...c, ...(old[0]!.extent ? { extent: old[0]!.extent } : {}), ...(old[0]!.signMinutes ? { signMinutes: old[0]!.signMinutes } : {}), ...(old[0]!.section ? { section: old[0]!.section } : {}) } : c;
   });
 }

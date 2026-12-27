@@ -15,10 +15,11 @@
  *
  * Pure: no storage, no UI.
  */
-import { findPermits, type PermitHit } from './engine';
+import { findPermits, kerbAreas, type PermitHit } from './engine';
 import { FLAG_LABEL } from './dismissal';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, replacesPermitTag, type FieldPermitInput } from './fieldPermit';
 import { openPermitSighting } from './infringement';
+import { parseAreas, permitTypesOf } from './permit';
 import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord } from './types';
 
 export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed';
@@ -48,6 +49,26 @@ export function applyingPermit(hits: readonly PermitHit[]): PermitHit | undefine
 /** The exemption kept on a scan for a permit that applies here. */
 export function zoneExemption(hit: PermitHit): NonNullable<ScanRecord['exemption']> {
   return { by: 'permit', permitNo: hit.entry.permitNo, listName: hit.list.name, status: `${hit.validity} · ${hit.scope}${hit.basis ? ` · ${hit.basis}` : ''}` };
+}
+
+/**
+ * A permit on record that the lists alone cannot settle, which the officer can confirm at the
+ * vehicle (owner 27/12/2026: the sheet offered only "Record unconfirmed"). Either its dates are not
+ * held, or it is a border permit of this zone's area (12B in area 12), or its area is not held.
+ * Never an expired permit, one not started, or one for another area or council.
+ */
+export function officerConfirmable(hit: PermitHit, zone: Pick<PermitZoneList, 'councilCode' | 'rpa' | 'acceptedAreas'>): boolean {
+  if (hit.validity === 'expired' || hit.notYetValid) return false;
+  if (hit.scope === 'applies') return hit.validity === 'unverified';
+  const council = hit.entry.council?.code.toLowerCase();
+  const here = zone.councilCode.toLowerCase();
+  if (council && here && council !== here) return false;
+  if (hit.scope === 'unknown') return true;
+  // Foreshore and street permits do not go by area.
+  if (!permitTypesOf(hit.entry).some((t) => t === 'RPA' || t === 'CS' || t === 'RP')) return false;
+  const base = (area: string) => area.replace(/B$/, '');
+  const zoneAreas = kerbAreas(zone).map((a) => base(a.area));
+  return parseAreas(hit.entry.rpa ?? '').some((a) => a.area !== base(a.area) && zoneAreas.includes(base(a.area)) && (!a.council || !here || a.council === here));
 }
 
 /** Why a permit-zone flag cannot be dismissed (or a permit added) on this scan, or null. */

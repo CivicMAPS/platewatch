@@ -1,6 +1,6 @@
 # Signs that cover part of a kerb
 
-**Status:** draft for the owner's approval. Nothing is built.
+**Status:** approved by the owner 27/12/2026 and built, except the GeoCapture import, which waits for a sample export.
 **Asked for (owner, 27/12/2026):** bus and loading zones are generally a section of the kerb, not all of it; entering a section only as text "isn't always helpful"; and coordinates recorded with GeoCapture or Avenza Maps should be usable.
 
 Boards: [handset](2026-12-27-kerb-sections/sections-handset.png), [console](2026-12-27-kerb-sections/sections-console.png), [source](2026-12-27-kerb-sections/sections-mock.html). All data in them is made up.
@@ -22,7 +22,7 @@ A sign or a time limit can carry a section: two points, A and B, on the kerb, pl
 | Avenza CSV, KML or KMZ | Two pins with the same sign on the same kerb become A and B. The CSV and KML hold no accuracy, so ±10 m is assumed |
 | GeoCapture JSON | From its recorded bay positions: the first and last bay the sign covers. The current export format has to be checked against a sample file |
 
-An imported pin too far from the named kerb is held for review, never moved to fit. One pin alone sets A only.
+An imported pin more than 30 m from the named kerb's line is held for review, never moved to fit. (The line is the middle of the road; pins of the right kerb in the owner's export were 3 to 26 m from it.) One pin alone sets A only; one pin of a time limit says nothing about its ends, so the limit stays the kerb's.
 
 ## What a scan does
 

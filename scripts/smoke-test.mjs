@@ -895,10 +895,72 @@ async function main() {
     await tap('[data-testid=np-warning]');
     await page.waitForFunction(() => /621 warning recorded/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
     await page.evaluate((id) => { clearInterval(id); delete window.EnforcementMAPS; }, alarms);
+    // Part of a kerb: a bus zone recorded on site from A to B, 60 m apart.
+    const east = (m) => ({ ...GPS, longitude: GPS.longitude + m / (111320 * Math.cos((GPS.latitude * Math.PI) / 180)), accuracy: 3 });
+    const standAt = async (m, accuracy = 3) => { await page.setGeolocation({ ...east(m), accuracy }); await new Promise((r) => setTimeout(r, 1500)); };
+    await page.goto(`${ORIGIN}/#/new/timed`);
+    await page.waitForSelector('[data-testid=add-sign]', { visible: true });
+    await type('#street', 'Bus Street');
+    await type('#from', 'Johnston Street');
+    await type('#to', 'Gertrude Street');
+    await tap('[data-testid=add-sign]');
+    await page.waitForSelector('[data-testid=sign-editor]', { visible: true });
+    await tap('[data-testid=sign-other]');
+    await page.select('[data-testid=sign-other-type]', 'bus_zone');
+    await page.$$eval('[data-testid=sign-editor] fieldset button[aria-pressed=false]', (els) => els.forEach((e) => e.click()));
+    await tap('[data-testid=sign-all-day]');
+    await tap('[data-testid=sign-part]');
+    await page.waitForSelector('[data-testid=section-a-here]');
+    await standAt(0, 25);
+    await tap('[data-testid=section-a-here]');
+    await page.waitForFunction(() => /±25 m\. Not recorded/.test(document.querySelector('[data-testid=section-a]')?.innerText ?? ''), { timeout: 10000 });
+    await page.setGeolocation(east(0));
+    await page.waitForFunction(() => { document.querySelector('[data-testid=section-a-here]')?.click(); return /±3 m/.test(document.querySelector('[data-testid=section-a]')?.innerText ?? ''); }, { polling: 1000, timeout: 20000 });
+    await standAt(60);
+    await page.waitForFunction(() => { document.querySelector('[data-testid=section-b-here]')?.click(); return /Red: the bus zone, (59|60|61) m/.test(document.querySelector('[data-testid=section-editor]')?.innerText ?? ''); }, { polling: 1000, timeout: 20000 });
+    await page.$eval('[data-testid=section-editor]', (e) => e.scrollIntoView());
+    await shot('section-form');
+    await click('Save list');
+    await page.waitForSelector('[data-testid=untimed-controls]', { visible: true });
+    if (!/part of kerb, 60 m/.test(await page.$eval('[data-testid=untimed-controls]', (e) => e.textContent))) throw new Error('the section is not on the kerb');
+    await click('Scan number plate');
+    const scanPlate = async (plate) => {
+      await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+      await tap('[data-testid=shutter]');
+      await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+      await page.$eval('[data-testid=plate-input]', (el) => { el.focus(); el.select(); });
+      await page.keyboard.type(plate);
+      await tap('[data-testid=check]');
+    };
+    await standAt(30);
+    await scanPlate('BUS111');
+    await page.waitForSelector('[data-testid=result-section]', { visible: true, timeout: 20000 });
+    await shot('section-inside');
+    await tap('[data-testid=next-scan]');
+    await standAt(58);
+    await scanPlate('BUS222');
+    await page.waitForSelector('[data-testid=section-ask]', { visible: true, timeout: 20000 });
+    await shot('section-ask');
+    await tap('[data-testid=section-inside]');
+    await page.waitForSelector('[data-testid=result-section]', { visible: true, timeout: 20000 });
+    await page.setGeolocation(GPS);
+    // Pins from Avenza (made up): two for a taxi zone, one for a loading zone.
+    const place = (m, title) => { const p = east(m); return `<Placemark><name>${title}</name><description>NORTH SIDE TAXI STREET BETWEEN DEMO RD + EXAMPLE PDE</description><Point><coordinates>${p.longitude},${p.latitude}</coordinates></Point></Placemark>`; };
+    const pins = join(shots, 'made-up-pins.kml');
+    await import('node:fs').then((fs) => { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(pins, `<kml><Document>${place(0, 'TAXI ZONE')}${place(24, 'TAXI ZONE')}${place(80, 'LZ30')}</Document></kml>`); });
+    await page.goto(`${ORIGIN}/#/import`);
+    await page.waitForSelector('[data-testid=import-file]');
+    await (await page.$('[data-testid=import-file]')).uploadFile(pins);
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=import-section]').length === 2, { timeout: 15000 });
+    const cards = await page.$$eval('[data-testid=import-section]', (els) => els.map((e) => e.innerText).join(' | '));
+    if (!/2 pins/i.test(cards) || !/Short zone/.test(cards) || !/Loading zone 30 min/.test(cards) || !/Kept as A/.test(cards)) throw new Error(`import cards: ${cards}`);
+    await page.$eval('[data-testid=import-section]', (e) => e.scrollIntoView());
+    await shot('section-import');
     await page.goto(`${ORIGIN}/#/`);
     await dropAdded();
     await page.reload();
   }
+  log('part of a kerb: ends recorded on site only at ±10 m or better; inside named with no timer, near an end asked; Avenza pins become A and B');
   log('signs without a time limit: Clearway pop-up with no timer, kept or dismissed; No Parking 2-minute timer, prepared but locked to 5 minutes, then 621 and an official warning');
 
   // Hot list

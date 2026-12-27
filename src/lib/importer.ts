@@ -28,6 +28,7 @@ import {
   type AllowList,
   type HotEntry,
   type HotList,
+  type KerbSection,
   type PaymentAreas,
   type PermitZoneList,
   type PlateList,
@@ -41,7 +42,9 @@ import {
   type VehicleDetails,
   type Weekday,
 } from './types';
-import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, type FieldCapture } from './fieldCapture';
+import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, pinsToSection, type FieldCapture } from './fieldCapture';
+import { sectionAccuracy, sectionLength } from './kerbSection';
+import { distanceToPoints, segmentNameKey, segmentPoints, type LatLng } from './segmentPosition';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
 import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
 import { manualPermitError, type ManualPermitInput } from './permitList';
@@ -59,6 +62,8 @@ export interface TimedDraft {
   list: Draftable<TimedList>;
   /** The same published list ID is used by local import and the manager console. */
   systemId?: string;
+  /** From pins recorded on site: they add their signs to the kerb and say nothing of its others. */
+  captured?: boolean;
   /** No timed rules yet (still to be surveyed): imported so the segment exists. */
   pending: boolean;
   /** File (and row) it came from, for the import report. */
@@ -488,10 +493,10 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
   timedFromRows(file, rowsWithHeader(table).rows, out);
 }
 
-/** Field captures (CSV or KML from a mapping app): one template row per sign, repeats merged. */
+/** Field captures (CSV or KML from a mapping app): one template row per sign, with its pins as A and B. */
 function fieldCaptures(file: string, captures: FieldCapture[], out: ImportResult): void {
-  const rows: { line: number; row: Row }[] = [];
-  const seen = new Map<string, Row>();
+  const rows: { line: number; row: Row; pins: FieldCapture[]; section?: KerbSection }[] = [];
+  const seen = new Map<string, (typeof rows)[number]>();
   for (const c of captures) {
     const { row, problem, source } = captureToRow(c);
     if (!row) {
@@ -501,19 +506,22 @@ function fieldCaptures(file: string, captures: FieldCapture[], out: ImportResult
     const key = captureKey(row);
     const earlier = seen.get(key);
     if (earlier) {
-      // The same sign again (the other end of the zone): keep one row, with both captures noted.
-      earlier.notes = `${earlier.notes} ${source}`;
+      // The same sign again (the other end of the zone): one row, with both captures noted.
+      earlier.row.notes = `${earlier.row.notes} ${source}`;
+      earlier.pins.push(c);
       continue;
     }
-    seen.set(key, row);
-    rows.push({ line: c.line, row });
+    const r = { line: c.line, row, pins: [c] };
+    seen.set(key, r);
+    rows.push(r);
   }
-  timedFromRows(file, rows, out);
+  for (const r of rows) if (r.row.control && r.row.control !== 'permit_zone') r.section = pinsToSection(r.pins);
+  timedFromRows(file, rows, out, true);
 }
 
-function timedFromRows(file: string, rows: readonly { line: number; row: Row }[], out: ImportResult): void {
+function timedFromRows(file: string, rows: readonly { line: number; row: Row; section?: KerbSection }[], out: ImportResult, captured = false): void {
   const groups = new Map<string, { draft: TimedDraft; notes: string[]; untimed: UntimedControl[]; timed: number; lines: number[] }>();
-  for (const { line, row } of rows) {
+  for (const { line, row, section } of rows) {
     const issue = (message: string) => out.issues.push({ file, row: line, message });
     if (!row.street || !row.from_street || !row.to_street) {
       issue('road, between_from and between_to are required.');
@@ -603,6 +611,17 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
         const label = parsed && 'note' in parsed ? parsed.note : row.sign || CONTROL_TEXT[c] || 'Other';
         untimed = { control: c, label, days, ...times, description: exceptions };
       }
+      // Pins say where the sign is. One pin does not make a time limit less than the kerb's; it is the
+      // first end of a zone, which never covers a whole kerb by itself.
+      if (section && untimed) untimed = { ...untimed, extent: 'part', section };
+      else if (section && restriction && (section.b || control === 'loading_zone')) {
+        const { limitMinutes, days: on, allDay, startTime, endTime, description, spaceType } = restriction;
+        untimed = {
+          control: control === 'loading_zone' ? 'loading_zone' : 'time_limit', label: control === 'loading_zone' ? 'Loading zone' : 'Time limit',
+          days: on, allDay, startTime, endTime, description, signMinutes: limitMinutes, extent: 'part', section, ...(spaceType ? { spaceType } : {}),
+        };
+        restriction = null;
+      }
     }
 
     const ext = csvExternalId(row, side);
@@ -613,6 +632,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
         draft: {
           kind: 'timed',
           pending: true,
+          ...(captured ? { captured } : {}),
           paymentColumns: { parkingArea: 'parking_area' in row, easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row, meters: 'meter_ids' in row },
           source: `${file} row ${line}`,
           list: {
@@ -668,7 +688,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
     }
     // Meters for the whole segment (and its parking area).
     for (const m of splitList(row.meter_ids ?? '')) meters.push({ id: m, easyPark: [], payStay: [] });
-    const paidSign = restriction ?? (untimed?.control === 'metered' || untimed?.control === 'ticket' ? untimed : null);
+    const paidSign = restriction ?? (untimed?.control === 'metered' || untimed?.control === 'ticket' || untimed?.control === 'time_limit' ? untimed : null);
     if (paidSign && (rowAreas.length || rowZones.length)) paidSign.paidBy = { easyPark: rowAreas, payStay: [...new Set(rowZones)] };
     if (bays) l.bays = [...new Set([...(l.bays ?? []), ...bays])].sort((x, y) => x - y);
     if (row.notes && !g.notes.includes(row.notes)) g.notes.push(row.notes);
@@ -715,7 +735,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
       continue;
     }
     // Signs given but none of them timed (e.g. No Stopping only): nothing to time.
-    if (!g.draft.pending && !g.timed) {
+    if (!g.draft.pending && !g.timed && !g.untimed.some((u) => u.section)) {
       out.skipped.push(`${describeSegment(l.segment)}: no timed parking (${[...new Set(g.untimed.map((u) => u.label))].join('; ')}) — rows ${g.lines.join(', ')}`);
       continue;
     }
@@ -768,7 +788,7 @@ function baysFromCsv(file: string, table: string[][], out: ImportResult): void {
   out.drafts.push(...groups.values());
 }
 
-function describeSegment(seg: StreetSegment): string {
+export function describeSegment(seg: StreetSegment): string {
   const sub = seg.subFrom ? `, ${seg.subFrom}${seg.subTo ? ` – ${seg.subTo}` : ''}` : '';
   return `${seg.street} ${seg.fromStreet} – ${seg.toStreet}, ${seg.side === 'both' ? 'both sides' : `${seg.side} side`}${sub}`;
 }
@@ -1421,6 +1441,22 @@ export function parseImportFile(text: string, file: string, now = Date.now()): I
 
 /* ───────────────────────────── Plan ───────────────────────────── */
 
+/** Pins further than this from the kerb's line are held for review. The line is the middle of the road; pins of the right kerb were up to 26 m from it on St Kilda Road and its side streets. */
+export const PIN_FAR_M = 30;
+
+export interface ImportedSection {
+  id: string;
+  segment: StreetSegment;
+  sign: UntimedControl & { section: KerbSection };
+  line: LatLng[] | null;
+  /** How far the furthest pin is from the kerb, when that is too far. */
+  farM?: number;
+  /** Too far, and the officer has not said the street is right: not imported. */
+  held: boolean;
+  /** Too short for a scan at ±4 m to be clearly inside. */
+  short: boolean;
+}
+
 export interface ImportPlan {
   created: PlateList[];
   updated: PlateList[];
@@ -1428,6 +1464,8 @@ export interface ImportPlan {
   unchanged: number;
   /** Bays CSV rows whose segment has no timed list on the device or in the import. */
   unmatchedBays: string[];
+  /** Signs whose pins give a section, for the officer to look over. */
+  sections: ImportedSection[];
   /** Timed lists with no restrictions yet, among created. */
   placeholders: number;
 }
@@ -1438,7 +1476,7 @@ export interface ImportPlan {
  * imported fields replace theirs, the list keeps its id, name, linked allow lists and history,
  * and a placeholder never wipes restrictions already entered.
  */
-export function planImport(drafts: readonly ImportDraft[], existing: readonly PlateList[], opts: { updateExisting: boolean }, now = Date.now()): ImportPlan {
+export function planImport(drafts: readonly ImportDraft[], existing: readonly PlateList[], opts: { updateExisting: boolean; confirmed?: ReadonlySet<string> }, now = Date.now()): ImportPlan {
   // A timed list is found by its dataset external ID first, then by its segment.
   // Permit zones are kerbs too: found the same way, so a pending kerb imported earlier becomes the
   // permit zone (or a permit zone a timed list) instead of a second list for the same kerb.
@@ -1461,7 +1499,14 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     set.add(source.replace(/ row \d+$/, ''));
   };
 
-  for (const d of drafts) {
+  const sections: ImportedSection[] = [];
+  const blockOf = (s: StreetSegment) => segmentNameKey(s.street, s.fromStreet, s.toStreet);
+  const blocks = new Map(existing.flatMap((l) => {
+    const line = l.type === 'timed' || l.type === 'permit_zone' ? segmentPoints(l.segment) : null;
+    return line && 'segment' in l ? [[blockOf(l.segment), line] as const] : [];
+  }));
+  for (const given of drafts) {
+    let d = given;
     const keys = d.kind === 'bays' ? keysOf({ type: 'timed', name: '', ...d.target }) : keysOf(d.list as PlateList);
     const systemId = d.kind === 'timed' ? d.systemId : undefined;
     const found = systemId && d.kind === 'timed'
@@ -1496,6 +1541,15 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
       for (const k of keysOf(merged)) index.set(k, merged);
       continue;
     }
+    if (d.kind === 'timed' && d.captured) {
+      const own = target?.type === 'timed' || target?.type === 'permit_zone' ? target.segment : d.list.segment;
+      // A kerb not entered yet, or with no line, is on the same block as its other side.
+      const line = segmentPoints(own) ?? blocks.get(blockOf(own)) ?? null;
+      const checked = checkPins(d, own, line, opts.confirmed);
+      sections.push(...checked.sections);
+      if (!checked.draft) continue;
+      d = checked.draft;
+    }
     let next: PlateList;
     let isNew = true;
     if (!target) next = { ...structuredClone(d.list), id: systemId ?? uid(), createdAt: now, updatedAt: now } as PlateList;
@@ -1524,8 +1578,78 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     updated: [...changed.values()].filter((c) => !c.isNew).map((c) => c.list),
     unchanged: leftAlone.size,
     unmatchedBays,
-    placeholders: createdLists.filter((l) => l.type === 'timed' && !l.restrictions.length).length,
+    sections,
+    placeholders: createdLists.filter((l) => l.type === 'timed' && !l.restrictions.length && !l.untimedControls?.some((c) => c.section?.a && c.section.b)).length,
   };
+}
+
+/** A captured kerb's sections against the kerb's line: signs with pins too far away are taken out. Null: nothing is left. */
+function checkPins(d: TimedDraft, segment: StreetSegment, line: LatLng[] | null, confirmed: ReadonlySet<string> | undefined): { draft: TimedDraft | null; sections: ImportedSection[] } {
+  const sections: ImportedSection[] = [];
+  const left = (d.list.untimedControls ?? []).filter((c, i) => {
+    const { section } = c;
+    if (!section?.a) return true;
+    const far = line ? Math.max(...[section.a, section.b].flatMap((p) => (p ? [distanceToPoints(p, line)] : []))) : 0;
+    const id = `${d.source}#${i}`;
+    const held = far > PIN_FAR_M && !confirmed?.has(id);
+    const length = sectionLength(section, line);
+    sections.push({
+      id, segment, sign: { ...c, section }, line, held, short: length !== null && length <= sectionAccuracy(section.a) + sectionAccuracy(section.b!) + 8,
+      ...(far > PIN_FAR_M ? { farM: Math.round(far) } : {}),
+    });
+    return !held;
+  });
+  if (!sections.some((s) => s.held)) return { draft: d, sections };
+  if (!left.length && !d.list.restrictions.length) return { draft: null, sections };
+  return { draft: { ...d, list: { ...d.list, untimedControls: left } }, sections };
+}
+
+const timesKey = (c: { days: readonly number[]; allDay: boolean; startTime: string; endTime: string }, what: string) =>
+  [what, [...c.days].sort().join(''), c.allDay ? 'all' : `${c.startTime}-${c.endTime}`].join('|');
+const untimedKey = (c: UntimedControl) => timesKey(c, `${c.control}|${c.control === 'time_limit' || c.control === 'loading_zone' ? c.signMinutes ?? '' : c.control === 'other' ? c.label.toLowerCase() : ''}`);
+
+/**
+ * Pins add their signs to the kerb's own. The same sign is not entered twice: a limit now known to
+ * cover part of the kerb no longer covers all of it, and ends set on site or on a map stay. A limit for
+ * the whole kerb takes the place of the kerb's limits, as from any other file.
+ */
+function withCaptured(target: TimedList, l: TimedDraft['list']): Pick<TimedList, 'restrictions' | 'untimedControls'> {
+  const was = target.untimedControls ?? [];
+  const added = (l.untimedControls ?? []).map((c) => {
+    const old = was.filter((x) => untimedKey(x) === untimedKey(c));
+    const one = old.length === 1 ? old[0]! : undefined;
+    const better = one?.section && [one.section.a, one.section.b].some((p) => p && p.source !== 'avenza');
+    return better || (one?.section?.b && !c.section?.b) ? { ...c, extent: one!.extent, section: one!.section } : { ...c, ...(one?.section?.label && c.section ? { section: { ...c.section, label: one.section.label } } : {}) };
+  }).map((c) => {
+    const paidBy = c.paidBy ?? was.find((x) => untimedKey(x) === untimedKey(c))?.paidBy ?? target.restrictions.find((r) => c.signMinutes && timesKey(r, String(r.limitMinutes)) === timesKey(c, String(c.signMinutes)))?.paidBy;
+    return paidBy ? { ...c, paidBy } : c;
+  });
+  const keys = new Set(added.map(untimedKey));
+  const inPart = new Set(added.filter((c) => c.signMinutes && c.section?.b).map((c) => timesKey(c, String(c.signMinutes))));
+  return {
+    restrictions: l.restrictions.length ? l.restrictions : target.restrictions.filter((r) => !inPart.has(timesKey(r, String(r.limitMinutes)))),
+    untimedControls: [...was.filter((c) => !keys.has(untimedKey(c))), ...added],
+  };
+}
+
+/** Payment numbers read off pins join the kerb's own; a pin without one clears nothing. */
+function joinPayment(was: PaymentAreas | undefined, given: PaymentAreas | undefined): PaymentAreas | undefined {
+  if (!was || !given) return was ?? given;
+  const a = normalisePayment(was), b = normalisePayment(given);
+  const known = new Set((a.meters ?? []).map((m) => m.id));
+  return cleanPayment({
+    ...b, ...a,
+    easyPark: [...new Set([...a.easyPark, ...b.easyPark])],
+    payStay: [...a.payStay, ...b.payStay.filter((z) => !a.payStay.some((x) => x.zone === z.zone))],
+    meters: [...(a.meters ?? []), ...(b.meters ?? []).filter((m) => !known.has(m.id))],
+  });
+}
+
+/** A permit zone kerb as a timed list with the PZ sign on it, so that pins can add another sign beside it. */
+function permitZoneAsTimed(l: PermitZoneList): TimedList {
+  const { type: _t, councilCode: _c, schedule, ...rest } = l;
+  const times = schedule?.length ? schedule : [{ days: [0, 1, 2, 3, 4, 5, 6] as Weekday[], allDay: true, startTime: '00:00', endTime: '24:00' }];
+  return { ...rest, type: 'timed', restrictions: [], allowListIds: [], untimedControls: times.map((t) => ({ control: 'permit_zone', label: 'Permit zone', ...t, description: '' })) };
 }
 
 /** The file's payment details, with the kerb's own for each column the file leaves out (a blank column clears). */
@@ -1597,6 +1721,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   }
   if (d.kind === 'timed' && target.type === 'permit_zone') {
     if (d.pending) return target;
+    if (d.captured && !d.list.restrictions.length) return mergeInto(permitZoneAsTimed(target), d, now);
     return { ...structuredClone(d.list), ...kept, notes: d.list.notes || target.notes } as PlateList;
   }
   if (d.kind === 'timed' && target.type === 'timed') {
@@ -1604,7 +1729,9 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
     // permit_area given: its other areas replace the kerb's (one value clears them, WS7).
     const { acceptedAreas: keptAreas, ...base } = target;
     const areas = l.rpa ? l.acceptedAreas : keptAreas;
-    const payment = mergedPayment(target, d);
+    const payment = d.captured ? joinPayment(target.payment, l.payment) : mergedPayment(target, d);
+    const cols = d.captured ? undefined : d.paymentColumns;
+    const signs = d.captured && !d.pending ? withCaptured(target, l) : { restrictions: l.restrictions, untimedControls: keepSignExtent(l.untimedControls ?? [], target.untimedControls ?? []) };
     return {
       ...base,
       ...(areas?.length ? { acceptedAreas: [...areas] } : {}),
@@ -1620,10 +1747,10 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.areaState ? { areaState: l.areaState } : {}),
       // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
       // longer enforced. A pending row leaves them as they were.
-      ...(d.pending ? {} : { untimedControls: keepPaidBy(keepSignExtent(l.untimedControls ?? [], target.untimedControls ?? []), target.untimedControls ?? [], d.paymentColumns, payment) }),
+      ...(d.pending ? {} : { untimedControls: keepPaidBy(signs.untimedControls ?? [], target.untimedControls ?? [], cols, payment) }),
       payment,
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
-      restrictions: d.pending ? target.restrictions : keepPaidBy(l.restrictions, target.restrictions, d.paymentColumns, payment),
+      restrictions: d.pending ? target.restrictions : keepPaidBy(signs.restrictions, target.restrictions, cols, payment),
       notes: l.notes || target.notes,
       updatedAt: now,
     };

@@ -173,9 +173,16 @@ Description* CSV, or its KML / KMZ export) import directly. Each placemark's des
 | `South side` | side. When it is not recorded the side is *both*, and a note says so. |
 | `PayStay 33882220`, `Meter ID LNP2` | `paystay_zones` `33882220:LNP2`. When no PayStay zone is typed, an 8–12 digit number in the title is used, and a note says so. |
 | `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `PERMIT ZONE` | the sign, days and hours |
+| `LZ15`, `LOADING ZONE 15MIN`, `BUS ZONE`, `TAXI ZONE`, `MAIL ZONE`, `2P DISABLED ONLY`, `NO PARKING` | the zone, in the description or else the title |
 
-Captures of the same sign on the same kerb (both ends of a zone) give one restriction, and every capture is noted
-on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
+`BETWEEN X + Y`, and `YORK STREET Cecil St to Clarendon St` without *from*, are read as cross streets too. A second
+sign in one description is noted on the list, not imported.
+
+Captures of the same sign on the same kerb become A and B, the two furthest apart, and the sign covers the kerb between
+them only. The file holds no accuracy, so each end is taken as ±10 m. One pin of a zone is kept as A until B is set; one
+pin of a time limit leaves it the kerb's limit. Pins more than 30 m from the kerb's line are not used until the officer
+confirms the street. Pins add their signs to the kerb and remove none, and ends recorded on site or on a map stay. Every
+capture is noted on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
 with no sign is imported as a placeholder. A permit zone also needs its council, which a raw capture does not
 carry, so it is listed as an issue: enter it in the timed-segments template with a `segment_id`.
 

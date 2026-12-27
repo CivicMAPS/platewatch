@@ -41,7 +41,7 @@ export function SectionPanel({ sign, section, line, onChange }: {
           <End letter="A" name="Starts" p={a} onChange={(p) => { const { a: _a, ...rest } = section; onChange(p ? { ...rest, a: place(p) } : rest); }} />
           <End letter="B" name="Ends" p={b} onChange={(p) => { const { b: _b, ...rest } = section; onChange(p ? { ...rest, b: place(p) } : rest); }} />
           <label className="grid gap-1 text-xs font-semibold text-civic-neutral-600">Label (optional)
-            <input className={`${inputClass} py-1.5 text-sm font-normal`} data-testid="kerb-section-label" maxLength={80} placeholder="Address, bay or landmark" value={section.label ?? ''} onChange={(e) => onChange({ ...section, label: e.target.value })} />
+            <input className={`${inputClass} py-1.5 text-sm font-normal normal-case`} data-testid="kerb-section-label" maxLength={80} placeholder="Address, bay or landmark" value={section.label ?? ''} onChange={(e) => onChange({ ...section, label: e.target.value })} />
           </label>
         </div>
       </div>

@@ -20,11 +20,11 @@ const kerbs = [...merged.values()] as (TimedList | PermitZoneList)[];
 const byExt = (ext: string) => kerbs.find((l) => l.externalId === ext)!;
 
 describe(dir, () => {
-  it('the KML as received: the app reads 7 kerbs and lists the rest as issues', () => {
+  it('the KML as received: the app reads 11 kerbs and lists the rest as issues', () => {
     const r = parseImportFile(read('source/street-segmont-parking-restrictions.kml'), 'street-segmont-parking-restrictions.kml');
     expect(r.kind).toBe('field-capture');
-    expect(r.drafts).toHaveLength(7);
-    expect(r.issues).toHaveLength(54);
+    expect(r.drafts).toHaveLength(11);
+    expect(r.issues).toHaveLength(44);
   });
 
   it('holds 368 CoPP kerbs, kerbs only, and every one is already published', () => {

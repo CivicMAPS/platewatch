@@ -12,9 +12,10 @@ const M_PER_DEG = 111_320;
 const shift = (p: LatLng, east: number, north: number): LatLng => ({ lat: p.lat + north / M_PER_DEG, lng: p.lng + east / (M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)) });
 
 export function sectionMap(update: () => void) {
-  const map = locationMap(update);
+  // Made when first drawn: most scans never show it.
+  let map: ReturnType<typeof locationMap> | null = null;
   return {
-    close: () => map.close(),
+    close: () => map?.close(),
     render(o: {
       section: KerbSection;
       line: readonly LatLng[] | null;
@@ -52,7 +53,7 @@ export function sectionMap(update: () => void) {
       const centre = a ?? b ?? (o.fix ? { lat: o.fix.latitude, lng: o.fix.longitude } : null);
       const frame = [...(centre ? [shift(centre, -30, -20), shift(centre, 30, 20)] : []), ...(line && !a && !b ? line : [])];
       const length = sectionLength(o.section, o.line);
-      return map.render({
+      return (map ??= locationMap(update)).render({
         title: 'Where it is', testId: o.testId, label: `Map: ${o.name}${o.fix ? ' and your position' : ''}, north up`, pins, lines, frame, interactive: !!o.move,
         summary: length === null ? undefined : html`<p>Red: the ${o.name}, ${Math.round(length)} m.${line ? ' Green: the rest of the kerb.' : nothing}</p>`,
       });

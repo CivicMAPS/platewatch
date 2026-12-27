@@ -7,6 +7,7 @@
  *   areaDatasetToRelease council "street_segments + record_defaults" dataset (e.g. City of Port
  *                        Phillip Patrol Area 10) → release
  */
+import { pointText } from './kerbSection';
 import { uid } from './db';
 import {
   DAYS,
@@ -295,10 +296,16 @@ export function listsToRelease(
       );
     }
     for (const u of l.untimedControls ?? []) {
-      b.rule(extentId, { type: u.control, sign_code: u.label !== RULE_LABEL[u.control] ? u.label : null, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: u.description ? [u.description] : [] }, { provider_area_ids: areaIds(u.paidBy), source_id: src });
+      b.rule(extentId, { type: u.control, sign_code: u.label !== RULE_LABEL[u.control] ? u.label : null, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: [u.description, partText(u)].filter((x): x is string => !!x) }, { provider_area_ids: areaIds(u.paidBy), source_id: src });
     }
   }
   return b.r;
+}
+
+/** The release has no field for part of an extent, so a reader is told in words that the sign is not on all of it. */
+function partText(u: UntimedControl): string | undefined {
+  if (u.extent !== 'part' || !u.section?.a || !u.section.b) return undefined;
+  return `${u.signMinutes ? `${u.signMinutes} min, ` : ''}part of the kerb only: ${pointText(u.section.a)} to ${pointText(u.section.b)}${u.section.label ? ` (${u.section.label})` : ''}`;
 }
 
 /* ───────────────────────────── Council area datasets → release ───────────────────────────── */

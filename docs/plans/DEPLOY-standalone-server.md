@@ -1094,7 +1094,8 @@ Agent-run (Claude Code) on the owner's word ("yes, mark #198 ready, merge once c
 `bc5cae0f778e78500f0fc52b589ec955e3ce7d5e`.
 
 **What it contains:** signs that cover part of a kerb, with A and B ends, from GeoCapture and Avenza files (#197), and
-version 1.13.0 (#198). Nothing under `deploy/` changed.
+version 1.13.0 (#198). Nothing under `deploy/` and no native code changed, so 1.13.0 reaches handsets on 1.12.1 as a
+**web update**, with no new APK to install.
 
 **Migrations:** none.
 
@@ -1114,8 +1115,8 @@ version 1.13.0 (#198). Nothing under `deploy/` changed.
 | P6 | Rollout | Task definition `:36`, rollout `COMPLETED` (20:53 UTC), 1 of 1 running on `b2a886a7…`, no failed tasks. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks (20:53 UTC) | `GET /api/health` ok, 1.13.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5), plus: 1.12.1 installs the 1.13.0 APK, a sign that covers part of a kerb applies only between its A and B ends, and the checks still open in §32 | Open |
-| P10 | Tag `v1.13.0` on `bc5cae0`, by the owner | Open |
+| P8 | Handset smoke checks (§5), plus: 1.12.1 takes the 1.13.0 web update and shows 1.13.0, a sign that covers part of a kerb applies only between its A and B ends, and the checks still open in §32 | Open |
+| P10 | Tag `v1.13.0` on `bc5cae0`, by the owner's GitHub release "PlateWatch 1.13.0" | Done 27/12/2026. Tag build (run 52172160333) green. Published for in-app updates 21:18 UTC as a web bundle, build 930 (`9f58c716…`), with the same native fingerprint as before (`ced359c3…`), so the listed APK stays 1.12.1 (version code 911, signer `bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Rollback.** Set the service back to task definition `:35`: that image runs on this schema (R3). Or restore
 `pre-v1130-20261227`, losing later writes.

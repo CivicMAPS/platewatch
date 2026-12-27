@@ -414,10 +414,14 @@ describe('pins in doubt, and signs that look alike', () => {
   // Third review of PR #197, 28/12/2026.
   const read = (title: string, text = '') => captureToRow({ ...capture(`${WHERE} ${text} ${HOURS}`), title });
   it.each(['LOADING ZONE 08:00-18:00', 'LOADING ZONE 08:00 - 18:00', 'LOADING ZONE_08:00_18:00', 'LOADING-ZONE-0800-1800', 'LOADING ZONE 8-6', 'LOADING ZONE 10-4', 'LOADING ZONE 8AM-6PM', 'LOADING ZONE 10 AM - 4 PM', 'LOADING ZONE 0800-1800 HRS', 'LOADING ZONE 5 BAYS', 'LOADING ZONE 1', 'LOADING ZONE 2'])('%s gives no minutes, in the name or the description', (sign) => {
-    expect(read(sign).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', start: '08:00', end: '18:00' });
+    // Other hours in the name than in the description are held.
+    if (/10 AM/.test(sign)) expect(read(sign)).toMatchObject({ row: null, problem: expect.stringMatching(/different days or hours/) });
+    else expect(read(sign).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', start: '08:00', end: '18:00' });
     const { row, problem } = read('x', sign.replace(/_|(?<=LOADING|ZONE)-/g, ' '));
     // Other hours beside the sign's own, or ones that cannot be read, are held.
     if (/8-6$|10|0_/.test(sign)) expect(problem).toMatch(/more than one period/);
+    // In a name "LOADING ZONE 2" counts pins; in the description the number is not explained.
+    else if (/ [12]$/.test(sign)) expect(problem).toMatch(/not clear/);
     else expect(row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', street: 'Sample Street' });
   });
 
@@ -441,7 +445,7 @@ describe('pins in doubt, and signs that look alike', () => {
   it.each([
     ['8AM-6PM', '08:00', '18:00'], ['8am to 6pm', '08:00', '18:00'], ['8:30 AM - 6.15 PM', '08:30', '18:15'], ['0800AM-0600PM', '08:00', '18:00'], ['8 A.M. - 6 P.M.', '08:00', '18:00'],
     ['12PM-2PM', '12:00', '14:00'], ['6PM-12AM', '18:00', '00:00'], ['10PM-6AM', '22:00', '06:00'], ['08.00-18.00', '08:00', '18:00'], ['0800-1800 HRS', '08:00', '18:00'],
-    ['8-18', '08:00', '18:00'], ['2200-0600', '22:00', '06:00'], ['08:00-6PM', '08:00', '18:00'], ['9:30-14:30', '09:30', '14:30'],
+    ['8AM UNTIL 6PM', '08:00', '18:00'], ['0800 UNTIL 1800', '08:00', '18:00'], ['8-18', '08:00', '18:00'], ['2200-0600', '22:00', '06:00'], ['08:00-6PM', '08:00', '18:00'], ['9:30-14:30', '09:30', '14:30'],
   ])('hours of %s are read in the description or the name', (said, start, end) => {
     for (const sign of ['LOADING ZONE 15 MIN', 'NO PARKING 10 MIN', '1P']) {
       for (const text of [`${sign} MON-FRI ${said}`, `${sign} ${said} MON-FRI`]) expect(bare('x', text).row).toMatchObject({ start, end, days: 'MON-FRI', street: 'Sample Street', to_street: 'Example Parade' });
@@ -449,7 +453,7 @@ describe('pins in doubt, and signs that look alike', () => {
     }
   });
 
-  it.each(['8-6', '8-6PM', '8AM-6', '9:30-4:30', '8AM', 'NOON-6PM', '8AM UNTIL 6PM', '0800-1860', '8A-6P'])('hours of %s are left for the officer, never all day', (said) => {
+  it.each(['8-6', '8-6PM', '8AM-6', '9:30-4:30', '8AM', 'NOON-6PM', '0800 1800', '0800-1860', '8A-6P'])('hours of %s are left for the officer, never all day', (said) => {
     for (const sign of ['LOADING ZONE 15 MIN', 'NO PARKING', '1P']) {
       for (const text of [`${sign} MON-FRI ${said}`, `${sign} ${said} MON-FRI`]) expect(bare('x', text)).toMatchObject({ row: null, problem: expect.stringMatching(/hours .* not clear/) });
     }
@@ -459,8 +463,9 @@ describe('pins in doubt, and signs that look alike', () => {
     expect(bare('LOADING ZONE 8AM-6', 'LOADING ZONE MON-FRI 0800-1800').row).toMatchObject({ start: '08:00', end: '18:00' });
     expect(bare('LOADING ZONE 8AM-6', 'LOADING ZONE MON-FRI').row).toBeNull();
     expect(bare('LOADING ZONE 1-2', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '', end: '' });
-    expect(bare('BUS ZONE 8AM-6PM', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '' });
-    expect(bare('LOADING ZONE 8AM-6PM', 'LOADING ZONE ALL TIMES').row).toMatchObject({ start: '', end: '' });
+    expect(bare('BUS ZONE 8AM-6PM', 'LOADING ZONE MON-FRI').row).toBeNull();
+    expect(bare('BUS ZONE 8AM-6PM', 'LOADING ZONE MON-FRI 0900-1700').row).toMatchObject({ start: '09:00', end: '17:00' });
+    expect(bare('LOADING ZONE 8AM-6PM', 'LOADING ZONE ALL TIMES').row).toBeNull();
   });
 
   // Codex on PR #197: days given only in the name were left out, so the sign applied every day.
@@ -473,11 +478,12 @@ describe('pins in doubt, and signs that look alike', () => {
     expect([...list.untimedControls![0]!.days].sort()).toEqual(on);
   });
 
-  it('days in a name are left for the officer when unclear, and never outweigh the description', () => {
-    expect(bare('LOADING ZONE MON_FRI 8AM-6PM', '')).toMatchObject({ row: null, problem: expect.stringMatching(/days .* not clear/) });
-    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE SAT 0800-1300').row).toMatchObject({ days: 'SAT' });
-    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE ALL TIMES').row).toMatchObject({ days: '', start: '' });
-    expect(bare('BUS ZONE MON-FRI', 'LOADING ZONE 0800-1800').row).toMatchObject({ days: '' });
+  it('days in a name are left for the officer when unclear, or other than the description\'s', () => {
+    expect(bare('LOADING ZONE MON_FRI 8AM-6PM', '')).toMatchObject({ row: null, problem: expect.stringMatching(/more than one period/) });
+    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE SAT 0800-1300').row).toBeNull();
+    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE ALL TIMES').row).toBeNull();
+    expect(bare('LOADING ZONE MONDAY TO FRIDAY', 'LOADING ZONE MON-FRI 0800-1300').row).toMatchObject({ days: 'MON-FRI' });
+    expect(bare('BUS ZONE MON-FRI', 'LOADING ZONE 0800-1800').row).toBeNull();
     expect(bare('montague-st loading zone 8AM-6PM', '').row).toMatchObject({ days: '' });
   });
 
@@ -522,6 +528,54 @@ describe('pins in doubt, and signs that look alike', () => {
   it.each(['MON-FRI 0700-0900 & 1600-1800', 'MON-FRI 0700-0900 1600-1800', 'MON-FRI 7AM-9AM AND 4PM-6PM', 'MON-FRI 0700-0900 & 4-6', 'MON-FRI 0800-1800 SAT 0800-1300', 'MON-FRI 0800-1800 SAT', 'MON/WED/FRI 0800-1800'])('a sign with more than one period is left for the officer: %s', (said) => {
     for (const sign of ['NO STOPPING', 'LOADING ZONE 15 MIN', '1P', 'P TICKET']) expect(bare('x', `${sign} ${said}`)).toMatchObject({ row: null, problem: expect.stringMatching(/more than one period/) });
     expect(bare(`NO STOPPING ${said}`, '').row).toBeNull();
+  });
+
+  // Review of 41a5539 on PR #197: each of these was imported without a word, for other times than the sign's.
+  it.each([
+    ['2P MON-FRI 0800-1800', 'NO PARKING 10 MIN'], ['PERMIT ZONE MON-FRI 0800-1800', 'NO PARKING 10 MIN'], ['PZ MON-FRI', 'LOADING ZONE 15 MIN'],
+    ['NO PARKING MON-FRI 0800-1800', '2P'], ['NO PARKING 10 MIN 2P MON-FRI 0800-1800', ''], ['x', 'NO STOPPING MON-FRI 0700-0900 SAT ALL TIMES'], ['x', 'NO STOPPING SAT ALL TIMES MON-FRI 0700-0900'],
+    ['LOADING ZONE 15 MIN MON-FRI 8-6', ''], ['1P MON-FRI 8-6', '1P'], ['x', 'NO PARKING 10 MIN MON-FRI 0800 1800'], ['x', 'NO PARKING 10 MIN MON-FRI AFTER 1800'],
+    ['x', 'LOADING ZONE 1 HOUR 30X MON-FRI 0800-1800'], ['x', 'NO PARKING 7 MON-FRI 0800-1800'],
+  ])('%s | %s is left for the officer', (title, text) => {
+    expect(bare(title, text)).toMatchObject({ row: null, problem: expect.stringContaining('Not imported') });
+    expect(plan([kerb()], pin(0, title, `${WHERE} ${text}`), pin(60, title, `${WHERE} ${text}`)).r.drafts).toEqual([]);
+  });
+
+  it.each([
+    ['LOADING ZONE 1 HOUR 30M', { sign: 'LZ90' }], ['LOADING ZONE 1 HR 30 MIN', { sign: 'LZ90' }], ['LOADING ZONE 7M', { sign: 'LZ7' }],
+    ['NO PARKING 7M', { minutes: '7' }], ['NO PARKING 7 MIN', { minutes: '7' }], ['NO PARKING 5M', { minutes: '5' }],
+  ])('the whole time of %s is read, in the name or the description', (sign, want) => {
+    expect(bare(`${sign} MON-FRI 0800-1800`, '').row).toMatchObject({ ...want, days: 'MON-FRI', start: '08:00', end: '18:00' });
+    expect(bare('x', `${sign} MON-FRI 0800-1800`).row).toMatchObject({ ...want, days: 'MON-FRI', start: '08:00', street: 'Sample Street' });
+  });
+
+  it.each([['ticket', 'P Ticket'], ['metered', 'P Meter']] as const)('%s parking with no time limit applies in a section once its signs are over', (control, label) => {
+    const paid = { control, label, description: '', days: [1, 2, 3, 4, 5], allDay: false, startTime: '18:00', endTime: '22:00', paidBy: { payStay: ['111222'] } } as unknown as UntimedControl;
+    const zone = { ...siteBus(0, 60), days: [1, 2, 3, 4, 5], allDay: false, startTime: '08:00', endTime: '18:00', control: 'loading_zone', label: 'LZ15', signMinutes: 15 } as UntimedControl;
+    const row = { ...kerb().restrictions[0]!, code: label.toUpperCase(), limitMinutes: 1440, spaceType: control, startTime: '18:00', endTime: '22:00' } as TimedList['restrictions'][number];
+    const scan = (list: TimedList, m: number, hour: number) => {
+      const at = new Date(2026, 11, 28, hour).getTime();
+      const d = evaluate({ at, plate: 'ABC123', list, hotLists: [], allowLists: [], observations: [], position: { fix: { ...(fixAt(m) as object), timestamp: at } as never } }).decision;
+      return d.kind === 'timed_new' ? d.instance.restriction.code : d.kind;
+    };
+    for (const list of [kerb({ restrictions: [], untimedControls: [zone, paid] }), kerb({ restrictions: [row], untimedControls: [zone] })]) {
+      expect([scan(list, 30, 20), scan(list, 30, 10)]).toEqual([scan(list, 100, 20), 'LZ15']);
+      expect(scan(list, 30, 20)).toMatch(/^P (Ticket|Meter)$/i);
+      const at = new Date(2026, 11, 28, 20).getTime();
+      const view = kerbView(list, at, { fix: null, answers: { [sectionKey(zone.section)!]: true } });
+      expect(view.list.payment!.payStay).toEqual([{ zone: '111222' }]);
+    }
+    // Marked as on the whole kerb, it still starts no timer in a zone that is in force.
+    const whole = { ...paid, allDay: true, extent: 'whole' } as UntimedControl;
+    for (const control of ['bus_zone', 'taxi_zone', 'works_zone'] as const) {
+      const list = kerb({ restrictions: [], untimedControls: [{ ...siteBus(0, 60), control, label: control }, whole] });
+      expect(scan(list, 30, 10)).toBe('section_zone');
+      expect(scan(list, 100, 10)).toBe(label);
+    }
+    expect(scan(kerb({ restrictions: [], untimedControls: [zone, whole] }), 30, 10)).toBe('LZ15');
+    // Paid parking on another part of the kerb is not this section's.
+    const far = { ...paid, extent: 'part', section: siteBus(100, 140).section } as UntimedControl;
+    expect(scan(kerb({ restrictions: [], untimedControls: [zone, far] }), 30, 20)).not.toMatch(/^P /);
   });
 
   it('the same period written twice is one', () => {

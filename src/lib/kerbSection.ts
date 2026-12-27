@@ -168,6 +168,9 @@ function limitOf(c: UntimedControl, i: number, id: string): TimedRestriction {
   };
 }
 
+/** "P TICKET" kept as a limit of a whole day: paid parking with no time limit. */
+const isPaidOnlyRow = (r: TimedRestriction) => r.limitMinutes === 1440 && /^P\s+(?:TICK(?:ET)?|METER|MTR)$/i.test(r.code);
+
 interface Group { id: string; signs: { c: UntimedControl; i: number }[]; section: { a: SectionPoint; b: SectionPoint } }
 
 function groupsOf(list: TimedList): Group[] {
@@ -183,20 +186,24 @@ function groupsOf(list: TimedList): Group[] {
 }
 
 /**
- * The kerb inside these sections: their signs, and signs on the whole kerb. The rest of the kerb's
- * limits do not apply. Its permit zone does whenever no sign of the section is in force ("PZ at all
- * other times").
+ * The kerb inside these sections: their signs, and red signs on the whole kerb. The rest of the kerb's
+ * limits do not apply. Its permit zone and its paid parking with no time limit do whenever no sign of
+ * the section is in force ("PZ at all other times").
  */
 function inside(list: TimedList, groups: readonly Group[], at: number): TimedList {
   if (!groups.length) return list;
   const signs = groups.flatMap((g) => g.signs.map((s) => ({ ...s, id: g.id })));
-  const permits = !signs.some(({ c }) => periodInForce([c], at));
+  const open = !signs.some(({ c }) => periodInForce([c], at));
   const restrictions = signs.filter(({ c }) => isTimed(c)).map(({ c, i, id }) => limitOf(c, i, id));
-  const paid = restrictions.some((r) => r.spaceType !== 'timed' || r.paidBy);
+  // Signs on the whole kerb, not another section's.
+  const isPaid = (c: UntimedControl) => c.control === 'metered' || c.control === 'ticket';
+  const kerbs = (list.untimedControls ?? []).filter((c) => (open && c.extent !== 'part' && (isPaid(c) || c.control === 'permit_zone')) || (c.extent === 'whole' && !isPaid(c)));
+  const paid = restrictions.some((r) => r.spaceType !== 'timed' || r.paidBy)
+    || (open && (list.restrictions.some(isPaidOnlyRow) || kerbs.some(isPaid)));
   const { noTimedRestrictions: _n, payment, ...rest } = list;
   return {
-    ...rest, restrictions: [...restrictions, ...(permits ? list.restrictions.filter((r) => isPermitZoneCode(r.code)) : [])],
-    untimedControls: [...(list.untimedControls ?? []).filter((c) => c.extent === 'whole' || (permits && c.control === 'permit_zone')), ...signs.filter(({ c }) => redSignOf(c.control)).map(({ c }) => ({ ...c, extent: 'whole' as const }))],
+    ...rest, restrictions: [...restrictions, ...(open ? list.restrictions.filter((r) => isPermitZoneCode(r.code) || isPaidOnlyRow(r)) : [])],
+    untimedControls: [...kerbs, ...signs.filter(({ c }) => redSignOf(c.control)).map(({ c }) => ({ ...c, extent: 'whole' as const }))],
     // The kerb's payment numbers are not this sign's unless it is a paid one.
     payment: paid && payment ? payment : { ...(payment?.parkingArea ? { parkingArea: payment.parkingArea } : {}), easyPark: [], payStay: [] },
   };

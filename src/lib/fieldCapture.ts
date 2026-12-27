@@ -97,8 +97,8 @@ const ZONES: readonly (readonly [RegExp, string, string])[] = [
   [/\bNO\s+PARKING\b/i, 'no_parking', 'No Parking'],
   [/\bCLEARWAY\b/i, 'clearway', 'Clearway'],
 ];
-/** A time in words: "10 MIN", "1 HOUR", "1/2 HOUR", "1 1/2 HOURS", "1 HOUR 30 MIN". Not the end of a longer number or range. */
-const DURATION = /(?<![\d/.,]|\d:|\d\s?[-–]\s?)(\d{1,3}(?:\.\d+)?|(?:\d\s+)?[1-3]\/[2-4])\s*(?:(H(?:OURS?|RS?)?)(?:\s*(?:AND\s+)?(\d{1,2})\s*(?:MINUTES?|MINS?))?|MINUTES?|MINS?)\b/i;
+/** A time in words: "10 MIN", "1 HOUR", "1/2 HOUR", "1 1/2 HOURS", "1 HOUR 30M", "7M". Not the end of a longer number or range. */
+const DURATION = /(?<![\d/.,]|\d:|\d\s?[-–]\s?)(\d{1,3}(?:\.\d+)?|(?:\d\s+)?[1-3]\/[2-4])\s*(?:(H(?:OURS?|RS?)?)(?:\s*(?:AND\s+)?(\d{1,2})\s*(?:MINUTES?|MINS?|M)\b)?|MINUTES?|MINS?|M)\b/i;
 function durationMinutes(m: RegExpExecArray): number {
   const n = m[1]!.split(/\s+/).reduce((sum, x) => { const [a, b] = x.split('/').map(Number); return sum + a! / (b || 1); }, 0);
   return Math.round(n * (m[2] ? 60 : 1)) + Number(m[3] ?? 0);
@@ -135,16 +135,21 @@ function clockRange(said: string): { start: string; end: string } | null {
   return { start: text(a), end: text(b) };
 }
 
-/** The hours in `s`, or `unclear` when a time is given that cannot be read. `more`: other hours are given too. */
-function hoursIn(s: string): { hours: { start: string; end: string } | null; unclear: boolean; more: boolean; bare: boolean } {
+/** The hours in `s`, or `unclear` when a time is given that cannot be read. `more`: other hours are given too. `counter`: "1-2" can only count pins. */
+function hoursIn(s: string): { hours: { start: string; end: string } | null; unclear: boolean; more: boolean; counter: boolean } {
   const said = s.match(CLOCKS) ?? [];
   const read = said.map(clockRange);
   const hours = read.find((x) => x !== null) ?? null;
-  const single = CLOCK.test(s.replace(CLOCKS, ' '));
+  const others = s.replace(CLOCKS, ' ');
+  // Beside days, any number of three or four digits is a time ("MON-FRI 0800 1800").
+  const dated = s.search(DAY_NAMES) >= 0 || EVERY_DAY.test(s);
+  const single = CLOCK.test(others) || (dated && /\b\d{3,4}\b/.test(others));
   const more = !!hours && (single || read.some((x) => x?.start !== hours.start || x.end !== hours.end));
-  return { hours, unclear: !hours && (said.length > 0 || single), more, bare: !single && !said.some((x) => /[AP]M|\d[:.]?\d{2}/i.test(x)) };
+  return { hours, unclear: !hours && (said.length > 0 || single), more, counter: !single && !dated && said.every((x) => { const m = /^(\d)\s*[-–]\s*(\d)$/.exec(x); return !!m && m[1]! < m[2]! && Number(m[2]) <= 5; }) };
 }
-const TIME_WORD = /(?<![A-Z])(?:HOURS?|HRS?|MINUTES?|MINS?)\b/i;
+/** A time without a colon where the address is: "Example Pde 0800 1800". */
+const CLOCK_LIKE = /\b(?:[01]\d|2[0-4])[0-5]\d\b/;
+const TIME_WORD = /(?<![A-Z])(?:HOURS?|HRS?|MINUTES?|MINS?)\b|\d\s*M\b/i;
 /** A number straight after a sign's name is its minutes when it is joined to it ("LZ15"), or a multiple of 5 with nothing else it could count ("5 BAYS", "8 AM"). */
 const JOINED = /^(\d{1,3})(?![\d:./])(?:\s*M\b)?/i;
 const ALONE = /^\s*:?\s*(\d{1,3})(?!\d|[:./]\d|\s*(?:-|–|to\b)\s*\d)(?:\s*M\b)?(?=\s*(?:$|[#,;/()·\d]|(?:MON|TUE|WED|THU|FRI|SAT|SUN|ALL|EVERY|AT|NORTH|SOUTH|EAST|WEST|START|END|MAX)))/i;
@@ -157,7 +162,7 @@ const plainFractions = (s: string) => s
  * The time a sign gives in `s`, whose name ends at `after` (null: the name is not here). `cut` is
  * where it is written. `unclear`: a time is given that is not read whole, so no number of it is used.
  */
-function timeOnSign(s: string, after: number | null): { minutes: number; said: string; unclear: boolean; cut: [number, number][] } {
+function timeOnSign(s: string, after: number | null, inName = false): { minutes: number; said: string; unclear: boolean; cut: [number, number][] } {
   const hide = (t: string, from: number, to: number) => t.slice(0, from) + '#'.repeat(to - from) + t.slice(to);
   let rest = s.replace(CLOCKS, (x) => '#'.repeat(x.length));
   const cut: [number, number][] = [];
@@ -171,14 +176,42 @@ function timeOnSign(s: string, after: number | null): { minutes: number; said: s
   const short = joined ?? ALONE.exec(next);
   const n = short && (joined || Number(short[1]) % 5 === 0) ? Number(short[1]) : 0;
   if (short) cut.push([after!, after! + short[0].length]);
+  // Another number after the name is not explained; a capture's name can end by counting pins ("LOADING ZONE 2").
+  const odd = !long && !!short && !n && !(inName && /^\s*(?:START|END)?\s*$/i.test(next.slice(short[0].length)));
+  // Nor is one straight after the time ("1 HOUR 30X").
+  const over = long && /^\s*(?:AND\s+)?\d{1,3}(?!\d|[:./]\d|\s*(?:BAYS?|SPACES?|CARS?|VEHICLES?|P|[AP]M?)\b)(.*)/i.exec(rest.slice(long.index + long[0].length));
   const minutes = long ? durationMinutes(long) : n;
-  return { minutes, said: long?.[0] ?? '', unclear: TIME_WORD.test(rest) || (!!long && n > 0 && n !== minutes) || minutes > 240, cut };
+  return { minutes, said: long?.[0] ?? '', unclear: odd || (!!over && !(inName && !over[1]!.trim())) || TIME_WORD.test(rest) || (!!long && n > 0 && n !== minutes) || minutes > 240, cut };
 }
 /** Whole day names, as a capture's name can hold a street ("Montague"). */
 const DAY_NAME = '(?:MON|TUES?|WED|THU|THURS?|FRI|SAT|SUN)(?:DAY|SDAY|NESDAY|URDAY)?S?';
 const DAY_NAMES = new RegExp(`\\b(${DAY_NAME}(?:\\s*(?:-|–|\\bto\\b|,|&|\\band\\b)\\s*${DAY_NAME})*)\\b`, 'gi');
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
+/** One set of days in one form: "Monday to Friday" is "MON-FRI". */
+const daysKey = (s: string) => s.toUpperCase().replace(new RegExp(`\\b${DAY_NAME}\\b`, 'g'), (d) => d.slice(0, 3)).replace(/\s*(?:–|-|\bTO\b)\s*/g, '-').replace(/\s*(?:,|&|\bAND\b)\s*/g, ',').trim();
+
+interface Schedule { days: string; hours: { start: string; end: string } | null; always: boolean; unclear: boolean; many: boolean; given: boolean }
+
+/** The days and hours in `s`: a sign's own text, or a capture's name. `many`: more than the one period a row holds. */
+function scheduleIn(s: string, inName: boolean): Schedule {
+  const h = hoursIn(s);
+  const always = ALL_TIMES.test(s);
+  const names = s.match(DAY_NAMES) ?? [];
+  const every = EVERY_DAY.test(s);
+  const unclear = h.unclear && !(inName && h.counter);
+  return {
+    days: names[0] ?? (every ? 'All days' : inName ? '' : DAYS.exec(s)?.[1] ?? ''), hours: h.hours, always, unclear,
+    many: h.more || new Set(names.map(daysKey)).size + (every ? 1 : 0) > 1 || (always && (!!h.hours || unclear)),
+    given: !!h.hours || unclear || names.length > 0 || every || always,
+  };
+}
+
+/** Numbers beside a sign that are not its times. */
+const COUNTS = /\b\d+\s*(?:BAYS?|SPACES?|CARS?|VEHICLES?|DEG(?:REES?)?)\b|\b(?:BAYS?|AREAS?|PERMITS?|RPA|PEA|EASY\s*PARK|PHOTOS?)\s*:?\s*\d+[A-Z]?(?:\s*-\s*\d+)?\b/gi;
+/** Something of a sign's days or hours that was not read: a number, or words that limit them. */
+const notRead = (own: string): boolean => /\d|\b(?:OTHER\s+TIMES?|UNTIL|TILL?|AFTER|BEFORE|NIGHTS?|SCHOOL)\b/i.test(
+  own.replace(CLOCKS, ' ').replace(COUNTS, ' ').replace(DURATION, ' ').replace(new RegExp(SIGN.source, 'gi'), ' '));
 /** Where the sign's days or hours start; whole day names only, as "Montague" is a street. */
 const SCHEDULE = /\b(?:(?:MON|TUES?|WED|THU|THURS?|FRI|SAT|SUN)(?:(?:DAY|SDAY|NESDAY|URDAY)S?)?|(?:ALL|EVERY)\s+DAYS?|(?:AT\s+)?ALL\s+TIMES|\d{1,2}[:.]?\d{2}\s*(?:-|–|to)\s*\d{1,2}[:.]?\d{2}|\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M|A(?=\s*(?:-|–|to)\s*\d))|\d{1,2}[:.]\d{2}|NOON|MIDDAY|MIDNIGHT)\b/i;
 /** Bare hours after the address ("Sample Rd 8-6"): not house numbers, which a street follows. */
@@ -204,7 +237,7 @@ interface Mark { from: number; to: number; zone: string }
 function signsIn(s: string): Mark[] {
   const all = (re: RegExp, zone: string): Mark[] => [...s.matchAll(new RegExp(re.source, 'gi'))].map((m) => ({ from: m.index, to: m.index + m[0].length, zone }));
   const zones = ZONES.flatMap(([re, control, label]) => all(re, `${control}|${label}`));
-  const others = [...all(SIGN, ''), ...all(PERMIT_ZONE, '')].filter((x) => !zones.some((z) => x.from < z.to && z.from < x.to));
+  const others = [...all(SIGN, ''), ...all(PERMIT_ZONE, ''), ...all(/\bPZ\b/, '')].filter((x) => !zones.some((z) => x.from < z.to && z.from < x.to));
   return [...zones, ...others].sort((x, y) => x.from - y.from);
 }
 
@@ -229,7 +262,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   take(/\b(?:START|END)\s+(?:OF\s+)?RESTRICTIONS?\b/i);
   take(/\b(?:NORTH|SOUTH|EAST|WEST)(?:ERN)?\s+END\b/i);
   take(/\bBAY\s+\d+\b/i);
-  const spaced = (s: string) => plainFractions(s).replace(/\bWEEKDAYS?\b|\bM\s*[-–]\s*F\b/gi, 'MON–FRI').replace(/\bWEEKENDS?\b/gi, 'SAT–SUN').replace(/(\d\s*[AP])\.\s?M\b\.?/gi, '$1M').replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
+  const spaced = (s: string) => plainFractions(s).replace(/\bWEEKDAYS?\b|\bM\s*[-–]\s*F\b/gi, 'MON–FRI').replace(/\bWEEKENDS?\b/gi, 'SAT–SUN').replace(/(\d\s*[AP])\.\s?M\b\.?/gi, '$1M').replace(/(\d\s*(?:[AP]M)?)\s*\b(?:UNTIL|TILL?|THRU|THROUGH)\s+(?=\d)/gi, '$1–').replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
   text = spaced(text);
   // Between numbers a dash stays: it can be a time range.
   const title = spaced(c.title.replace(/(\d(?:\s*[AP]\.?M\.?)?)\s*[-–]\s*(?=\d)/gi, '$1–').replace(new RegExp(`\\b(${DAY_NAME}|M)\\s*-\\s*(?=(?:${DAY_NAME}|F)\\b)`, 'gi'), '$1–').replace(/[_-]+/g, ' '));
@@ -255,13 +288,19 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const part = several ? { from: mine.from, to: after?.from ?? text.length } : null;
   const partText = part ? text.slice(part.from, part.to) : '';
   const rest = part ? [text.slice(marks[0]!.from, part.from), text.slice(part.to)].map((x) => x.trim()).filter(Boolean).join(' ') : '';
+  // The capture's name gives what the description leaves out, unless it names another sign.
+  const signTyped = zone ? null : SIGN.exec(text);
+  const namesOurs = (m: Mark) => (zone ? m.zone === `${zone.control}|${zone.label}` : !m.zone && signCode(SIGN.exec(title.slice(m.from, m.to)) ?? signTyped!) === (signTyped ? signCode(signTyped) : ''));
+  const inName = signTyped || zone ? signsIn(title) : [];
+  const sameSign = inName.every(namesOurs);
   // The time on the zone's sign: No Parking and loading zones run by it; on any other sign it is told of.
-  // The capture's name gives it too, unless it names another sign.
   let minutes = 0;
   let lasts = '';
   if (zone) {
     const typed = timeOnSign(part ? text.slice(0, marks[0]!.from) + ' '.repeat(part.from - marks[0]!.from) + partText : text, inText ? inText.to : null);
-    const named = inTitle && (inTitle.control !== zone.control || inTitle.label !== zone.label) ? null : timeOnSign(title, inTitle ? inTitle.to : null);
+    const named = sameSign ? timeOnSign(title, inTitle ? inTitle.to : null, true) : null;
+    // The name has this sign and another: whose time it gives is not clear.
+    const mixed = !sameSign && !typed.minutes && inName.some(namesOurs) && timeOnSign(title, inName.find(namesOurs)!.to, true).minutes > 0;
     // Neither the name nor its time is part of the address.
     const out = [...(inText ? [[inText.from, inText.to] as [number, number]] : []), ...typed.cut].sort((x, y) => y[0] - x[0]);
     for (const [from, to] of out) text = `${text.slice(0, from)} ${text.slice(to)}`;
@@ -269,7 +308,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     minutes = typed.minutes || named?.minutes || 0;
     lasts = typed.said || named?.said || '';
     if (zone.control === 'loading_zone' || zone.control === 'no_parking') {
-      if (typed.unclear || named?.unclear) return { row: null, problem: `${c.title}: the time on the ${zone.label} sign is not clear. Not imported: check the sign.` };
+      if (typed.unclear || named?.unclear || mixed) return { row: null, problem: `${c.title}: the time on the ${zone.label} sign is not clear. Not imported: check the sign.` };
       if (named?.minutes && typed.minutes && named.minutes !== typed.minutes) return { row: null, problem: `${c.title}: the name says ${named.minutes} minutes and the description ${typed.minutes}. Not imported: check the sign.` };
     }
     if (zone.control === 'loading_zone' && minutes) zone.sign = `LZ${minutes}`;
@@ -314,24 +353,27 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     const starts = [SCHEDULE, BARE_HOURS].map((re) => partText.search(re)).filter((i) => i >= 0);
     const own = !part ? signText : starts.length ? partText.slice(Math.min(...starts)) : '';
     if (rest) notes.push(`Also on the sign, not imported: ${rest}.`);
-    // Hours the description leaves out can be in the capture's name, unless it names another sign.
-    const typed = hoursIn(own);
-    const signInTitle = SIGN.exec(title);
-    const sameSign = zone ? !inTitle || (inTitle.control === zone.control && inTitle.label === zone.label) : !inTitle && (!signInTitle || signCode(signInTitle) === signCode(sign!));
-    const always = ALL_TIMES.test(own);
-    const named = sameSign && !always && !typed.hours ? hoursIn(title) : null;
-    // Never all day because the hours on the sign could not be read. "1-2" in a name can count pins.
-    if (!always && !typed.hours && (typed.unclear || (named?.unclear && !named.bare))) return { row: null, problem: `${c.title}: the hours on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as 0800-1800 or 8AM-6PM.` };
-    // So can its days.
-    const daysTyped = DAYS.exec(own)?.[1] ?? (EVERY_DAY.test(own) ? 'All days' : '');
-    const daysNamed = sameSign && !always && !daysTyped && !streetInTitle ? title.match(DAY_NAMES) ?? [] : [];
-    if (daysNamed.length > 1) return { row: null, problem: `${c.title}: the days on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as MON-FRI or MON, WED.` };
-    const days = daysTyped || daysNamed[0] || '';
-    // One row holds one period: a second one ("0700-0900 & 1600-1800", "MON-FRI 0800-1800 SAT 0800-1300") is never dropped without a word.
-    if (!always && ((typed.hours ? typed : named)?.more || new Set(own.match(DAY_NAMES)?.map((x) => x.toUpperCase())).size > 1)) return { row: null, problem: `${c.title}: the ${zone ? zone.label : signCode(sign!)} sign has more than one period. Not imported: enter its days and hours on the kerb.` };
-    const t = always ? null : typed.hours ?? named?.hours ?? null;
+    const signName = zone ? zone.label : signCode(sign!);
+    const held = (why: string): CaptureParse => ({ row: null, problem: `${c.title}: ${why}` });
+    const typed = scheduleIn(own, false);
+    const named = scheduleIn(streetInTitle ? '' : title, true);
+    // One row holds one period: a second one ("0700-0900 & 1600-1800", "MON-FRI 0800-1800 SAT ALL TIMES") is never dropped without a word.
+    if (typed.many || (sameSign && named.many)) return held(`the ${signName} sign has more than one period. Not imported: enter its days and hours on the kerb.`);
+    // Never all day, nor other hours, because something on the sign could not be read.
+    if ((typed.unclear && !typed.hours) || notRead(own) || CLOCK_LIKE.test(address)) return held(`the days or hours on the ${signName} sign are not clear. Not imported: check the sign, and give them as MON-FRI 0800-1800 or 8AM-6PM.`);
+    const whole = typed.always || (!!typed.days && !!typed.hours);
+    if (sameSign) {
+      if (!typed.always && !typed.hours && named.unclear) return held(`the hours on the ${signName} sign are not clear. Not imported: check the sign, and give them as 0800-1800 or 8AM-6PM.`);
+      const when = (x: Schedule) => (x.always ? 'all' : x.hours ? `${x.hours.start}-${x.hours.end}` : '');
+      const on = (x: Schedule) => daysKey(x.days || (x.always ? 'All days' : ''));
+      const differ = (a: string, b: string) => !!a && !!b && a !== b;
+      if (differ(when(typed), when(named)) || differ(on(typed), on(named))) return held(`the name and the description give different days or hours for the ${signName} sign. Not imported: check the sign.`);
+    } else if (named.given && !whole) return held(`the name has another sign, and the days and hours of the ${signName} sign are not clear. Not imported: check the sign.`);
+    const always = typed.always || (sameSign && named.always);
+    const days = typed.days || (sameSign ? named.days : '');
+    const t = always ? null : typed.hours ?? (sameSign ? named.hours : null);
     // Days or hours written for another sign are never this one's, nor does it apply at all times without them.
-    if (part && !always && (!days || !t) && (SCHEDULE.test(rest) || BARE_HOURS.test(rest))) return { row: null, problem: `${c.title}: more than one sign, and the days and hours of the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign.` };
+    if (part && !always && (!days || !t) && (SCHEDULE.test(rest) || BARE_HOURS.test(rest))) return held(`more than one sign, and the days and hours of the ${signName} sign are not clear. Not imported: check the sign.`);
     const kind = (sign?.[2] ?? sign?.[3])?.toLowerCase();
     Object.assign(row, {
       restrictions_status: 'supplied',

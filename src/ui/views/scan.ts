@@ -2280,9 +2280,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Whether the officer can confirm this permit at the vehicle (owner 27/12/2026). */
-  const canConfirmPermit = (hit: PermitHit): boolean => {
+  const canConfirmPermit = (hit: PermitHit): ReturnType<typeof officerConfirmable> => {
     const zone = permitZoneOf(list);
-    return !!zone && officerConfirmable(hit, zone);
+    return zone && pending ? officerConfirmable(hit, zone, pending.meta.capturedAt) : null;
   };
 
   /** Permit sheet, permit zone: the officer checked the permit and it is valid here. The record says it was confirmed by hand. */
@@ -4261,7 +4261,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const permitSheet = (d: Extract<Decision, { kind: 'timed_permit' | 'zone_permits' }>) => {
     // A permit zone list, or a timed kerb that is a permit zone at this time.
     const zone = list?.type === 'permit_zone' || d.kind === 'zone_permits' ? list : null;
-    const anyApplies = d.hits.some((h) => h.validity === 'valid' && (h.scope === 'applies' || h.scope === 'payment_only')) || (!!zone && d.hits.some(canConfirmPermit));
+    const anyApplies = d.hits.some((h) => h.validity === 'valid' && (h.scope === 'applies' || h.scope === 'payment_only')) || (!!zone && d.hits.some((h) => !!canConfirmPermit(h)));
     return decisionSheet({
       testid: 'permit-sheet',
       pill: statusPill('verify', d.hits.length === 1 ? 'Permit on record' : `${d.hits.length} permits on record`),
@@ -4304,7 +4304,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                   ? html`<button type="button" class=${`${h.scope === 'applies' ? 'btn-primary' : 'btn-secondary'} mt-3 w-full`} data-testid="permit-exempt" @click=${() => void (zone ? finishZoneCheck(h) : acceptPermit(h))}>${icon('check')} ${zone ? 'Exempt here' : addr?.status === 'at_address' ? 'Dismiss · at registered address' : addr ? 'Seen outside address · dismiss' : 'Dismiss · valid permit holder'}</button>`
                   : zone && canConfirmPermit(h)
                     ? html`<button type="button" class="btn-primary mt-3 w-full" data-testid="permit-confirm" @click=${() => void confirmPermitHere(h)}>${icon('check')} Permit valid here</button>
-                      <p class="mt-1 text-sm text-neutral-700">Check the dates and area first. Saved as confirmed by you.</p>`
+                      <p class="mt-1 text-sm text-neutral-700">${canConfirmPermit(h) === 'border' ? 'Border permit: valid only on the border street, both sides, and the segments joining it.' : 'Check the dates and area first.'} Saved as confirmed by you.</p>`
                     : nothing}
             </li>`;
           })}

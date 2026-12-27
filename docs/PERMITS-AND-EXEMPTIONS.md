@@ -47,6 +47,10 @@ this kerb's area (`12B` in area 12), or has no council or type held. The scan is
 "confirmed by officer" in its reason. It is not offered for an expired permit, one that has not started,
 or a permit for another area or council.
 
+Border permits (owner 27/12/2026): `12B` counts only on the street the border lies on, both sides, and
+the segments directly joining it, not across area 12. Those kerbs list `12B` in their accepted areas and
+it then counts by itself. On a kerb that does not, the sheet states this rule and the officer decides.
+
 ## Disability & PX2 permit list (owner direction 09/12/2026)
 
 The council's data holds only the disability and PX2 permits its state issued. **Add list (+) → Disability

@@ -19,7 +19,7 @@ import { findPermits, kerbAreas, type PermitHit } from './engine';
 import { FLAG_LABEL } from './dismissal';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, replacesPermitTag, type FieldPermitInput } from './fieldPermit';
 import { openPermitSighting } from './infringement';
-import { parseAreas, permitTypesOf } from './permit';
+import { parseAreas, permitTypesOf, permitValidity, validPermitDate } from './permit';
 import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord } from './types';
 
 export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed';
@@ -53,22 +53,30 @@ export function zoneExemption(hit: PermitHit): NonNullable<ScanRecord['exemption
 
 /**
  * A permit on record that the lists alone cannot settle, which the officer can confirm at the
- * vehicle (owner 27/12/2026: the sheet offered only "Record unconfirmed"). Either its dates are not
- * held, or it is a border permit of this zone's area (12B in area 12), or its area is not held.
- * Never an expired permit, one not started, or one for another area or council.
+ * vehicle (owner 27/12/2026: the sheet offered only "Record unconfirmed"): its dates are not held,
+ * its council or type is not held, or it is a border permit of this zone's area (`border`, 12B in
+ * area 12). Whatever is held must agree: never an expired permit, one not started, or one for
+ * another area or council (Codex review on #191). Null when it cannot be confirmed.
  */
-export function officerConfirmable(hit: PermitHit, zone: Pick<PermitZoneList, 'councilCode' | 'rpa' | 'acceptedAreas'>): boolean {
-  if (hit.validity === 'expired' || hit.notYetValid) return false;
-  if (hit.scope === 'applies') return hit.validity === 'unverified';
-  const council = hit.entry.council?.code.toLowerCase();
+export function officerConfirmable(hit: PermitHit, zone: Pick<PermitZoneList, 'councilCode' | 'rpa' | 'acceptedAreas'>, at: number): 'details' | 'border' | null {
+  const { entry } = hit;
+  if (hit.validity === 'expired' || hit.notYetValid) return null;
+  // Each usable date counts by itself: a bad start date does not hide a known expiry, nor the reverse.
+  if (validPermitDate(entry.validTo) && permitValidity({ ...entry, validFrom: '' }, at).status === 'expired') return null;
+  if (validPermitDate(entry.validFrom) && permitValidity({ ...entry, validTo: '' }, at).notYetValid) return null;
+  if (hit.scope === 'applies') return hit.validity === 'unverified' ? 'details' : null;
   const here = zone.councilCode.toLowerCase();
-  if (council && here && council !== here) return false;
-  if (hit.scope === 'unknown') return true;
+  const otherCouncil = (c: string | undefined) => !!c && !!here && c.toLowerCase() !== here;
+  if (otherCouncil(entry.council?.code)) return null;
   // Foreshore and street permits do not go by area.
-  if (!permitTypesOf(hit.entry).some((t) => t === 'RPA' || t === 'CS' || t === 'RP')) return false;
-  const base = (area: string) => area.replace(/B$/, '');
-  const zoneAreas = kerbAreas(zone).map((a) => base(a.area));
-  return parseAreas(hit.entry.rpa ?? '').some((a) => a.area !== base(a.area) && zoneAreas.includes(base(a.area)) && (!a.council || !here || a.council === here));
+  const types = permitTypesOf(entry);
+  if (types.length && !types.some((t) => t === 'RPA' || t === 'CS' || t === 'RP')) return null;
+  const areas = parseAreas(entry.rpa ?? '');
+  if (!areas.length) return hit.scope === 'unknown' ? 'details' : null;
+  const zoneAreas = kerbAreas(zone).map((a) => a.area);
+  const held = areas.filter((a) => !otherCouncil(a.council)).map((a) => a.area);
+  if (held.some((a) => zoneAreas.includes(a))) return 'details';
+  return held.some((a) => /B$/.test(a) && zoneAreas.some((z) => z.replace(/B$/, '') === a.slice(0, -1))) ? 'border' : null;
 }
 
 /** Why a permit-zone flag cannot be dismissed (or a permit added) on this scan, or null. */

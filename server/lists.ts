@@ -701,7 +701,7 @@ export function registerLists(
       }
       const id = `kerb-${randomUUID()}`;
       const location = report && report.lat !== null && report.lng !== null ? { lat: report.lat, lng: report.lng, accuracyM: report.accuracy_m } : null;
-      const list = buildKerbList(d, { id, now, from: 'CommandMAPS console', ...(report ? { report: { location } } : {}) });
+      const list = buildKerbList(d, { id, now, from: 'CommandMAPS console', ...(s.officerNumber ? { officer: s.officerNumber } : {}), ...(report ? { report: { location } } : {}) });
       await kerbChecks(q, list, id);
       await write(q, { id, type: 'timed', source: 'system', owner: null, body: list, at: now, deleted: false, by: `${s.name} (${s.id})` });
       const startsAtReport = !!location && d.startAtReport;
@@ -735,7 +735,7 @@ export function registerLists(
       }
       const stamp = Math.max(now, row.updated_at.getTime() + 1);
       const was = row.body as unknown as TimedList;
-      const list = buildKerbList(d, { id, now: stamp, base: was, from: 'CommandMAPS console' });
+      const list = buildKerbList(d, { id, now: stamp, base: was, from: 'CommandMAPS console', ...(s.officerNumber ? { officer: s.officerNumber } : {}) });
       await kerbChecks(q, list, id);
       await write(q, { id, type: 'timed', source: row.source, owner: row.owner_officer, body: list, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
       await auditIn(q, s, 'list_edited', 'list', id, { name: list.name, ...(was.name !== list.name ? { renamed: true } : {}), restrictions: list.restrictions.length });

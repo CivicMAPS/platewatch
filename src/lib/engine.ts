@@ -13,6 +13,7 @@ import { allowanceEnd, NO_PARKING_ISSUE_MINUTES } from './offence';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parseAreas, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
+import { kerbView, type KerbView, type ScanPosition, type SectionAsk } from './kerbSection';
 import { fieldPermitList, isFieldPermit } from './fieldPermit';
 
 export interface HotHit {
@@ -74,6 +75,10 @@ export type Decision =
   | { kind: 'timed_not_in_force'; next: RestrictionInstance | null }
   /** Clearway or No Stopping in force on the whole kerb (owner 27/12/2026): the sign is shown and the sighting recorded; no timer. */
   | { kind: 'red_sign'; instance: RestrictionInstance }
+  /** Too close to the end of a sign's section to tell which side the vehicle is on: the officer is asked. Nothing starts. */
+  | { kind: 'section_ask'; ask: SectionAsk }
+  /** In a bus, taxi or works zone: named and recorded; no timer. */
+  | { kind: 'section_zone'; zone: NonNullable<KerbView['zone']> }
   /** `concession`: a confirmed disability permit — the allowance is twice the signed time. */
   | { kind: 'timed_new'; instance: RestrictionInstance; concession?: 'disability' }
   | {
@@ -111,6 +116,8 @@ export interface EngineInput {
    * them for permit zones too, where only the permits count.
    */
   flags?: readonly PlateFlag[];
+  /** Where the scan was taken, for signs that cover part of the kerb. Absent: those signs do not act. */
+  position?: ScanPosition;
 }
 
 export interface EngineResult {
@@ -340,10 +347,13 @@ function applyDisability(d: Decision, list: TimedList, at: number): Decision {
  *   4. Permit(s) held for the plate                             → show details; officer decides
  *   5. Running clock → re-sighting; otherwise new sighting
  */
-function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
+function decideTimed(input: EngineInput, view: KerbView, expireIds: Set<string>): Decision {
+  if (view.ask) return { kind: 'section_ask', ask: view.ask };
+  const { list } = view;
   const { at, plate } = input;
   const key = plateKey(plate);
-  const rest = decideTiming(input, list, expireIds);
+  const rest = decideTiming(input, list, expireIds, view.sectionId);
+  if (rest.kind === 'timed_not_in_force' && view.zone) return { kind: 'section_zone', zone: view.zone };
   if (rest.kind === 'timed_not_in_force') {
     // No time limit in force, but the kerb is a permit zone now ("PZ at all other times", or a
     // restriction row coded PZ): a permit check for the kerb's area, as on a permit zone list. No
@@ -359,7 +369,7 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   if (rest.kind === 'red_sign' || isNoParking(rest)) return rest;
 
   const dismissed = input.observations
-    .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && !o.redSign && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
+    .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && !o.redSign && o.sectionId === sectionOf(rest) && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
     .sort((a, b) => b.startedAt - a.startedAt)[0];
   if (dismissed) return { kind: 'timed_dismissed', observation: dismissed, reason: dismissed.dismissReason ?? 'permit_displayed' };
 
@@ -509,7 +519,11 @@ function noParkingFor(inst: RestrictionInstance | null, input: EngineInput, key:
   return { ...inst, restriction: { ...r, limitMinutes: NO_PARKING_ISSUE_MINUTES, graceMinutes: 0 } };
 }
 
-function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
+/** The section a timing decision is for; undefined on the rest of the kerb. */
+const sectionOf = (d: Decision): string | undefined =>
+  d.kind === 'timed_resighting' ? d.observation.sectionId : d.kind === 'timed_new' || d.kind === 'timed_possible' ? d.instance.restriction.sectionId : undefined;
+
+function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>, sectionId?: string): Decision {
   const { at, plate } = input;
   const key = plateKey(plate);
   const instance = noParkingFor(restrictionInForce(list, at), input, key);
@@ -517,8 +531,10 @@ function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string
   if (instance && sign && sign !== 'no_parking') return { kind: 'red_sign', instance };
 
   // A No Parking timing and a time-limit timing are apart: each continues only under its own sign.
+  // So are timings in a section and on the rest of the kerb.
+  const section = instance ? instance.restriction.sectionId : sectionId;
   const active = input.observations.filter(
-    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id) && o.redSign === sign,
+    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id) && o.redSign === sign && o.sectionId === section,
   );
 
   const exact = active
@@ -539,7 +555,9 @@ export function evaluate(raw: EngineInput): EngineResult {
   const field = fieldPermitList(raw.flags);
   const input: EngineInput = field.length ? { ...raw, allowLists: [...raw.allowLists, ...field] } : raw;
   const { at, list } = input;
-  const current = list.type === 'timed' ? restrictionInForce(list, at) : null;
+  const view = list.type === 'timed' ? kerbView(list, at, input.position) : null;
+  // Not while the officer is still to say which side of a section's end the vehicle is on.
+  const current = view && !view.ask ? restrictionInForce(view.list, at) : null;
   const expireIds = new Set(
     input.observations.filter((o) => o.status === 'active' && (
       o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
@@ -564,7 +582,7 @@ export function evaluate(raw: EngineInput): EngineResult {
       break;
     }
     case 'timed':
-      decision = decideTimed(input, list, expireIds);
+      decision = decideTimed(input, view!, expireIds);
       break;
     case 'hot':
       decision = hotHits.some((h) => h.list.id === list.id) ? { kind: 'hot_match' } : { kind: 'hot_none' };
@@ -611,6 +629,7 @@ export function newObservation(args: {
     restrictionId: r.id,
     ...(r.paymentOnly ? { paymentOnly: true } : {}),
     ...(r.redSign === 'no_parking' ? { redSign: 'no_parking' as const } : {}),
+    ...(r.sectionId ? { sectionId: r.sectionId } : {}),
     restrictionCode: r.code,
     limitMinutes: r.limitMinutes,
     graceMinutes: r.graceMinutes,

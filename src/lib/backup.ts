@@ -1,4 +1,5 @@
 /** JSON backup / restore. Images are embedded as base64 data URLs when included. */
+import { readSection } from './kerbSection';
 import { getAllHotEvents, getAllObservations, getAllScans, getDismissed, getFlags, getLists, getRestrictionReportBackup, migrateVehicleDetails, replaceAll, type RestrictionReportBackup } from './db';
 import { dataUrlToBlob } from './exif';
 import { blobText, JsonSyntaxError, streamJsonObject } from './jsonStream';
@@ -343,10 +344,12 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
         l.untimedControls = (l.untimedControls as unknown[]).filter(
           (u) => isObj(u) && typeof u.control === 'string' && typeof u.label === 'string' && Array.isArray(u.days) && typeof u.allDay === 'boolean',
         ).map((u) => {
-          const { extent, signMinutes, ...rest } = u as Record<string, unknown>;
+          const { extent, signMinutes, section: raw, ...rest } = u as Record<string, unknown>;
+          const section = extent === 'part' ? readSection(raw) : undefined;
           return {
             ...rest, ...(extent === 'whole' || extent === 'part' ? { extent } : {}),
-            ...(Number.isInteger(signMinutes) && (signMinutes as number) >= 1 && (signMinutes as number) <= 60 ? { signMinutes } : {}),
+            ...(Number.isInteger(signMinutes) && (signMinutes as number) >= 1 && (signMinutes as number) <= 1440 ? { signMinutes } : {}),
+            ...(section && Object.keys(section).length ? { section } : {}),
           };
         });
       else delete l.untimedControls;

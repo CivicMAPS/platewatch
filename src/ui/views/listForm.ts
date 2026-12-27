@@ -1,7 +1,11 @@
-import { cleanSign, newSign, OTHER_SIGNS, signProblems, withControl } from '../../lib/untimedSigns';
+import { cleanSign, hasSignMinutes, newSign, OTHER_SIGNS, signEffect, signProblems, withControl } from '../../lib/untimedSigns';
 import { RED_SIGNS, redSignOf } from '../../lib/restriction';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import type { UntimedControl } from '../../lib/types';
+import type { KerbSection, UntimedControl } from '../../lib/types';
+import { endsToPlace, pointOrigin, sectionAccuracy, sectionPlaceName, SITE_ACCURACY_M, siteFix } from '../../lib/kerbSection';
+import { geo } from '../../lib/geo';
+import { officerNumber } from '../../lib/host';
+import { sectionMap } from '../sectionMap';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllowLists, getList, getTimedLists, putList, uid } from '../../lib/db';
 import { patrolZones, zoneNames } from '../../lib/listIndex';
@@ -39,7 +43,7 @@ import { compactVehicle, describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleComp
 import { parsePermitNumber } from '../../lib/permit';
 import { vehicleFields } from '../vehicleFields';
 import { autoSegmentName } from '../../lib/displayText';
-import { keepPointsIfSameSegment, segmentNameKey } from '../../lib/segmentPosition';
+import { keepPointsIfSameSegment, segmentNameKey, segmentPoints } from '../../lib/segmentPosition';
 
 export const SIDES: { value: StreetSide; label: string }[] = [
   { value: 'both', label: 'Both sides' },
@@ -462,6 +466,65 @@ export function listFormView(params: Record<string, string>, app: App): View {
     </div>`;
   };
 
+  /* Where a sign for part of the kerb starts and ends (design approved 27/12/2026). */
+  let geoOn = false;
+  let geoUnsub: (() => void) | null = null;
+  const watchGps = () => {
+    if (geoOn) return;
+    geoOn = true;
+    geoUnsub = geo.subscribe(() => { if (mounted) app.update(); });
+    geo.start();
+  };
+  let mounted = false;
+  const maps = new Map<number, ReturnType<typeof sectionMap>>();
+  /** The end whose position was not good enough, by sign. */
+  const refused = new Map<string, string>();
+  const placedBy = () => { const officer = officerNumber(app.settings.officerNumber); return { at: Date.now(), ...(officer ? { officer } : {}) }; };
+
+  const sectionEditor = (l: TimedList, c: UntimedControl, i: number, update: (patch: Partial<UntimedControl>) => void): TemplateResult => {
+    const s: KerbSection = c.section ?? {};
+    const put = (section: KerbSection) => update({ extent: 'part', section });
+    const here = geo.bestRecent();
+    const line = segmentPoints(l.segment);
+    const record = (k: 'a' | 'b') => {
+      const fix = siteFix(geo.bestRecent(), Date.now());
+      if (!fix) {
+        refused.set(`${i}-${k}`, geo.state.status === 'fix' && here ? `GPS is ±${Math.round(here.accuracy)} m.` : 'No GPS position yet.');
+        app.update();
+        return;
+      }
+      refused.delete(`${i}-${k}`);
+      put({ ...s, [k]: { lat: fix.latitude, lng: fix.longitude, accuracy: Math.round(fix.accuracy * 10) / 10, source: 'site', ...placedBy() } });
+    };
+    const place = () => {
+      const next = endsToPlace(s, line, here ? { lat: here.latitude, lng: here.longitude } : null, placedBy());
+      if (next) put(next);
+      else app.toast('No position for this kerb yet: wait for GPS.', 'warn');
+    };
+    const card = (k: 'a' | 'b', name: string, action: string) => {
+      const p = s[k];
+      const no = refused.get(`${i}-${k}`);
+      return html`<div class="rounded-md border border-neutral-300 bg-surface p-3" data-testid=${`section-${k}`}>
+        <div class="flex items-center justify-between gap-2"><p class="font-semibold">${k.toUpperCase()} · ${name}</p>
+          ${p ? html`<span class="inline-flex items-center gap-1 text-sm font-semibold text-active-strong">${icon('check', 'h-4 w-4')} ±${Math.round(sectionAccuracy(p))} m</span>` : nothing}</div>
+        <p class="text-sm text-neutral-600">${p ? pointOrigin(p) : 'Not set'}</p>
+        ${no ? html`<p class="mt-1 text-sm font-semibold text-alert-strong" role="alert">${no} Not recorded.</p>` : nothing}
+        <button type="button" class="${p || k === 'b' ? 'btn-secondary' : 'btn-primary'} mt-2 w-full" data-testid=${`section-${k}-here`} @click=${() => record(k)}>${p ? `${action} instead` : action}</button>
+      </div>`;
+    };
+    if (!maps.has(i)) maps.set(i, sectionMap(() => app.update()));
+    return html`<div class="mt-3 grid gap-3" data-testid="section-editor">
+      ${s.a || s.b ? maps.get(i)!.render({ section: s, line, fix: here, name: sectionPlaceName(c), testId: 'section-map',
+        move: (k, p) => put({ ...s, [k]: { lat: p.lat, lng: p.lng, source: 'map', ...placedBy() } }) }) : nothing}
+      ${card('a', 'Starts', 'Starts here')}
+      ${card('b', 'Ends', 'Ends here')}
+      ${s.a && s.b ? nothing : html`<button type="button" class="btn-secondary w-full" data-testid="section-place" @click=${place}>${s.a || s.b ? 'Place the other end on the map' : 'Place both on the map'}</button>`}
+      <div><label class="field-label" for="section-label-${i}">Label (optional)</label>
+        <input id="section-label-${i}" class="field" maxlength="80" placeholder="Address, bay or landmark" data-testid="section-label" .value=${s.label ?? ''} @input=${(e: Event) => put({ ...s, label: (e.target as HTMLInputElement).value })} /></div>
+      <p class="text-xs text-neutral-600">Above ±${SITE_ACCURACY_M} m the position is not taken: wait for GPS, or place the pin on the map.</p>
+    </div>`;
+  };
+
   /** A sign without a time limit (design approved 27/12/2026): Clearway, No Stopping, No Parking or another type. */
   const signEditor = (l: TimedList, c: UntimedControl, i: number): TemplateResult => {
     const put = (next: UntimedControl) => set(() => { l.untimedControls = (l.untimedControls ?? []).map((x, n) => (n === i ? next : x)); });
@@ -470,11 +533,11 @@ export function listFormView(params: Record<string, string>, app: App): View {
     return html`<div class="rounded-md border ${errors[`s-${i}`] ? 'border-2 border-alert-strong' : 'border-neutral-300'} bg-neutral-50 p-3" data-testid="sign-editor">
       <div class="mb-2 flex items-center justify-between">
         <p class="field-label mb-0">Sign</p>
-        <button type="button" class="btn-ghost min-h-11 px-2 py-1 text-sm" data-testid="sign-remove" @click=${() => set(() => (l.untimedControls = (l.untimedControls ?? []).filter((_, n) => n !== i)))}>${icon('trash', 'h-4 w-4')} Remove</button>
+        <button type="button" class="btn-ghost min-h-11 px-2 py-1 text-sm" data-testid="sign-remove" @click=${() => set(() => (l.untimedControls = (l.untimedControls ?? []).filter((_, n) => n !== i), refused.clear()))}>${icon('trash', 'h-4 w-4')} Remove</button>
       </div>
       <div class="flex flex-wrap gap-2" role="group" aria-label="Sign">
         ${RED_SIGNS.map((s) => toggleChip(`${s.code} ${s.label}`, c.control === s.sign, () => put(withControl(c, s.sign)), `sign-${s.code}`))}
-        ${toggleChip('Other', other, () => { if (!other) put(withControl(c, 'loading_zone')); }, 'sign-other')}
+        ${toggleChip('Other', other, () => { if (!other) { watchGps(); put({ ...withControl(c, 'loading_zone'), extent: 'part' }); } }, 'sign-other')}
       </div>
       ${other
         ? html`<select class="field mt-2" aria-label="Other sign" data-testid="sign-other-type" @change=${(e: Event) => put(withControl(c, (e.target as HTMLSelectElement).value as UntimedControl['control']))}>
@@ -497,15 +560,16 @@ export function listFormView(params: Record<string, string>, app: App): View {
         <div><label class="field-label" for="sign-end-${i}">To</label>
           <input id="sign-end-${i}" class="field" type="time" .value=${c.endTime === '24:00' ? '23:59' : c.endTime} @input=${(e: Event) => update({ endTime: (e.target as HTMLInputElement).value })} /></div>
       </div>`}
-      ${other ? nothing : html`<p class="field-label mt-3">Applies to</p>
+      <p class="field-label mt-3">Applies to</p>
         <div class="flex flex-wrap gap-2" role="group" aria-label="Applies to">
           ${toggleChip('Whole kerb', c.extent === 'whole', () => update({ extent: 'whole' }), 'sign-whole')}
-          ${toggleChip('Part of kerb', c.extent !== 'whole', () => update({ extent: 'part' }), 'sign-part')}
+          ${toggleChip('Part of kerb', c.extent !== 'whole', () => { watchGps(); update({ extent: 'part' }); }, 'sign-part')}
         </div>
-        <p class="mt-1 text-xs text-neutral-600">Part of kerb: shown on the kerb card only. No pop-up and no timer.</p>`}
-      <div class="mt-3 grid ${c.control === 'no_parking' ? 'grid-cols-2' : ''} gap-3">
-        ${c.control === 'no_parking' ? html`<div><label class="field-label" for="sign-min-${i}">Time on the sign (min)</label>
-          <input id="sign-min-${i}" class="field" type="number" inputmode="numeric" min="1" max="60" placeholder="2" data-testid="sign-minutes" .value=${c.signMinutes === undefined ? '' : String(c.signMinutes)}
+        <p class="mt-1 text-xs text-neutral-600" data-testid="sign-effect">${signEffect(c)}.</p>
+      ${c.extent === 'whole' ? nothing : sectionEditor(l, c, i, update)}
+      <div class="mt-3 grid ${hasSignMinutes(c.control, c.extent) ? 'grid-cols-2' : ''} gap-3">
+        ${hasSignMinutes(c.control, c.extent) ? html`<div><label class="field-label" for="sign-min-${i}">Time on the sign (min)</label>
+          <input id="sign-min-${i}" class="field" type="number" inputmode="numeric" min="1" max=${c.control === 'no_parking' ? 60 : 1440} placeholder=${c.control === 'no_parking' ? '2' : ''} data-testid="sign-minutes" .value=${c.signMinutes === undefined ? '' : String(c.signMinutes)}
             @input=${(e: Event) => { const v = (e.target as HTMLInputElement).value; const { signMinutes: _, ...rest } = c; put(v ? { ...rest, signMinutes: Number(v) } : rest); }} /></div>` : nothing}
         <div><label class="field-label" for="sign-notes-${i}">Notes</label>
           <input id="sign-notes-${i}" class="field" maxlength="120" .value=${c.description ?? ''} @input=${(e: Event) => update({ description: (e.target as HTMLInputElement).value })} /></div>
@@ -1041,6 +1105,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
 
   return {
     async mount() {
+      mounted = true;
       allowLists = (await getAllowLists()).sort((a, b) => a.name.localeCompare(b.name));
       const timedLists = await getTimedLists();
       knownZones = patrolZones(timedLists);
@@ -1078,6 +1143,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           if (from.patrolZone) list.patrolZone = from.patrolZone;
         }
       }
+      if (list.type === 'timed' && list.untimedControls?.some((c) => c.control !== 'permit_zone' && c.extent !== 'whole')) watchGps();
       if (list.type === 'timed' || list.type === 'permit_zone') pointsFor = segmentNameKey(list.segment.street, list.segment.fromStreet, list.segment.toStreet);
       if (prefillPlate) {
         if (list.type === 'allow') allowDraft.plate = normalisePlate(prefillPlate);
@@ -1086,6 +1152,12 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           hotEditorOpen = true;
         }
       }
+    },
+    unmount() {
+      mounted = false;
+      geoUnsub?.();
+      if (geoOn) geo.stop();
+      for (const m of maps.values()) m.close();
     },
     render() {
       if (!list) return html`${header({ title: 'Loading…', back: () => app.back() })}`;

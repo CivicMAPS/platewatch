@@ -35,6 +35,8 @@ import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
 import { describeVehicle } from '../../lib/vehicle';
 import { banner, header, icon, inlineItems, LIST_TYPE_META, page, plateBadge, riskPill, statusPill, typeChip, UrlBag, type StatusKind } from '../components';
 import { segmentLabel } from '../kerbCard';
+import { sectionLength } from '../../lib/kerbSection';
+import { segmentPoints } from '../../lib/segmentPosition';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
 import { listsLocal } from '../../lib/backend';
@@ -203,7 +205,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         ${l.untimedControls?.length
           ? html`<p class="mt-2 text-xs font-semibold text-neutral-600">Other signs (not timed)</p>
               <ul class="grid gap-0.5 text-sm text-neutral-700" data-testid="untimed-controls">
-                ${l.untimedControls.map((u) => html`<li>${u.label} · ${summariseDays(u.days)} ${u.allDay ? 'all times' : `${u.startTime}–${u.endTime}`}${redSignOf(u.control) ? ` · ${u.extent === 'whole' ? 'whole kerb' : 'part of kerb'}` : ''}${u.description ? html` <span class="text-neutral-500">— ${u.description}</span>` : nothing}</li>`)}
+                ${l.untimedControls.map((u) => html`<li>${u.label} · ${summariseDays(u.days)} ${u.allDay ? 'all times' : `${u.startTime}–${u.endTime}`}${redSignOf(u.control) || u.extent ? ` · ${u.extent === 'whole' ? 'whole kerb' : ['part of kerb', sectionLength(u.section ?? {}, segmentPoints(l.segment)) === null ? '' : `${Math.round(sectionLength(u.section!, segmentPoints(l.segment))!)} m`, u.section?.label ?? ''].filter(Boolean).join(', ')}` : ''}${u.description ? html` <span class="text-neutral-500">— ${u.description}</span>` : nothing}</li>`)}
               </ul>`
           : nothing}
         ${l.noTimedRestrictions || l.noPermitRestrictions

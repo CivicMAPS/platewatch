@@ -725,6 +725,35 @@ async function main() {
       await page.click('[data-testid=next-scan]');
     }
   }
+  // The steps from here to the hot list add kerbs, scans and permits of their own; `dropAdded` takes
+  // them out again, so the steps after see the records they always have.
+  const readAdded = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('platewatch');
+    open.onsuccess = () => {
+      const names = ['lists', 'scans', 'observations', 'outbox'];
+      const tx = open.result.transaction(names);
+      const keys = {};
+      let allow = [];
+      for (const n of names) tx.objectStore(n).getAllKeys().onsuccess = (e) => { keys[n] = e.target.result; };
+      tx.objectStore('lists').getAll().onsuccess = (e) => { allow = e.target.result.filter((l) => l.type === 'allow'); };
+      tx.oncomplete = () => { open.result.close(); resolve({ keys, allow }); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  const storedBefore = await readAdded();
+  const dropAdded = () => page.evaluate(({ keys, allow }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('platewatch');
+    open.onsuccess = () => {
+      const tx = open.result.transaction(Object.keys(keys), 'readwrite');
+      for (const [n, kept] of Object.entries(keys)) {
+        const store = tx.objectStore(n);
+        store.getAllKeys().onsuccess = (e) => { for (const k of e.target.result) if (!kept.includes(k)) store.delete(k); };
+      }
+      for (const l of allow) tx.objectStore('lists').put(l);
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), storedBefore);
   // Owner 27/12/2026: a visitor permit displayed clears the 728 flag in one tap; the read is kept.
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
@@ -866,6 +895,9 @@ async function main() {
     await tap('[data-testid=np-warning]');
     await page.waitForFunction(() => /621 warning recorded/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
     await page.evaluate((id) => { clearInterval(id); delete window.EnforcementMAPS; }, alarms);
+    await page.goto(`${ORIGIN}/#/`);
+    await dropAdded();
+    await page.reload();
   }
   log('signs without a time limit: Clearway pop-up with no timer, kept or dismissed; No Parking 2-minute timer, prepared but locked to 5 minutes, then 621 and an official warning');
 

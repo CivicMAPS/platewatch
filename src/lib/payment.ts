@@ -57,7 +57,9 @@ export function paymentFor(payment: PaymentAreas | undefined, restriction?: Pick
  * its own numbers, a sign tied to none has numbers that are not known: only the parking area and
  * whole-segment meters stay, never another sign's numbers.
  */
-export function paymentInForce(l: Pick<TimedList, 'payment' | 'restrictions' | 'untimedControls'>, r: Pick<TimedRestriction, 'paidBy'>): PaymentAreas | undefined {
+export function paymentInForce(l: Pick<TimedList, 'payment' | 'restrictions' | 'untimedControls'>, r: Pick<TimedRestriction, 'paidBy' | 'redSign'>): PaymentAreas | undefined {
+  // Payment never applies under a red sign.
+  if (r.redSign) return undefined;
   const p = paymentFor(l.payment, r);
   if (!p || isPaidBy(r) || ![...l.restrictions, ...(l.untimedControls ?? [])].some((x) => isPaidBy(x))) return p;
   const meters = (p.meters ?? []).filter((m) => !m.easyPark.length && !m.payStay.length);

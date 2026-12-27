@@ -8,7 +8,8 @@ import { autoSegmentName } from './displayText';
 import { normalisePayment, paymentConfigurationError, prunePaidBy, withPrunedPaidBy } from './payment';
 import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
-import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
+import { cleanSign, newSign, signProblems, withControl } from './untimedSigns';
+import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
 export const KERB_SIDES: readonly StreetSide[] = ['north', 'south', 'east', 'west', 'both', 'odd', 'even', 'centre'];
 export const SPACE_TYPES: Record<SpaceType, string> = { timed: 'Time limit', meter: 'Meter', ticket: 'Ticket machine' };
@@ -25,6 +26,22 @@ export interface RestrictionDraft {
   endTime: string;
   grace: string;
   spaceType: SpaceType;
+  description: string;
+}
+
+/** One sign without a time limit (design approved 27/12/2026). */
+export interface SignDraft {
+  /** `u-<n>`: the published list's sign at that place. */
+  id: string;
+  control: UntimedControl['control'];
+  /** Only the whole kerb acts on a scan. */
+  extent: 'whole' | 'part';
+  days: Weekday[];
+  allDay: boolean;
+  startTime: string;
+  endTime: string;
+  /** No Parking: the time on the sign in minutes; blank is the 2 minutes of the road rule. */
+  minutes: string;
   description: string;
 }
 
@@ -47,6 +64,8 @@ export interface KerbDraft {
   noTimedRestrictions: boolean;
   noPermitRestrictions: boolean;
   restrictions: RestrictionDraft[];
+  /** Signs without a time limit; absent from an older console page, whose save leaves them as they are. */
+  signs?: SignDraft[];
   /** Paid parking. Numbers separated by commas. */
   parkingArea: string;
   easyPark: string;
@@ -71,6 +90,10 @@ export interface ReportPrefill {
 /** The form's fields that a report filled in (shown with a gold outline). */
 export const PREFILL_FIELDS = ['street', 'fromStreet', 'toStreet', 'side', 'suburb', 'roadSegmentId'] as const;
 
+const SIGN_CONTROLS: readonly UntimedControl['control'][] = [
+  'clearway', 'no_stopping', 'no_parking', 'loading_zone', 'bus_zone', 'taxi_zone', 'works_zone', 'accessible', 'other', 'time_limit', 'metered', 'ticket',
+];
+
 const t = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const list = (v: string) => [...new Set(v.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean))];
 const sideOf = (v: unknown): StreetSide => (KERB_SIDES.includes(v as StreetSide) ? (v as StreetSide) : 'both');
@@ -82,10 +105,42 @@ export function emptyRestriction(id = newRestrictionId()): RestrictionDraft {
   return { id, code: '', limit: '', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', grace: '0', spaceType: 'timed', description: '' };
 }
 
+const signDraft = (c: UntimedControl, id: string): SignDraft => ({
+  id, control: c.control, extent: c.extent === 'whole' ? 'whole' : 'part', days: [...(c.days ?? [])], allDay: c.allDay === true,
+  startTime: c.startTime ?? '', endTime: c.endTime ?? '', minutes: c.signMinutes ? String(c.signMinutes) : '', description: c.description ?? '',
+});
+export const emptySign = (id = newRestrictionId()): SignDraft => signDraft(newSign(), id);
+
+/** The sign as stored. What the form does not show (its wording, its payment numbers) is kept from the published one. */
+function signOf(s: SignDraft, was?: UntimedControl): UntimedControl {
+  if (was && JSON.stringify(signDraft(was, s.id)) === JSON.stringify(s)) return was;
+  const { signMinutes: _m, extent: _e, ...base } = withControl(was ?? { ...newSign(), control: 'other', label: '' }, s.control);
+  return cleanSign({
+    ...base, days: s.days, allDay: s.allDay, startTime: s.startTime, endTime: s.endTime, description: s.description,
+    // A sign stored before this setting stays without one until it is marked "Whole kerb".
+    ...(s.extent === 'whole' || !was || was.extent ? { extent: s.extent } : {}),
+    ...(s.minutes.trim() ? { signMinutes: Number(s.minutes) } : {}),
+  });
+}
+
+/** The published signs with the form's changes, in their order; permit zones are not on this section. */
+function signsOf(d: KerbDraft, was: readonly UntimedControl[] | undefined): UntimedControl[] | undefined {
+  if (!d.signs) return was ? [...was] : undefined;
+  const byId = new Map(d.signs.map((s) => [s.id, s]));
+  const kept = (was ?? []).flatMap((c, i) => {
+    if (c.control === 'permit_zone') return [c];
+    const s = byId.get(`u-${i}`);
+    byId.delete(`u-${i}`);
+    return s ? [signOf(s, c)] : [];
+  });
+  const out = [...kept, ...[...byId.values()].map((s) => signOf(s))];
+  return out.length || was ? out : undefined;
+}
+
 export function emptyKerbDraft(): KerbDraft {
   return {
     street: '', fromStreet: '', toStreet: '', side: 'both', suburb: '', subFrom: '', subTo: '', bays: '', roadSegmentId: '',
-    patrolZone: '', patrolZoneName: '', rpa: '', acceptedAreas: '', noTimedRestrictions: false, noPermitRestrictions: false, restrictions: [emptyRestriction()],
+    patrolZone: '', patrolZoneName: '', rpa: '', acceptedAreas: '', noTimedRestrictions: false, noPermitRestrictions: false, restrictions: [emptyRestriction()], signs: [],
     parkingArea: '', easyPark: '', payStay: '', meters: '', allowListIds: [], startAtReport: false,
   };
 }
@@ -145,6 +200,7 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
       id: r.id || `r-${i + 1}`, code: r.code ?? '', limit: Number.isFinite(r.limitMinutes) ? String(r.limitMinutes) : '', days: [...(r.days ?? [])], allDay: r.allDay === true,
       startTime: r.startTime ?? '', endTime: r.endTime ?? '', grace: String(r.graceMinutes ?? 0), spaceType: spaceTypeOf({ spaceType: r.spaceType, description: r.description ?? '' }), description: r.description ?? '',
     })),
+    signs: (l.untimedControls ?? []).flatMap((c, i) => (c.control === 'permit_zone' ? [] : [signDraft(c, `u-${i}`)])),
     ...paymentText(l.payment),
     allowListIds: [...(l.allowListIds ?? [])],
     startAtReport: false,
@@ -257,7 +313,7 @@ export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<s
   if (d.fromStreet.trim() && sameName(d.fromStreet, d.toStreet)) e.toStreet = 'From and To must be different streets.';
   if (!KERB_SIDES.includes(d.side)) e.side = 'Choose the side.';
   if (d.bays.trim() && !parseBayText(d.bays)) e.bays = 'Bays as numbers and ranges, e.g. 58-72;80.';
-  if (!d.noTimedRestrictions && !d.restrictions.length) e.restrictions = 'Add at least one parking restriction, or tick No timed restrictions.';
+  if (!d.noTimedRestrictions && !d.restrictions.length && !d.signs?.length) e.restrictions = 'Add at least one parking restriction or sign, or tick No timed restrictions.';
   if (!d.noTimedRestrictions) {
     for (const r of d.restrictions) {
       const limit = rowLimit(r);
@@ -265,6 +321,10 @@ export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<s
       if (r.grace.trim() && !/^\d+$/.test(r.grace.trim())) errs.push('Grace is a whole number of minutes.');
       if (errs.length) e[`r-${r.id}`] = [...new Set(errs)].join(' ');
     }
+  }
+  for (const s of d.signs ?? []) {
+    const errs = signProblems(signOf(s));
+    if (errs.length) e[`s-${s.id}`] = errs.join(' ');
   }
   const payError = paymentProblem(paymentOf(d, basePayment));
   if (payError) e.payment = payError;
@@ -312,7 +372,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
   const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
-  const signs = base?.untimedControls?.map((c) => withPrunedPaidBy(c, payment));
+  const signs = signsOf(d, base?.untimedControls)?.map((c) => withPrunedPaidBy(c, payment));
   const untimedControls = pz.length && pz.every(isAllOtherTimes)
     ? [...(signs ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
     : signs;
@@ -344,6 +404,7 @@ export function readKerbDraft(v: unknown): KerbDraft {
   const s = (k: string, max = 200) => t(o[k]).slice(0, max);
   const days = (x: unknown) => (Array.isArray(x) ? [...new Set(x.filter((n): n is Weekday => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 6))] : []);
   const rows = Array.isArray(o.restrictions) ? o.restrictions.slice(0, 40) : [];
+  const signs = Array.isArray(o.signs) ? o.signs.slice(0, 40) : null;
   return {
     street: s('street'), fromStreet: s('fromStreet'), toStreet: s('toStreet'), side: sideOf(o.side), suburb: s('suburb'), subFrom: s('subFrom'), subTo: s('subTo'),
     bays: s('bays', 400), roadSegmentId: s('roadSegmentId', 64), patrolZone: s('patrolZone', 32), patrolZoneName: s('patrolZoneName', 80), rpa: s('rpa', 32), acceptedAreas: s('acceptedAreas', 120),
@@ -356,6 +417,16 @@ export function readKerbDraft(v: unknown): KerbDraft {
         spaceType: (r.spaceType === 'meter' || r.spaceType === 'ticket' ? r.spaceType : 'timed') as SpaceType, description: t(r.description).slice(0, 300),
       };
     }),
+    ...(signs ? {
+      signs: signs.map((x): SignDraft => {
+        const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+        return {
+          id: t(r.id).slice(0, 64) || newRestrictionId(), control: SIGN_CONTROLS.find((c) => c === r.control) ?? 'other', extent: r.extent === 'whole' ? 'whole' : 'part',
+          days: days(r.days), allDay: r.allDay === true, startTime: t(r.startTime).slice(0, 5), endTime: t(r.endTime).slice(0, 5),
+          minutes: t(r.minutes).slice(0, 3), description: t(r.description).slice(0, 300),
+        };
+      }),
+    } : {}),
     parkingArea: s('parkingArea', 32), easyPark: s('easyPark', 200), payStay: s('payStay', 200), meters: s('meters', 200),
     allowListIds: Array.isArray(o.allowListIds) ? [...new Set(o.allowListIds.map((x) => t(x).slice(0, 128)).filter(Boolean))].slice(0, 20) : [],
     startAtReport: o.startAtReport === true,

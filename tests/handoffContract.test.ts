@@ -154,7 +154,7 @@ describe('rejections', () => {
   const [, base] = fixtures('embedded-1.0')[0]!;
   const rejected = (h: unknown) => checkHandoff(h, BUNDLE).ok;
   it('an unknown or missing version', () => {
-    expect(rejected({ ...base, schemaVersion: '1.3' })).toBe(false);
+    expect(rejected({ ...base, schemaVersion: '1.4' })).toBe(false);
     expect(rejected({ ...base, schemaVersion: undefined })).toBe(false);
     expect(rejected(null)).toBe(false);
   });
@@ -322,5 +322,21 @@ describe('hand-off versions a server advertises', () => {
     expect(handoffVersionsFromFeatures(['tag-permits', 'handoff-1.1', 'handoff-1.2'])).toEqual(['1.0', '1.1', '1.2']);
     expect(handoffVersionsFromFeatures(['tag-permits', 'handoff-1.1'])).toEqual(['1.0', '1.1']);
     expect(handoffVersionsFromFeatures(undefined)).toEqual(['1.0']);
+  });
+});
+
+describe('1.3 is 1.2 plus exactly offence 621 (owner 27/12/2026)', () => {
+  it('removing the 621 additions from 1.3 gives 1.2', () => {
+    const v1_2 = JSON.parse(raw('platewatch-infringement-handoff.v1.2.schema.json').toString('utf8'));
+    const s = JSON.parse(raw('platewatch-infringement-handoff.v1.3.schema.json').toString('utf8'));
+    Object.assign(s, { $comment: v1_2.$comment, $id: v1_2.$id, title: v1_2.title });
+    s.properties.schemaVersion = { const: '1.2' };
+    const o = s.properties.offence;
+    o.properties.suggestedCode.enum = o.properties.suggestedCode.enum.filter((c: string) => c !== '621');
+    o.properties.basis.enum = o.properties.basis.enum.filter((c: string) => c !== 'no_parking');
+    o.properties.spaceType.enum = o.properties.spaceType.enum.filter((c: string) => c !== 'no_parking');
+    o.allOf = o.allOf.slice(0, -1);
+    // 621 rests on a timing too, so it needs its observation as 701 and 702 do.
+    expect(JSON.parse(JSON.stringify(s).replace('"702","621"', '"702"'))).toEqual(v1_2);
   });
 });

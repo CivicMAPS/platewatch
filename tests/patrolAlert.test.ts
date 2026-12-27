@@ -119,7 +119,7 @@ describe('permit zone in force (owner 14/12/2026)', () => {
     const spec = alertSpec('z1', 'NGV8YZ', verdict as never);
     expect(spec.tone).toBe('alert');
     expect(spec.title).toBe('728 · Permit zone, no valid permit');
-    expect(spec.buttons.map((b) => b.id)).toEqual(['check_vehicle', 'dismiss_no_permit']);
+    expect(spec.buttons.map((b) => b.id)).toEqual(['check_vehicle', 'visitor_permit', 'dismiss_no_permit']);
   });
 
   it('a permit for another area does not count here: the same alert, saying a permit is on record', () => {
@@ -186,7 +186,7 @@ describe('timingStartedSpec', () => {
 
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
-    for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit', 'visitor_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
     // Owner 15/12/2026: DRTV and a warning are recorded on the result screen.
     for (const b of ['drtv', 'warning'] as ButtonId[]) expect(answerEffect(b).then).toBe('open');
     // Code 1 (man down / duress) ends the patrol so its banner is on screen.

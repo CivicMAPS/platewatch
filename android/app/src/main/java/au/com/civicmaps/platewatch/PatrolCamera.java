@@ -174,6 +174,9 @@ public class PatrolCamera extends Plugin {
     /** 1.6.0 real-time alerts: the banner, the brief confirmation, and the camera screen hidden for a result screen. */
     private LinearLayout alertCard, confirmCard;
     private Button shutterButton;
+    /** Kerb-sign red (--pw-sign-red), never the Code 1 red. */
+    private static final int SIGN_RED = 0xFFBA2A26;
+    private TextView signStrip;
     private ToneGenerator alarmTone;
     private volatile boolean panelHidden;
     private Runnable confirmTimeout;
@@ -555,7 +558,7 @@ public class PatrolCamera extends Plugin {
         if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
         stopAlarm();
         if(confirmTimeout!=null){later.removeCallbacks(confirmTimeout);confirmTimeout=null;}
-        alertCard=null;confirmCard=null;shutterButton=null;panelHidden=false;
+        alertCard=null;confirmCard=null;signStrip=null;shutterButton=null;panelHidden=false;
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         unwatchThermal();
@@ -661,7 +664,19 @@ public class PatrolCamera extends Plugin {
             });
             topBar.addView(sos, new LinearLayout.LayoutParams(-2, -2));
         }
-        panel.addView(topBar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        // The red sign in force (Clearway, No Stopping, No Parking), under the top bar (owner 27/12/2026).
+        signStrip = new TextView(ctx);
+        signStrip.setTextColor(Color.WHITE);
+        signStrip.setTextSize(17);
+        signStrip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        signStrip.setBackgroundColor(SIGN_RED);
+        signStrip.setPadding((int)dp(14),(int)dp(8),(int)dp(14),(int)dp(8));
+        signStrip.setVisibility(View.GONE);
+        LinearLayout top = new LinearLayout(ctx);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
+        top.addView(signStrip,new LinearLayout.LayoutParams(-1,-2));
+        panel.addView(top,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
 
         // Bottom controls: optional zoom slider, then zoom | shutter | capture mode.
         controls = new LinearLayout(ctx);
@@ -1698,6 +1713,21 @@ public class PatrolCamera extends Plugin {
             card.setClickable(true); // touches stay on the banner
             card.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
 
+            String sign = call.getString("sign","");
+            if (sign!=null && !sign.isEmpty()) {
+                TextView face = label(sign, 18, SIGN_RED, true);
+                face.setGravity(Gravity.CENTER);
+                GradientDrawable plateFace = new GradientDrawable();
+                plateFace.setColor(Color.WHITE);
+                plateFace.setStroke((int)dp(3),SIGN_RED);
+                plateFace.setCornerRadius(dp(4));
+                face.setBackground(plateFace);
+                face.setPadding((int)dp(10),(int)dp(4),(int)dp(10),(int)dp(4));
+                LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1,-2);
+                fp.setMargins(0,0,0,(int)dp(10));
+                card.addView(face, fp);
+            }
+
             LinearLayout head = new LinearLayout(getContext());
             head.setGravity(Gravity.CENTER_VERTICAL);
             head.addView(plateChip(call.getString("plate","")), new LinearLayout.LayoutParams(-2,-2));
@@ -1772,6 +1802,17 @@ public class PatrolCamera extends Plugin {
                 vibrate(hot ? new long[]{0,500,150,500,150,800} : new long[]{0,250,120,250});
             card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             card.announceForAccessibility(call.getString("plate","")+" "+call.getString("title",""));
+            call.resolve();
+        });
+    }
+
+    /** The red sign in force on the kerb being patrolled; empty text hides it. */
+    @PluginMethod public void setSign(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (signStrip==null) { call.reject("Patrol not active"); return; }
+            String text = call.getString("text","");
+            signStrip.setText(text);
+            signStrip.setVisibility(text==null || text.isEmpty() ? View.GONE : View.VISIBLE);
             call.resolve();
         });
     }

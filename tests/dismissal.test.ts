@@ -14,6 +14,8 @@ const base = { list, hotLists: [], allowLists: [] };
 describe('dismissing an overstay alert', () => {
   it('offers the four reasons (owner direction 30/11/2026); all but a ticket tag the plate', () => {
     expect(DISMISS_REASONS.map((r) => [r.reason, r.flag ?? null, !!r.paidOnly])).toEqual([
+      // Owner 27/12/2026: red signs only.
+      ['allowed_to_stop', null, false],
       ['ticket_displayed', null, true],
       ['disability_permit', 'disability', false],
       ['permit_displayed', 'permit', false],

@@ -1,6 +1,6 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
 import type { Observation, ScanRecord } from './types';
-import { offenceFor, type OffenceOffer } from './offence';
+import { allowanceEnd, offenceFor, type OffenceOffer } from './offence';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, timingPaymentFromScans, type PaymentEvidence } from './paymentLookup';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
@@ -21,11 +21,11 @@ export function describeOcr(r: Pick<ScanRecord, 'ocrEngine' | 'ocrText' | 'ocrCo
  * an overstay.
  */
 export function timingState(
-  o: Pick<Observation, 'status' | 'startedAt' | 'limitMinutes' | 'graceMinutes'>,
+  o: Pick<Observation, 'status' | 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'redSign'>,
   now: number,
 ): 'running' | 'overdue' | 'expired' | 'reset' | 'dismissed' | 'issued' {
   if (o.status !== 'active') return o.status;
-  return now - o.startedAt >= (o.limitMinutes + o.graceMinutes) * 60_000 ? 'overdue' : 'running';
+  return now >= allowanceEnd(o) ? 'overdue' : 'running';
 }
 
 export type RecordedPaymentOffer = OffenceOffer & { paymentEvidence?: PaymentEvidence };

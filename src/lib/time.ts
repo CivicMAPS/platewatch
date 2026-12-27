@@ -133,3 +133,9 @@ const weekdayTimeFmt = new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour
 export function formatUntil(end: number, now: number): string {
   return localDateString(end) === localDateString(now) ? formatClock(end).slice(0, 5) : weekdayTimeFmt.format(end);
 }
+
+/** "2:05": minutes and seconds left, rounded up so 0:00 is never shown early. */
+export function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}

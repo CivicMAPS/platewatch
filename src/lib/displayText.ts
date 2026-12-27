@@ -86,6 +86,10 @@ const hoursText = (p: { allDay: boolean; startTime: string; endTime: string }) =
 export const restrictionLine = (r: Pick<TimedRestriction, 'code' | 'days' | 'allDay' | 'startTime' | 'endTime'>): string =>
   `${r.code.trim().toUpperCase()} / ${daysText(r.days)} / ${hoursText(r)}`;
 
+/** The second line on a red sign: "MON-FRI 7:00-9:30". */
+export const signHours = (c: Pick<TimedRestriction, 'days' | 'allDay' | 'startTime' | 'endTime'>): string =>
+  `${daysText(c.days).toUpperCase()} ${c.allDay ? 'ALL TIMES' : `${c.startTime.replace(/^0/, '')}-${c.endTime.replace(/^0/, '')}`}`;
+
 /** "NO STOPPING / Mon-Fri / 0700-0930". */
 export const controlLine = (c: Pick<UntimedControl, 'label' | 'days' | 'allDay' | 'startTime' | 'endTime'>): string =>
   `${c.label.trim().toUpperCase()} / ${daysText(c.days)} / ${hoursText(c)}`;

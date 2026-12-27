@@ -13,7 +13,8 @@
  * the timing; if it is over even that, the overstay stands.
  */
 import { disabilityDoubles, isDisabilityOnlyRestriction, withDisabilityConcession, type PermitScope } from './engine';
-import { localDateString } from './time';
+import { formatCountdown, localDateString } from './time';
+import { issueLockedMs, type OffenceOffer } from './offence';
 import type { DismissReason, Observation, OfficialWarning, PlateFlag, PlateFlagKind, ScanRecord } from './types';
 import { plateKey } from './plate';
 
@@ -21,7 +22,9 @@ import { plateKey } from './plate';
  * Dismissal reasons (owner direction 30/11/2026), offered on an overstay, on a no-payment result
  * and before a timing starts. `paidOnly`: only where payment is required.
  */
-export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean; offenceOnly?: boolean; permitZoneOnly?: boolean }[] = [
+export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean; offenceOnly?: boolean; permitZoneOnly?: boolean; redSignOnly?: boolean }[] = [
+  // Owner 27/12/2026: a red sign (Clearway, No Stopping, No Parking) in force.
+  { reason: 'allowed_to_stop', label: 'Allowed to stop', hint: 'This vehicle may stop here, for example a taxi or bus setting down or picking up. The sighting is kept. No tag.', redSignOnly: true },
   { reason: 'ticket_displayed', label: 'Ticket displayed', hint: 'A paid ticket on the vehicle: no payment offence; the timed sighting continues. No tag.', paidOnly: true },
   { reason: 'disability_permit', label: 'Disability permit displayed', hint: 'Allowance doubled; timing continues. Plate is tagged: from tomorrow each scan asks you to check for a displayed permit.', flag: 'disability' },
   { reason: 'permit_displayed', label: 'Permit displayed', hint: 'A resident permit displayed on the vehicle (not every permit is digital yet). No timer. Plate is tagged: from tomorrow each scan asks you to check for the permit.', flag: 'permit' },
@@ -43,10 +46,12 @@ export const OFFENCE_DISMISS_REASONS: readonly DismissReason[] = DISMISS_REASONS
  * Owner 15/12/2026: DRTV and an official warning wherever an offence is offered (`offence`),
  * statutory restrictions included (officer discretion, not an exemption). A permit-zone flag
  * (728, `permitZone`) offers those two (with an offence) and, field report 22/12/2026, a displayed
- * visitor permit or physical RPA.
+ * visitor permit or physical RPA. A red sign (`redSign`, owner 27/12/2026) also offers "Allowed to stop".
  */
-export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean; offence?: boolean; permitZone?: boolean }) {
-  return DISMISS_REASONS.filter((x) => x.offenceOnly
+export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean; offence?: boolean; permitZone?: boolean; redSign?: boolean }) {
+  return DISMISS_REASONS.filter((x) => x.redSignOnly
+    ? !!ctx.redSign
+    : x.offenceOnly
     ? !!ctx.offence
     // Field report 22/12/2026: a permit-zone flag offers visitor permit and physical RPA, whether or
     // not a 728 can be started on this handset.
@@ -155,8 +160,13 @@ export function offenceDismissedScan(scan: ScanRecord, reason: DismissReason, at
   };
 }
 
-/** Why a warning cannot be recorded, or null: it is logged against the officer. */
-export function warningBlocked(officerNumber: string): string | null {
+/**
+ * Why a warning cannot be recorded, or null: it is logged against the officer, and in No Parking it
+ * opens when the infringement does (owner 27/12/2026).
+ */
+export function warningBlocked(officerNumber: string, offer?: Pick<OffenceOffer, 'issueFrom'>, now = Date.now()): string | null {
+  const locked = issueLockedMs(offer, now);
+  if (locked) return `Official warning opens in ${formatCountdown(locked)}.`;
   return officerNumber.trim() ? null : 'Set your officer number in Settings to record a warning.';
 }
 

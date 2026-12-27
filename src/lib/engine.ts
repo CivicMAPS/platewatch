@@ -9,6 +9,7 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { isPermitZoneCode, periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { permitStreet } from './streetName';
+import { allowanceEnd, NO_PARKING_ISSUE_MINUTES } from './offence';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parseAreas, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
@@ -71,6 +72,8 @@ export type Decision =
   /** An overstay alert for this plate was dismissed earlier in this restriction period. */
   | { kind: 'timed_dismissed'; observation: Observation; reason: DismissReason }
   | { kind: 'timed_not_in_force'; next: RestrictionInstance | null }
+  /** Clearway or No Stopping in force on the whole kerb (owner 27/12/2026): the sign is shown and the sighting recorded; no timer. */
+  | { kind: 'red_sign'; instance: RestrictionInstance }
   /** `concession`: a confirmed disability permit — the allowance is twice the signed time. */
   | { kind: 'timed_new'; instance: RestrictionInstance; concession?: 'disability' }
   | {
@@ -151,13 +154,12 @@ export function findAllowHit(plate: string, lists: readonly AllowList[], at: num
 
 export function resighting(observation: Observation, at: number): Extract<Decision, { kind: 'timed_resighting' }> {
   const elapsedMs = Math.max(0, at - observation.startedAt);
-  const thresholdMs = (observation.limitMinutes + observation.graceMinutes) * 60_000;
   return {
     kind: 'timed_resighting',
     observation,
     elapsedMs,
     remainingMs: observation.allowanceEndsAt - at,
-    overstay: !observation.paymentOnly && elapsedMs >= thresholdMs,
+    overstay: !observation.paymentOnly && at >= allowanceEnd(observation),
   };
 }
 
@@ -353,8 +355,11 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
     return rest;
   }
 
+  // A red sign: permits, tags and earlier dismissals neither exempt nor stop the check.
+  if (rest.kind === 'red_sign' || isNoParking(rest)) return rest;
+
   const dismissed = input.observations
-    .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
+    .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && !o.redSign && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
     .sort((a, b) => b.startedAt - a.startedAt)[0];
   if (dismissed) return { kind: 'timed_dismissed', observation: dismissed, reason: dismissed.dismissReason ?? 'permit_displayed' };
 
@@ -485,19 +490,42 @@ export function timingMatches(observation: Observation, list: TimedList, current
   return sameSegment({ listId: observation.listId, location: observation.timingLocation }, { listId: list.id, location: current });
 }
 
+/** A decision about a No Parking timing. */
+export function isNoParking(d: Decision): boolean {
+  if (d.kind === 'timed_new' || d.kind === 'timed_possible') return d.instance.restriction.redSign === 'no_parking';
+  return d.kind === 'timed_resighting' && d.observation.redSign === 'no_parking';
+}
+
+/**
+ * Road rule 168 allows 5 minutes in No Parking with a disability permit. With one on record for the
+ * plate (disability or PX2 tag) preparing also waits until then; when issuing opens does not change.
+ */
+function noParkingFor(inst: RestrictionInstance | null, input: EngineInput, key: string): RestrictionInstance | null {
+  const r = inst?.restriction;
+  if (!inst || r?.redSign !== 'no_parking') return inst;
+  const permit = input.flags?.some((f) => f.key === key && doublesAllowance(f.kind) && !permitDatesInvalid(f.permit)
+    && !(f.permit?.expires && f.permit.expires < localDateString(input.at)));
+  if (!permit || r.limitMinutes >= NO_PARKING_ISSUE_MINUTES) return inst;
+  return { ...inst, restriction: { ...r, limitMinutes: NO_PARKING_ISSUE_MINUTES, graceMinutes: 0 } };
+}
+
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
   const { at, plate } = input;
+  const key = plateKey(plate);
+  const instance = noParkingFor(restrictionInForce(list, at), input, key);
+  const sign = instance?.restriction.redSign;
+  if (instance && sign && sign !== 'no_parking') return { kind: 'red_sign', instance };
+
+  // A No Parking timing and a time-limit timing are apart: each continues only under its own sign.
   const active = input.observations.filter(
-    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id),
+    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id) && o.redSign === sign,
   );
 
-  const key = plateKey(plate);
   const exact = active
     .filter((o) => plateKey(o.plate) === key)
     .sort((a, b) => b.startedAt - a.startedAt)[0];
   if (exact) return resighting(exact, at);
 
-  const instance = restrictionInForce(list, at);
   if (!instance) return { kind: 'timed_not_in_force', next: nextRestrictionStart(list, at) };
 
   const possible = active.filter((o) => comparePlates(plate, o.plate) === 'possible');
@@ -582,6 +610,7 @@ export function newObservation(args: {
     startedAt: args.at,
     restrictionId: r.id,
     ...(r.paymentOnly ? { paymentOnly: true } : {}),
+    ...(r.redSign === 'no_parking' ? { redSign: 'no_parking' as const } : {}),
     restrictionCode: r.code,
     limitMinutes: r.limitMinutes,
     graceMinutes: r.graceMinutes,

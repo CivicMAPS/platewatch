@@ -23,7 +23,7 @@ import { signedHeaders } from './requestSignature';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, openPermitSighting, type InfringementHandoff, type InfringementResult } from './infringement';
 import { logAudit } from './audit';
-import { buildIssuedRecord, type WizardValues } from './issuance';
+import { buildIssuedRecord, issueOpensFor, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
 import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, scopeOfKey, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { reissueEvidence } from './evidenceAmend';
@@ -506,7 +506,8 @@ async function serverTagFeatures(): Promise<readonly string[]> {
 /** The hand-off versions a server's /api/health features say it accepts (1.0 only without any). */
 export function handoffVersionsFromFeatures(features: unknown): readonly HandoffVersion[] {
   const f = Array.isArray(features) ? features : [];
-  if (f.includes('handoff-1.2')) return HANDOFF_VERSIONS;
+  if (f.includes('handoff-1.3')) return HANDOFF_VERSIONS;
+  if (f.includes('handoff-1.2')) return ['1.0', '1.1', '1.2'];
   if (f.includes('handoff-1.1')) return ['1.0', '1.1'];
   return UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
 }
@@ -1382,6 +1383,12 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       }
       if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
+      // No Parking (owner 27/12/2026): the server refuses an earlier one too.
+      if (issuedAt < (issueOpensFor(args.handoff, outcome.values.offenceCode) ?? 0)) {
+        await closeNumber(b.number, null);
+        requestSync(100);
+        throw new Error('A No Parking infringement cannot be issued until 5 minutes after the first scan.');
+      }
       const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), council: authority, test: testServer, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);

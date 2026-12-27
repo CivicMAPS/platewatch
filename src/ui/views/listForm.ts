@@ -1,3 +1,7 @@
+import { cleanSign, newSign, OTHER_SIGNS, signProblems, withControl } from '../../lib/untimedSigns';
+import { RED_SIGNS, redSignOf } from '../../lib/restriction';
+import { isPlaceholderList } from '../../lib/restrictionReport';
+import type { UntimedControl } from '../../lib/types';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllowLists, getList, getTimedLists, putList, uid } from '../../lib/db';
 import { patrolZones, zoneNames } from '../../lib/listIndex';
@@ -200,7 +204,11 @@ export function listFormView(params: Record<string, string>, app: App): View {
     if (l.type === 'timed') {
       const paymentError = paymentConfigurationError(l.payment);
       if (paymentError) e.payment = paymentError;
-      if (!l.restrictions.length && !l.noTimedRestrictions) e.restrictions = 'Add at least one parking restriction, or tick No timed restrictions.';
+      if (isPlaceholderList(l)) e.restrictions = 'Add at least one parking restriction or sign, or tick No timed restrictions.';
+      l.untimedControls?.forEach((c, i) => {
+        const errs = c.control === 'permit_zone' ? [] : signProblems(c);
+        if (errs.length) e[`s-${i}`] = errs.join(' ');
+      });
       l.restrictions.forEach((r) => {
         const errs = validateRestriction(r);
         if (errs.length) e[`r-${r.id}`] = errs.join(' ');
@@ -262,7 +270,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
         const { paidBy, ...rest } = withPrunedPaidBy(r, payment);
         return { ...rest, code: r.code.trim().toUpperCase(), ...(paidBy ? { paidBy } : {}) };
       });
-      if (cleaned.untimedControls) cleaned.untimedControls = cleaned.untimedControls.map((c) => withPrunedPaidBy(c, payment));
+      if (cleaned.untimedControls) cleaned.untimedControls = cleaned.untimedControls.map((c) => withPrunedPaidBy(c.control === 'permit_zone' ? c : cleanSign(c), payment));
       const subFrom = cleaned.segment.subFrom?.trim();
       const subTo = cleaned.segment.subTo?.trim();
       const { subFrom: _f, subTo: _t, ...segRest } = cleaned.segment;
@@ -453,6 +461,64 @@ export function listFormView(params: Record<string, string>, app: App): View {
       ${err(`r-${r.id}`)}
     </div>`;
   };
+
+  /** A sign without a time limit (design approved 27/12/2026): Clearway, No Stopping, No Parking or another type. */
+  const signEditor = (l: TimedList, c: UntimedControl, i: number): TemplateResult => {
+    const put = (next: UntimedControl) => set(() => { l.untimedControls = (l.untimedControls ?? []).map((x, n) => (n === i ? next : x)); });
+    const update = (patch: Partial<UntimedControl>) => put({ ...c, ...patch });
+    const other = !redSignOf(c.control);
+    return html`<div class="rounded-md border ${errors[`s-${i}`] ? 'border-2 border-alert-strong' : 'border-neutral-300'} bg-neutral-50 p-3" data-testid="sign-editor">
+      <div class="mb-2 flex items-center justify-between">
+        <p class="field-label mb-0">Sign</p>
+        <button type="button" class="btn-ghost min-h-11 px-2 py-1 text-sm" data-testid="sign-remove" @click=${() => set(() => (l.untimedControls = (l.untimedControls ?? []).filter((_, n) => n !== i)))}>${icon('trash', 'h-4 w-4')} Remove</button>
+      </div>
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Sign">
+        ${RED_SIGNS.map((s) => toggleChip(`${s.code} ${s.label}`, c.control === s.sign, () => put(withControl(c, s.sign)), `sign-${s.code}`))}
+        ${toggleChip('Other', other, () => { if (!other) put(withControl(c, 'loading_zone')); }, 'sign-other')}
+      </div>
+      ${other
+        ? html`<select class="field mt-2" aria-label="Other sign" data-testid="sign-other-type" @change=${(e: Event) => put(withControl(c, (e.target as HTMLSelectElement).value as UntimedControl['control']))}>
+            ${c.control in OTHER_SIGNS ? nothing : html`<option value=${c.control} selected>${c.label}</option>`}
+            ${Object.entries(OTHER_SIGNS).map(([k, label]) => html`<option value=${k} ?selected=${c.control === k}>${label}</option>`)}
+          </select>`
+        : nothing}
+      <fieldset class="mt-3">
+        <legend class="field-label">Days</legend>
+        <div class="flex flex-wrap gap-2">${DAYS.map(({ d, label }) => toggleChip(label, c.days.includes(d), () => update({ days: c.days.includes(d) ? c.days.filter((x) => x !== d) : [...c.days, d] })))}</div>
+      </fieldset>
+      <label class="mt-3 flex items-center gap-3 text-sm text-neutral-800">
+        <input type="checkbox" class="h-5 w-5 accent-primary" data-testid="sign-all-day" .checked=${c.allDay}
+          @change=${(e: Event) => { const allDay = (e.target as HTMLInputElement).checked; update({ allDay, ...(allDay || c.endTime !== '24:00' ? {} : { startTime: '07:00', endTime: '09:30' }) }); }} />
+        Applies at all times on these days
+      </label>
+      ${c.allDay ? nothing : html`<div class="mt-3 grid grid-cols-2 gap-3">
+        <div><label class="field-label" for="sign-start-${i}">From</label>
+          <input id="sign-start-${i}" class="field" type="time" .value=${c.startTime} @input=${(e: Event) => update({ startTime: (e.target as HTMLInputElement).value })} /></div>
+        <div><label class="field-label" for="sign-end-${i}">To</label>
+          <input id="sign-end-${i}" class="field" type="time" .value=${c.endTime === '24:00' ? '23:59' : c.endTime} @input=${(e: Event) => update({ endTime: (e.target as HTMLInputElement).value })} /></div>
+      </div>`}
+      ${other ? nothing : html`<p class="field-label mt-3">Applies to</p>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Applies to">
+          ${toggleChip('Whole kerb', c.extent === 'whole', () => update({ extent: 'whole' }), 'sign-whole')}
+          ${toggleChip('Part of kerb', c.extent !== 'whole', () => update({ extent: 'part' }), 'sign-part')}
+        </div>
+        <p class="mt-1 text-xs text-neutral-600">Part of kerb: shown on the kerb card only. No pop-up and no timer.</p>`}
+      <div class="mt-3 grid ${c.control === 'no_parking' ? 'grid-cols-2' : ''} gap-3">
+        ${c.control === 'no_parking' ? html`<div><label class="field-label" for="sign-min-${i}">Time on the sign (min)</label>
+          <input id="sign-min-${i}" class="field" type="number" inputmode="numeric" min="1" max="60" placeholder="2" data-testid="sign-minutes" .value=${c.signMinutes === undefined ? '' : String(c.signMinutes)}
+            @input=${(e: Event) => { const v = (e.target as HTMLInputElement).value; const { signMinutes: _, ...rest } = c; put(v ? { ...rest, signMinutes: Number(v) } : rest); }} /></div>` : nothing}
+        <div><label class="field-label" for="sign-notes-${i}">Notes</label>
+          <input id="sign-notes-${i}" class="field" maxlength="120" .value=${c.description ?? ''} @input=${(e: Event) => update({ description: (e.target as HTMLInputElement).value })} /></div>
+      </div>
+      ${err(`s-${i}`)}
+    </div>`;
+  };
+
+  const signsSection = (l: TimedList): TemplateResult => html`<section class="card mt-4 grid gap-3" data-testid="signs-section">
+    <h2 class="section-title">Signs without a time limit</h2>
+    ${(l.untimedControls ?? []).map((c, i) => (c.control === 'permit_zone' ? nothing : signEditor(l, c, i)))}
+    <button type="button" class="btn-secondary" data-testid="add-sign" @click=${() => set(() => (l.untimedControls = [...(l.untimedControls ?? []), newSign()]))}>${icon('plus')} Add sign</button>
+  </section>`;
 
   /**
    * Owner 11/12/2026: "Permit zone at all other times" is one tick; the periods are worked out from
@@ -667,6 +733,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
             </button>`}
         ${pzOtherBox(l)}
       </section>
+      ${signsSection(l)}
 
       ${l.noPermitRestrictions ? nothing : html`<section class="card mt-4">
         <h2 class="section-title">Linked allow lists (residential permits)</h2>

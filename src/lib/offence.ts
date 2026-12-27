@@ -31,8 +31,17 @@ export const PAID_TO_GRACE_MINUTES = 5;
  * 2017 r 185(1)). Offered on a permit-zone check with no permit counting here, once the officer has
  * checked the vehicle for a displayed permit. Issued under hand-off contract 1.2 only.
  */
-export type OffenceCode = '701' | '702' | '728';
-export type OffenceBasis = 'allowance_exceeded' | 'paid_to_passed' | 'no_payment_found' | 'no_valid_permit';
+export type OffenceCode = '701' | '702' | '728' | '621';
+export type OffenceBasis = 'allowance_exceeded' | 'paid_to_passed' | 'no_payment_found' | 'no_valid_permit' | 'no_parking';
+
+/**
+ * No Parking (owner 27/12/2026; Road Safety Road Rules 2017 r 168): 621, hand-off contract 1.3. A
+ * vehicle may stop for 2 minutes, or the time on the sign. The infringement can be prepared from
+ * then, but neither it nor an official warning can be issued until councils' allowance has passed:
+ * 5 minutes from the first sighting, or the sign's own time when that is longer.
+ */
+export const NO_PARKING_MINUTES = 2;
+export const NO_PARKING_ISSUE_MINUTES = 5;
 /** Internal 702 classification (702 / 702e). `unknown` only for infringements issued without a payment check. */
 export type InternalVariant = 'no_payment' | 'expired_session' | 'unknown';
 
@@ -40,9 +49,10 @@ export const OFFENCE_LABEL: Record<OffenceCode, string> = {
   '701': 'Parked longer than indicated',
   '702': 'Failed to pay / obey payment instructions',
   '728': 'Parked in a permit zone without a valid permit',
+  '621': 'Stopped contrary to a no parking sign',
 };
 
-export const isOffenceCode = (v: unknown): v is OffenceCode => v === '701' || v === '702' || v === '728';
+export const isOffenceCode = (v: unknown): v is OffenceCode => v === '701' || v === '702' || v === '728' || v === '621';
 
 /**
  * OQ30-8 (owner 29/11/2026): offence labels come from the council's offence table in EnforcementMAPS
@@ -59,7 +69,7 @@ export const offenceLabel = (code: OffenceCode): string => councilLabels[code] ?
 /** What the officer sees on the offence chip: the code and a plain description, never "702e". */
 export function offenceChipText(o: Pick<OffenceOffer, 'code' | 'internalVariant'>): string {
   if (o.code === '701') return `701 · ${offenceLabel('701')}`;
-  if (o.code === '728') return `728 · ${offenceLabel('728')}`;
+  if (o.code === '728' || o.code === '621') return `${o.code} · ${offenceLabel(o.code)}`;
   return o.internalVariant === 'expired_session' ? '702 · Paid session expired' : '702 · No valid payment';
 }
 
@@ -79,32 +89,48 @@ export interface OffenceOffer {
   offenceAt: number;
   /** When the offence became available (after any grace). */
   reachedAt: number;
+  /** 621 only: epoch ms before which neither the infringement nor an official warning can be issued. */
+  issueFrom?: number;
   /** 702 only: derived internal classification (702 vs 702e). Never chosen by the officer. */
   internalVariant?: Exclude<InternalVariant, 'unknown'>;
   variantSource?: 'derived';
 }
 
-type Timing = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'concession' | 'payment' | 'paymentWaived' | 'paymentOnly'>;
+type Timing = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'concession' | 'payment' | 'paymentWaived' | 'paymentOnly' | 'redSign'>;
 
 /** Derived internal 702 classification from the payment state carried on the timing. */
 export function deriveInternalVariant(payment: Pick<NonNullable<Observation['payment']>, 'paidTo'> | undefined): Exclude<InternalVariant, 'unknown'> {
   return payment?.paidTo !== undefined ? 'expired_session' : 'no_payment';
 }
 
-/** When the signed time allowance (+ grace) runs out for a timing. */
-export const allowanceEnd = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>): number => o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
+type Allowance = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'redSign'>;
+
+/**
+ * When a timing is over: the signed time allowance (+ grace). A No Parking timing is over at the
+ * time allowed to stop; its grace only holds back issuing (`issueOpensAt`).
+ */
+export const allowanceEnd = (o: Allowance): number => o.startedAt + (o.limitMinutes + (o.redSign ? 0 : o.graceMinutes)) * 60_000;
+
+/** No Parking: when the infringement or an official warning can be issued. Undefined for any other timing. */
+export const issueOpensAt = (o: Allowance): number | undefined =>
+  o.redSign ? o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000 : undefined;
+
+/** Milliseconds until an offer can be issued: 0 when it can be now. */
+export const issueLockedMs = (o: Pick<OffenceOffer, 'issueFrom'> | null | undefined, now: number): number => Math.max(0, (o?.issueFrom ?? 0) - now);
 
 /**
  * Owner rule OQ30-1 (29/11/2026): a newer paid to only counts within the time allowance. Paying (or
  * feeding the meter) past it does not extend the time: once the allowance is exceeded it is 701.
  * True when a paid to runs past the allowance end, so screens can say the time limit still applies.
  */
-export const paidBeyondAllowance = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>, paidTo: number | undefined): boolean =>
+export const paidBeyondAllowance = (o: Allowance, paidTo: number | undefined): boolean =>
   paidTo !== undefined && paidTo > allowanceEnd(o);
 
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {
-  const allowanceAt = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
+  const allowanceAt = allowanceEnd(o);
+  // No Parking is its own offence: never 701 or 702.
+  if (o.redSign) return at >= allowanceAt ? { code: '621', basis: 'no_parking', timeFrom: o.startedAt, offenceAt: allowanceAt, reachedAt: allowanceAt, issueFrom: issueOpensAt(o)! } : null;
   if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, offenceAt: o.startedAt + o.limitMinutes * 60_000, reachedAt: allowanceAt };
   // Disability permit (2 × allowance) or FS permit in a foreshore space: no payment required.
   if (o.concession || o.paymentWaived || !o.payment) return null;

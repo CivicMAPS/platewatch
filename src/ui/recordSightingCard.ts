@@ -79,7 +79,7 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const base = overdue ? Math.min(end, Math.max(first, deadline)) : unpaid ? Math.min(end, Math.max(first, paidTo)) : captured;
   const progress = overdue ? now : unpaid ? captured : base;
   const space = restriction ? spaceTypeOf(restriction) : scan.payment?.source;
-  const rescanLabel = overdue ? 'Re-scan for overstay' : 'Re-scan for payment';
+  const rescanLabel = timing.redSign ? 'Re-scan' : overdue ? 'Re-scan for overstay' : 'Re-scan for payment';
 
   return html`<section class="card mt-4 min-w-0 rounded-xl" aria-label="Sighting timing" data-testid="record-sighting-card">
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">

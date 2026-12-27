@@ -4,9 +4,11 @@ import { Button, inputClass } from '../../components/form';
 import { MapLink } from '../../components/ui';
 import { api } from '../../lib/api';
 import {
-  KERB_SIDES, SPACE_TYPES, emptyRestriction, kerbName, kerbProblems, rowLimit,
-  type KerbDraft, type RestrictionDraft,
+  KERB_SIDES, SPACE_TYPES, emptyRestriction, emptySign, kerbName, kerbProblems, rowLimit,
+  type KerbDraft, type RestrictionDraft, type SignDraft,
 } from '../../../../src/lib/kerbForm';
+import { redSignOf, RED_SIGNS } from '../../../../src/lib/restriction';
+import { OTHER_SIGNS, signEffect } from '../../../../src/lib/untimedSigns';
 import type { PaymentAreas, SpaceType, Weekday } from '../../../../src/lib/types';
 import { fetchAllLists, type ListsResponse } from './listLogic';
 
@@ -117,6 +119,54 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
     );
   };
 
+  const signs = d.signs ?? [];
+  const setSign = (id: string, p: Partial<SignDraft>) => set({ signs: signs.map((s) => (s.id === id ? { ...s, ...p } : s)) });
+  const signCols = 'xl:grid-cols-[8.5rem_17rem_9.75rem_7rem_minmax(9rem,1fr)_auto]';
+  const signRow = (s: SignDraft) => {
+    const e = shown[`s-${s.id}`];
+    const minutes = Number(s.minutes);
+    return (
+      <div key={s.id} className={`grid grid-cols-2 items-start gap-2 border-t border-civic-neutral-100 py-2 ${signCols} ${e ? 'rounded bg-status-emergency/5' : ''}`} data-testid="kerb-sign">
+        <select className={`${input} col-span-2 font-semibold xl:col-span-1`} aria-label="Sign" data-testid="kerb-s-control" value={s.control} onChange={(x) => setSign(s.id, { control: x.target.value as SignDraft['control'] })}>
+          {RED_SIGNS.map((r) => <option key={r.sign} value={r.sign}>{r.code} · {r.label}</option>)}
+          <optgroup label="Other">
+            {Object.entries(OTHER_SIGNS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            {redSignOf(s.control) || s.control in OTHER_SIGNS ? null : <option value={s.control}>{s.control === 'metered' ? 'Meter' : s.control === 'ticket' ? 'Ticket machine' : 'Time limit'}</option>}
+          </optgroup>
+        </select>
+        <div className="col-span-2 flex gap-0.5 xl:col-span-1" role="group" aria-label="Days">
+          {DAYS.map(([n, l, full]) => {
+            const on = s.days.includes(n);
+            return <button key={n} type="button" aria-pressed={on} aria-label={full} data-testid={`kerb-s-day-${n}`}
+              className={`w-7 rounded-md border py-1.5 text-xs font-semibold ${on ? 'border-civic-primary bg-civic-primary text-white' : 'border-civic-neutral-200 text-civic-neutral-500'}`}
+              onClick={() => setSign(s.id, { days: on ? s.days.filter((x) => x !== n) : [...s.days, n] })}>{l}</button>;
+          })}
+          <button type="button" aria-pressed={s.allDay} data-testid="kerb-s-allday" onClick={() => setSign(s.id, { allDay: !s.allDay })}
+            className={`ml-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-xs font-semibold ${s.allDay ? 'border-civic-primary bg-civic-primary text-white' : 'border-civic-neutral-200 text-civic-neutral-500'}`}>All day</button>
+        </div>
+        <div className="col-span-2 flex items-center gap-1 xl:col-span-1">
+          {s.allDay ? <span className="py-1.5 text-sm text-civic-neutral-500">All times</span> : (
+            <>
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="From" data-testid="kerb-s-start" inputMode="numeric" placeholder="07:00" maxLength={5} value={s.startTime} onChange={(x) => setSign(s.id, { startTime: x.target.value })} />
+              <span className="text-civic-neutral-500">–</span>
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="To" data-testid="kerb-s-end" inputMode="numeric" placeholder="09:30" maxLength={5} value={s.endTime} onChange={(x) => setSign(s.id, { endTime: x.target.value })} />
+            </>
+          )}
+        </div>
+        <select className={input} aria-label="Applies to" data-testid="kerb-s-extent" value={s.extent} onChange={(x) => setSign(s.id, { extent: x.target.value as SignDraft['extent'] })}>
+          <option value="whole">Whole kerb</option><option value="part">Part of kerb</option>
+        </select>
+        <span className="py-1.5 text-sm text-civic-neutral-600" data-testid="kerb-s-effect">{signEffect({ control: s.control, extent: s.extent, ...(minutes > 0 ? { signMinutes: minutes } : {}) })}</span>
+        <Button aria-label="Remove sign" data-testid="kerb-s-remove" onClick={() => set({ signs: signs.filter((x) => x.id !== s.id) })}>✕</Button>
+        {s.control === 'no_parking' ? (
+          <input className={`${input} col-span-2 xl:col-span-1`} aria-label="Time on the sign (minutes)" data-testid="kerb-s-minutes" inputMode="numeric" placeholder="Sign time: 2 min" value={s.minutes} onChange={(x) => setSign(s.id, { minutes: x.target.value })} />
+        ) : null}
+        <input className={`${input} col-span-2 ${s.control === 'no_parking' ? 'xl:col-span-5' : 'xl:col-span-6'}`} aria-label="Notes" data-testid="kerb-s-notes" placeholder="Notes (optional)" value={s.description} onChange={(x) => setSign(s.id, { description: x.target.value })} />
+        {e ? <span className="col-span-2 text-xs text-status-emergency xl:col-span-6" data-testid="kerb-s-error">{e}</span> : null}
+      </div>
+    );
+  };
+
   const linked = d.allowListIds.map((id) => permitLists.find((l) => l.id === id) ?? { id, name: id });
   return (
     <div className="grid gap-3" data-testid="kerb-form" data-mode={mode}>
@@ -164,6 +214,15 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
               <div className="mt-2"><Button data-testid="kerb-r-add" onClick={() => set({ restrictions: [...d.restrictions, emptyRestriction()] })}>+ Add restriction</Button></div>
             </div>
           ), 'kerb-restrictions')}
+          {section('Signs without a time limit', (
+            <div>
+              <div className={`hidden gap-2 pb-1 text-xs font-semibold text-civic-neutral-500 xl:grid ${signCols}`}>
+                <span>Sign</span><span>Days</span><span>Hours</span><span>Applies to</span><span>When a vehicle is scanned</span><span className="w-10" />
+              </div>
+              {signs.map(signRow)}
+              <div className="mt-2"><Button data-testid="kerb-s-add" onClick={() => set({ signs: [...signs, emptySign()] })}>+ Add sign</Button></div>
+            </div>
+          ), 'kerb-signs')}
           {section('Paid parking', (
             <div className="grid gap-2.5">
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

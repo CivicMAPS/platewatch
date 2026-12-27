@@ -6,11 +6,14 @@
  */
 import { plateKey } from './plate';
 import type { Decision, HotHit, PermitHit } from './engine';
-import { offenceChipText, type OffenceOffer } from './offence';
+import { issueLockedMs, offenceChipText, type OffenceOffer } from './offence';
+import { redSignOf } from './restriction';
+import { formatClock, formatUntil } from './time';
+import type { RestrictionInstance } from './restriction';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
 
 /** Results that pause the run until the officer acts or decides. */
-export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'no_permit' | 'offence';
+export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'no_permit' | 'offence' | 'red_sign';
 /** Results shown as a brief confirmation; the plate is reviewed at the end of the run. */
 export type ConfirmKind = 'permit_valid' | 'exempt' | 'disability';
 
@@ -26,7 +29,7 @@ export const PERMIT_ZONE_CODE = '728';
 export const PERMIT_ZONE_LABEL = 'Permit zone, no valid permit';
 
 export type PatrolVerdict =
-  | { level: 'action'; kind: ActionKind; offer?: OffenceOffer }
+  | { level: 'action'; kind: ActionKind; offer?: OffenceOffer; sign?: RestrictionInstance }
   | { level: 'confirm'; kind: ConfirmKind }
   | { level: 'none' };
 
@@ -60,6 +63,8 @@ const disability = (d: Decision): boolean =>
 export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): PatrolVerdict {
   if (hotHits.some((h) => h.strength === 'exact')) return { level: 'action', kind: 'hot' };
   if (hotHits.some((h) => h.strength === 'possible')) return { level: 'action', kind: 'hot_possible' };
+  // Clearway or No Stopping in force (owner 27/12/2026): permits do not exempt.
+  if (d.kind === 'red_sign') return { level: 'action', kind: 'red_sign', sign: d.instance };
   const permits = permitHits(d);
   // A current permit outranks an expired one held for the same plate (the officer is not stopped).
   if (permits.some(expiredHere) && !permits.some(appliesHere)) return { level: 'action', kind: 'expired_permit' };
@@ -107,7 +112,7 @@ export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighti
 
 /* ───────────── What the banner shows ───────────── */
 
-export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit' | 'drtv' | 'warning';
+export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit' | 'drtv' | 'warning' | 'keep_record' | 'dismiss_red_sign' | 'visitor_permit';
 export type ButtonStyle = 'emergency' | 'primary' | 'secondary';
 export interface AlertButton { id: ButtonId; label: string; style: ButtonStyle }
 
@@ -121,6 +126,8 @@ export interface AlertSpec {
   detail: string;
   /** hot = amber with the alarm sound; alert = amber; both pause the run. */
   tone: 'hot' | 'alert';
+  /** The red sign in force, drawn as on the kerb ("CLEARWAY"). */
+  sign?: string;
   buttons: AlertButton[];
 }
 
@@ -129,13 +136,20 @@ export interface ConfirmSpec {
   text: string;
 }
 
+/** "Clearway": the words on a red sign. */
+export const signName = (r: { redSign?: unknown; code: string }): string => redSignOf(r.redSign)?.label ?? r.code;
+
+/** "In force until 09:30", or all day. */
+export const signUntil = (i: Pick<RestrictionInstance, 'restriction' | 'end'>, now: number): string =>
+  i.restriction.allDay ? 'In force all day' : `In force until ${formatUntil(i.end, now)}`;
+
 /** First line of a hot-list alert message, kept brief (UI rule: no stacking). */
 const firstLine = (s: string | undefined, max = 60) => {
   const line = (s ?? '').split(/\r?\n/)[0]!.trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false): AlertSpec {
+export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false, now = Date.now()): AlertSpec {
   switch (v.kind) {
     case 'hot': {
       const hit = hotHits.find((h) => h.strength === 'exact');
@@ -171,10 +185,36 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
         detail: permitOnRecord ? 'Permit on record does not cover this zone now. Check the vehicle' : 'No permit on record. Check for a displayed or visitor permit',
         buttons: [
           { id: 'check_vehicle', label: 'Check vehicle', style: 'primary' },
+          { id: 'visitor_permit', label: 'Visitor permit displayed', style: 'secondary' },
           { id: 'dismiss_no_permit', label: 'Permit displayed — continue', style: 'secondary' },
         ],
       };
+    case 'red_sign':
+      return {
+        id, plate, tone: 'alert', sign: signName(v.sign!.restriction).toUpperCase(),
+        title: 'No stopping allowed',
+        detail: signUntil(v.sign!, now),
+        buttons: [
+          { id: 'dismiss_red_sign', label: 'Dismiss', style: 'secondary' },
+          { id: 'keep_record', label: 'Keep record', style: 'primary' },
+        ],
+      };
     case 'offence':
+      // No Parking from 2 to 5 minutes: it can be prepared, not issued, and no warning yet.
+      if (v.offer!.code === '621') {
+        const locked = issueLockedMs(v.offer, now) > 0;
+        return {
+          id, plate, tone: 'alert', sign: 'NO PARKING',
+          title: offenceChipText(v.offer!),
+          detail: locked ? `Can issue from ${formatClock(v.offer!.issueFrom!)}` : '',
+          buttons: [
+            { id: 'issue', label: locked ? 'Prepare infringement' : 'Issue infringement', style: 'primary' },
+            ...(locked ? [] : [{ id: 'warning', label: 'Official warning', style: 'secondary' } as const]),
+            { id: 'drtv', label: 'DRTV', style: 'secondary' },
+            { id: 'dismiss_offence', label: 'Dismiss alert', style: 'secondary' },
+          ],
+        };
+      }
       return {
         id, plate, tone: 'alert',
         title: offenceChipText(v.offer!),
@@ -198,7 +238,8 @@ export function confirmSpec(plate: string, kind: ConfirmKind): ConfirmSpec {
  * Owner 14/12/2026: a first sighting whose timing started at the read (no permit counting here, on a
  * timed kerb) shows a brief card, so the officer knows the car is now being timed.
  */
-export function timingStartedSpec(plate: string, restrictionCode: string): ConfirmSpec {
+export function timingStartedSpec(plate: string, restrictionCode: string, noParkingMinutes?: number): ConfirmSpec {
+  if (noParkingMinutes) return { plate, text: `No Parking · ${noParkingMinutes} min timer started` };
   const code = restrictionCode.trim();
   return { plate, text: code ? `Timing started · ${code}` : 'Timing started' };
 }
@@ -228,6 +269,19 @@ export class PermitDisplayedToday {
 
 export const sessionPermitDisplayed = new PermitDisplayedToday();
 
+/** Red-sign alerts already raised (owner 27/12/2026): each vehicle alerts once per sign and day. */
+export const sessionRedSignAlerted = new PermitDisplayedToday();
+
+/**
+ * What a red-sign alert is once for: the sign on this kerb, or the No Parking timing before and
+ * after issuing opens, so the officer is told again when they can issue. Null for any other alert.
+ */
+export function redSignAlertKey(listId: string, v: Extract<PatrolVerdict, { level: 'action' }>, now: number): string | null {
+  if (v.kind === 'red_sign') return `${listId}:${v.sign!.restriction.redSign}`;
+  if (v.kind === 'offence' && v.offer?.code === '621') return `${listId}:np:${v.offer.timeFrom}:${issueLockedMs(v.offer, now) ? 'locked' : 'open'}`;
+  return null;
+}
+
 /** A permit is held for the plate (one that does not count here, for a 728 alert). */
 export const permitOnRecord = (d: Decision): boolean => permitHits(d).length > 0;
 
@@ -252,6 +306,11 @@ export function answerEffect(button: ButtonId): AnswerEffect {
     case 'code1': return { then: 'end', note: 'Code 1 raised' };
     case 'hot_dismiss': return { then: 'resume', note: 'Hot list: SAFE & CLEAR' };
     case 'dismiss_offence': return { then: 'resume', note: 'Offence alert dismissed' };
+    // Owner 27/12/2026: saved from the patrol frame, 728 dismissed (scan.ts).
+    case 'visitor_permit': return { then: 'resume', note: 'Permit zone: visitor permit displayed' };
+    case 'dismiss_red_sign': return { then: 'resume', note: 'Red sign alert dismissed' };
+    // Saved from the patrol frame (scan.ts).
+    case 'keep_record': return { then: 'resume', note: 'Red sign: keep record' };
     case 'dismiss_no_permit': return { then: 'resume', note: 'Permit zone: permit displayed' };
     case 'confirmed':
     case 'check':

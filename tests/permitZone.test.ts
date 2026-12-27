@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, BACKUP_VERSION, parseBackup } from '../src/lib/backup';
 import { evaluate } from '../src/lib/engine';
 import type { AllowEntry, PermitZoneList, PlateList } from '../src/lib/types';
+import { officerConfirmable } from '../src/lib/permitZoneCheck';
 import { allow, at, hot, r2P, timed } from './fixtures';
 
 const zone: PermitZoneList = {
@@ -85,4 +86,43 @@ describe('time-limited permit zones (owner direction 30/11/2026)', () => {
     // Without PZ rules the kerb is simply not restricted at the weekend.
     expect(evaluateAt({ ...kerb, untimedControls: [] }, sat10, 'NOPE11').kind).toBe('timed_not_in_force');
   });
+});
+
+describe('a permit the lists cannot settle, confirmed by the officer (owner 27/12/2026)', () => {
+  const z12: PermitZoneList = { ...zone, rpa: '12' };
+  const can = (entry: Partial<AllowEntry>, list: PermitZoneList = z12) => {
+    const { decision } = evaluate({ plate: 'RES001', list, allowLists: [{ ...base, entries: [{ ...permit, ...entry }] }], at: at(2026, 11, 25, 12), hotLists: [], observations: [] });
+    if (decision.kind !== 'zone_permits') throw new Error('Expected permit details for officer review');
+    return officerConfirmable(decision.hits[0]!, list, at(2026, 11, 25, 12));
+  };
+  it('offers it for a border permit of this area with no dates held (field report: 12B in area 12)', () => {
+    expect(can({ permitNo: 'PKRP/00001/2026', rpa: 'copp-rpa12B', validFrom: '', validTo: '' })).toBe('border');
+    expect(can({ rpa: '12B' })).toBe('border');
+  });
+  it('offers it when the area applies and only the dates are missing, or no council is held', () => {
+    expect(can({ rpa: '12', validFrom: '', validTo: '' })).toBe('details');
+    expect(can({ rpa: '12', council: undefined })).toBe('details');
+  });
+  it('never offers it for an expired permit, one not started, or another area, council or kind', () => {
+    expect(can({ rpa: '12B', validTo: '2026-01-31' })).toBeNull();
+    expect(can({ rpa: '12B', validFrom: '2026-12-01', validTo: '2027-02-01' })).toBeNull();
+    expect(can({ rpa: '9B' })).toBeNull();
+    expect(can({ rpa: '9', validFrom: '', validTo: '' })).toBeNull();
+    expect(can({ rpa: '12B', council: { code: 'com' } })).toBeNull();
+    expect(can({ permitNo: 'FS-2026-0001', rpa: '12B' })).toBeNull();
+  });
+  it('checks the area and council held when the type or council is not (Codex review on #191)', () => {
+    expect(can({ permitNo: 'legacy', rpa: '9' })).toBeNull();
+    expect(can({ council: undefined, rpa: '9' })).toBeNull();
+    expect(can({ council: undefined, rpa: 'com-rpa12' })).toBeNull();
+    expect(can({ permitNo: 'legacy', rpa: '12' })).toBe('details');
+    expect(can({ council: undefined, rpa: undefined })).toBe('details');
+  });
+  it('keeps a known expiry or start when the other date is unusable (Codex review on #191)', () => {
+    expect(can({ rpa: '12', validFrom: '2025-02-31', validTo: '2026-01-31' })).toBeNull();
+    expect(can({ rpa: '12B', validFrom: '2025-02-31', validTo: '2026-01-31' })).toBeNull();
+    expect(can({ rpa: '12', validFrom: '2026-12-01', validTo: '2026-11-31' })).toBeNull();
+    expect(can({ rpa: '12', validFrom: '2025-02-31', validTo: '2027-01-31' })).toBe('details');
+  });
+  it('needs no confirming when the permit already applies', () => expect(can({ rpa: '12' })).toBeNull());
 });

@@ -788,7 +788,14 @@ async function main() {
       await page.waitForSelector('[data-testid=shutter]:not([disabled])');
       await tap('[data-testid=shutter]');
       await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
-      await type('[data-testid=plate-input]', plate);
+      // The alarm can take the tap or the focus while the plate is typed: typed again until it reads right.
+      for (let tries = 0; ; tries++) {
+        await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+        await page.$eval('[data-testid=plate-input]', (el) => { el.focus(); el.select(); });
+        await page.keyboard.type(plate);
+        if (await page.$eval('[data-testid=plate-input]', (el) => el.value.replace(/\s/g, '')) === plate) break;
+        if (tries >= 5) throw new Error(`plate not typed: ${plate}`);
+      }
       await tap('[data-testid=check]');
       await page.waitForSelector('[data-testid=red-sign-sheet]', { visible: true, timeout: 20000 });
       return page.$eval('[data-testid=red-sign-sheet]', (e) => e.innerText.replace(/\s+/g, ' '));

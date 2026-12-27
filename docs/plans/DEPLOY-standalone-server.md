@@ -1017,3 +1017,39 @@ silent Q tail check (#188) and version 1.11.0 (#189). #181 and #185 changed docu
 
 **Rollback.** Set the service back to task definition `:32`: that image runs on this schema (R3). Or restore
 `pre-v1110-20261226`, losing later writes.
+
+## 31. Deploy log, 27/12/2026: `2c1ae43` (1.12.0)
+
+Agent-run (Claude Code) on the owner's word (27/12/2026: "yes, mark #192 ready, merge once clear, then deploy 1.12.0", then
+"yes, the testers have been told"). It deploys `main` at `2c1ae43baf22f8cbbe48bbc46bb1e7d53a791850`.
+
+**What it contains:** everything merged since 1.11.0: signs without a time limit, the red-sign pop-up, No Parking 621, the
+visitor permit option and "Permit valid here" (#191), and version 1.12.0 (#192). #190 changed documents only. Nothing under
+`deploy/` changed. #191 changes `PatrolCamera.java`, so 1.12.0 is a **new APK**.
+
+**Migrations:** `034_offence_621` allows offence code 621 on `infringements`. It only widens a check, so the previous image
+still runs on the new schema (R3).
+
+**How it was run:** as in §30.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `2c1ae43` (test, backend, infrastructure, apk). #192's head `d41f9e9`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:33` (image `752d5f94…`, rollout `COMPLETED`, 1.11.0); manual snapshot `pre-v1120-20261227` (05:37 UTC) | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-2c1ae43-v1120`) to publish the image, and a field-by-field template comparison | `PlateWatchDns`: no differences. `PlateWatchApp`: image `752d5f94…` → `8fb6b5f8918b1689d35fc5a21449be91af712343a2c704c511eb4201bdffc9a6`, nothing else; `cdk diff` omitted 3 changes as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1120-20261227` to `platewatch-rehearsal-v1120` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `8fb6b5f8…`, live configuration with `PGHOST` pointed at the copy | `migrations applied: 034_offence_621`; `listening`; no error lines |
+| R3 | One-off task, previous image `752d5f94…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:33` and the synthesised template holds `8fb6b5f8…` | Stack `UPDATE_COMPLETE` (05:57 UTC) |
+| P6 | Rollout | Task definition `:34`, rollout `COMPLETED`, 1 of 1 running on `8fb6b5f8…`, no failed tasks. Task log: `migrations applied: 034_offence_621`, `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.12.0, `handoff-1.3` added to the features, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: 1.11.0 installs the 1.12.0 APK, the red-sign pop-up at a Clearway and a No Stopping sign, the No Parking timer (621 prepared after 2 minutes, issued from 5), a visitor permit at an unconfirmed result, "Permit valid here", a border permit on a border kerb, and the checks still open in §30 | Open |
+| P10 | Tag `v1.12.0` on `2c1ae43`, by the owner's GitHub release "PlateWatch 1.12.0" | Done 27/12/2026. Tag build (run 52067434733) green. Published for in-app updates 06:20 UTC as an APK: version code 901, signed with the same key as 1.11.0 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
+
+**Still blocked:** EnforcementMAPS must accept hand-off contract 1.3 before a 621 can be issued through it.
+
+**Rollback.** Set the service back to task definition `:33`: that image runs on this schema (R3). Or restore
+`pre-v1120-20261227`, losing later writes.

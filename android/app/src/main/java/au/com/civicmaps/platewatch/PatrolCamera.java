@@ -1340,7 +1340,7 @@ public class PatrolCamera extends Plugin {
 
     private LogoModels logos;
 
-    /** The make from the logo in a picture of the area above a plate (src/lib/logoMake.ts). Never while the phone is hot. */
+    /** The make from the logo in a picture of the area above a plate (src/lib/logoMake.ts). Not while the phone is critically hot. */
     @PluginMethod public void readLogo(PluginCall call) {
         if (tooHot()) {
             JSObject out = new JSObject();
@@ -1359,11 +1359,10 @@ public class PatrolCamera extends Plugin {
         },error -> call.reject("Logo could not be read: "+error));
     }
 
-    /** As the camera's heat indicator; with no patrol running, Android's own thermal status. */
+    /** Only at Android's critical status or worse: hotter than the camera's heat indicator. */
     private boolean tooHot() {
-        if (session!=null) return pacer.hot();
         if (Build.VERSION.SDK_INT<29) return false;
-        return ((PowerManager)getContext().getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_LIGHT;
+        return ThermalPacer.logosPaused(((PowerManager)getContext().getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus());
     }
 
     /* ───────────── Plate focus ───────────── */

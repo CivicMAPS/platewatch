@@ -39,6 +39,12 @@ public class ThermalPacerTest {
         }
     }
 
+    /** Field log 29/12/2026: status 1 to 3 through a whole summer morning, and not one logo was read. */
+    @Test public void logosAreReadOnAHotPhoneUntilCritical() {
+        for (int status=0; status<=3; status++) assertFalse("status "+status,ThermalPacer.logosPaused(status));
+        for (int status=4; status<=6; status++) assertTrue("status "+status,ThermalPacer.logosPaused(status));
+    }
+
     @Test public void coolingDownLiftsTheCap() {
         ThermalPacer p = new ThermalPacer();
         p.thermal(2);

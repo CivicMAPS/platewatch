@@ -16,7 +16,7 @@ export const MAKE_OF_BADGE: Record<string, string | null> = {
   VOLVO: 'Volvo', SKODA: 'Skoda', TESLA: 'Tesla', HAVAL: 'GWM', PEUGEOT: 'Peugeot', RENAULT: 'Renault',
   CITROEN: 'Citroen', PORSCHE: 'Porsche', JAGUAR: 'Jaguar', CHERY: 'Chery', DODGE: 'Dodge',
   INFINITI: 'Infiniti', GENESIS: 'Genesis', CUPRA: 'Cupra', POLESTAR: 'Polestar', VOLKSWAGEN: 'Volkswagen',
-  MERCEDES: 'Mercedes-Benz', CHEVROLET: 'Chevrolet',
+  MERCEDES: 'Mercedes-Benz', CHEVROLET: 'Chevrolet', CHRYSLER: 'Chrysler',
   COROLLA: 'Toyota', CAMRY: 'Toyota', HILUX: 'Toyota', PRADO: 'Toyota', YARIS: 'Toyota', KLUGER: 'Toyota',
   LANDCRUISER: 'Toyota', RANGER: 'Ford', EVEREST: 'Ford', NAVARA: 'Nissan', XTRAIL: 'Nissan',
   PATROL: 'Nissan', QASHQAI: 'Nissan', OUTLANDER: 'Mitsubishi', TRITON: 'Mitsubishi', PAJERO: 'Mitsubishi',
@@ -40,30 +40,41 @@ export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', A
   HINO: 'Hino', PROTON: 'Proton', SAAB: 'Saab', SSANGYONG: 'SsangYong',
 };
 
+/** MODEL 3, Y, S or X: Tesla's badge names no make. MODELS as one word is a dealer's. See TESLA_MODEL in PlateRules.java. */
+const TESLA_BADGE = /\bM[O0]DEL ?[3YX]\b|\bM[O0]DEL S\b/;
+
 /**
- * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
- * Long words also match with OCR look-alikes (T0Y0TA) and inside a longer line; the first make
- * found wins, so a model word and its make agree. `plate` (the plate read) is skipped, and so is any
- * line that is a registration (KIA 123): it says nothing of the make.
+ * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none or
+ * when it names several: a dealer's frame (CHRYSLER JEEP DODGE) says nothing of the car (field log
+ * 29/12/2026). Long words also match with OCR look-alikes (T0Y0TA) and inside a longer line. `plate`
+ * (the plate read) is skipped, and so is any line that is a registration (KIA 123): it says nothing of
+ * the make.
  */
 export function makeFromText(text: string, plate = ''): string {
+  const makes = makesInText(text, plate);
+  return makes.size === 1 ? [...makes][0]! : '';
+}
+
+/** Every make named in a reading, as makeFromText reads it. */
+function makesInText(text: string, plate = ''): Set<string> {
   const own = normalisePlate(plate);
   // The plate reading itself is never a badge (a personalised plate may spell a model: TESLA3).
   const tokens = text.split(/[\n\r|]+/).filter((l) => !isRegistrationLine(l)).join(' ').toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
-  for (const token of tokens) {
-    if (SHORT_MAKES[token]) return SHORT_MAKES[token]!;
-    const loose = looseKey(token);
+  const makes = new Set<string>();
+  const listed = (t: string) => {
+    if (Object.hasOwn(SHORT_MAKES, t)) return void makes.add(SHORT_MAKES[t]!);
+    const loose = looseKey(t);
     for (const word of BADGE_WORDS) {
       const make = MAKE_OF_BADGE[word];
-      if (make && (token.includes(word) || loose.includes(looseKey(word)))) return make;
+      if (make && (t.includes(word) || loose.includes(looseKey(word)))) makes.add(make);
     }
-  }
+  };
+  if (TESLA_BADGE.test(tokens.join(' '))) makes.add('Tesla');
+  tokens.forEach(listed);
   // Badge letters read with gaps (N I S S A N, T 0 Y 0 T A): try the other text joined up, look-alikes
   // too, as makeBadge in PlateRules.java does (review PW14).
-  const joined = tokens.join(''), loose = looseKey(joined);
-  if (Object.hasOwn(SHORT_MAKES, joined)) return SHORT_MAKES[joined]!;
-  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && (joined.includes(word) || loose.includes(looseKey(word)))) return MAKE_OF_BADGE[word]!;
-  return '';
+  if (!makes.size) listed(tokens.join(''));
+  return makes;
 }
 
 /** True when every word is a listed make or model word (spaced letters too), and nothing else. */
@@ -225,7 +236,7 @@ const PLATE_LIKE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/;
  */
 function plateLike(text: string): 'yes' | 'maybe' | 'no' {
   if (isRegistrationLine(text)) return 'yes';
-  const make = makeFromText(text), tokens = plateTokens(text);
+  const make = makesInText(text).size > 0, tokens = plateTokens(text);
   // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate. Otherwise short
   // pieces side by side, however many (AB 12 CD).
   const reads = [...tokens];
@@ -233,7 +244,7 @@ function plateLike(text: string): 'yes' | 'maybe' | 'no' {
     let run = '';
     for (let j = i; j < tokens.length && !/^[A-Z]{4,}$/.test(tokens[j]!) && run.length < 8; j++) reads.push(run += tokens[j]!);
   }
-  if (reads.some((r) => PLATE_LIKE.test(r) && !makeFromText(r))) return 'yes';
+  if (reads.some((r) => PLATE_LIKE.test(r) && !makesInText(r).size)) return 'yes';
   return !make && /\d/.test(text) && extractPlateCandidates(text).some((r) => PLATE_LIKE.test(r)) ? 'maybe' : 'no';
 }
 
@@ -269,6 +280,7 @@ export function readForPlate(read: { make: string; source?: MakeSource }, readPl
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
   const makes = new Set<string>();
+  let several = false;
   const others = otherPlates(lines, plate);
   let far: { up: number; across: number } | undefined;
   for (const l of lines) {
@@ -279,13 +291,16 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
       if (!far || Math.hypot(at.up, at.across) < Math.hypot(far.up, far.across)) far = at;
       continue;
     }
-    const make = makeFromText(l.text, plateText);
+    const named = makesInText(l.text, plateText);
     const from = (b: Box) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
-    if (make && !others.some((o) => from(o) < from(plate))) makes.add(make);
+    if (!named.size || others.some((o) => from(o) < from(plate))) continue;
+    // A dealer's line of several makes decides nothing: another badge on the car may.
+    if (named.size === 1) makes.add([...named][0]!);
+    else several = true;
   }
   const n = lines.length;
   if (makes.size === 1) return { make: [...makes][0]!, why: 'read', lines: n };
-  if (makes.size) return { make: '', why: 'conflict', lines: n };
+  if (makes.size || several) return { make: '', why: 'conflict', lines: n };
   if (far) return { make: '', why: 'too_far', lines: n, up: Math.round(far.up * 10) / 10, across: Math.round(far.across * 10) / 10 };
   return { make: '', why: n ? 'no_badge' : 'no_text', lines: n };
 }

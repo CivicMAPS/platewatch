@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.text.Normalizer;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Plate reading clean-up for the native patrol reader. Mirrors canonicalPlate, isAutoCapturePlate
@@ -30,7 +31,7 @@ final class PlateRules {
     static final String[] BADGE_WORDS = {
         "NISSAN","TOYOTA","HOLDEN","MAZDA","HONDA","SUBARU","SUZUKI","HYUNDAI","ISUZU","MITSUBISHI",
         "LEXUS","VOLVO","SKODA","TESLA","HAVAL","PEUGEOT","RENAULT","CITROEN","PORSCHE","JAGUAR",
-        "CHERY","DODGE","INFINITI","GENESIS","CUPRA","POLESTAR","VOLKSWAGEN","MERCEDES","CHEVROLET",
+        "CHERY","DODGE","INFINITI","GENESIS","CUPRA","POLESTAR","VOLKSWAGEN","MERCEDES","CHEVROLET","CHRYSLER",
         "COROLLA","CAMRY","HILUX","PRADO","YARIS","KLUGER","LANDCRUISER","RANGER","EVEREST",
         "NAVARA","XTRAIL","PATROL","QASHQAI","OUTLANDER","TRITON","PAJERO","FORESTER","OUTBACK",
         "IMPREZA","COMMODORE","COLORADO","TUCSON","SPORTAGE","CERATO","SORENTO",
@@ -149,11 +150,17 @@ final class PlateRules {
     /** Badge words that name no make (null in MAKE_OF_BADGE): never a plate, but no use as a make either. */
     static final Set<String> NO_MAKE = Set.of("HYBRID","TURBO","DIESEL","SPORT","MOTORS","AUTOS");
 
+    /** Tesla's boot badge, as a whole reading (look-alikes too): see TESLA_MODEL in src/lib/plate.ts. */
+    private static final Set<String> TESLA_MODEL = Set.of(looseKey("MODEL"),looseKey("MODEL3"),looseKey("MODELY"),looseKey("MODELS"),looseKey("MODELX"));
+    /** See TESLA_BADGE in src/lib/vehicleRead.ts. */
+    private static final Pattern TESLA_BADGE = Pattern.compile("\\bM[O0]DEL ?[3YX]\\b|\\bM[O0]DEL S\\b");
+
     /** A line naming the vehicle's make or model: a badge word, or a short make as a whole word (FORD). */
     static boolean makeBadge(String line) {
         // A plate that spells a make (KIA 123) is no badge.
         if (line==null || registrationSpan(pieces(line))!=null) return false;
         for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (SHORT_MAKES.contains(t)) return true;
+        if (TESLA_BADGE.matcher(line.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+"," ")).find()) return true;
         // TURBO or SPORT alone would take the capture's one badge and keep out the NISSAN read next.
         String p = normalise(line), loose = looseKey(p);
         for (String w:BADGE_WORDS) if (!NO_MAKE.contains(w) && (p.contains(w) || loose.contains(looseKey(w)))) return true;
@@ -170,7 +177,7 @@ final class PlateRules {
     /** See isBadgeWord in src/lib/plate.ts. */
     static boolean badgeWord(String input) {
         String p = normalise(input), loose = looseKey(p);
-        if (signText(p)) return true;
+        if (signText(p) || TESLA_MODEL.contains(loose)) return true;
         // Also with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
         for (String w:BADGE_WORDS) if (p.contains(w) || loose.contains(looseKey(w))) return true;
         return false;

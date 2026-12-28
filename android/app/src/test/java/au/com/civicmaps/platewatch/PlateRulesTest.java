@@ -133,6 +133,12 @@ public class PlateRulesTest {
         assertFalse(PlateRules.makeBadge("M 6"));
         assertFalse(PlateRules.makeBadge("KIA 123"));
         assertTrue(PlateRules.makeBadge("KIA EV6"));
+        // Field log 29/12/2026: read as a plate, with a timer started.
+        for (String text:new String[] {"MODEL 3","MODEL3","M0DEL 3","MODEL Y"}) {
+            assertTrue(text,PlateRules.makeBadge(text));
+            assertFalse(text,PlateRules.autoCapture(PlateRules.reading("VIC",text)));
+        }
+        assertFalse(PlateRules.makeBadge("ALL MODELS"));
         // Names no make: must not use up the capture's one badge. Still never a plate.
         assertFalse(PlateRules.makeBadge("TURBO"));
         assertFalse(PlateRules.makeBadge("SPORT"));

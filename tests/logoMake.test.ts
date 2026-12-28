@@ -54,6 +54,46 @@ describe('logo reads', () => {
     const add = (area: string, text = '') => q.add({ plate: 'AAA111', area, text, done: (make, source) => { done.push(`${area}:${make}:${source ?? ''}`); } });
     return { asked, done, add };
   };
+  it('waiting on a hot phone end at once when the review finds text, also while tried again', async () => {
+    vi.useFakeTimers();
+    const ends: ((r: LogoRead) => void)[] = [], done: string[] = [];
+    const q = new LogoReads(() => new Promise((r) => { ends.push(r); }), { hotWaitMs: 1000 });
+    const job = (area: string) => ({ plate: 'AAA111', area, text: '', done: (make: string, _s: unknown, logo: string | null) => { done.push(`${area}:${make}:${logo}`); } });
+    const a = job('a'), b = job('b'), c = job('c');
+    q.add(a); q.add(b); q.add(c);
+    ends[0]!(blank('hot'));
+    await vi.advanceTimersByTimeAsync(1);
+    q.withText(b, 'Ford');
+    expect(done).toEqual(['b:Ford:null']);
+    await vi.advanceTimersByTimeAsync(1000); // a is tried again
+    q.withText(a, 'Kia');
+    ends[1]!(read('Mazda'));
+    await vi.advanceTimersByTimeAsync(1);
+    ends[2]!(read('Toyota'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toEqual(['b:Ford:null', 'a:Kia:null', 'c:Toyota:Toyota']);
+    expect(ends.length).toBe(3);
+  });
+  it('stay one at a time when the end of a failed read adds its retry', async () => {
+    const asked: string[] = [], done: string[] = [];
+    let reading = 0, most = 0;
+    const q = new LogoReads(async (area) => {
+      asked.push(area);
+      most = Math.max(most, ++reading);
+      await new Promise((r) => { setTimeout(r, 1); });
+      reading--;
+      if (area === 'a') throw new Error('failed');
+      return read('Mazda');
+    });
+    const add = (area: string, then?: () => void) => q.add({ plate: 'AAA111', area, text: '', done: (make) => { done.push(`${area}:${make}`); then?.(); } });
+    // The review waits for the patrol's read, and reads the logo itself when that gave no answer.
+    add('a', () => { add('retry'); add('next'); });
+    await vi.waitFor(() => expect(done).toContain('next:Mazda'));
+    await new Promise((r) => { setTimeout(r, 20); });
+    expect(asked).toEqual(['a', 'retry', 'next']);
+    expect(done).toEqual(['a:', 'retry:Mazda', 'next:Mazda']);
+    expect(most).toBe(1);
+  });
   it('are done one at a time, and a failure is a blank that keeps the text', async () => {
     vi.useFakeTimers();
     let end!: (r: LogoRead) => void;
@@ -216,6 +256,34 @@ describe('a make shown on patrol', () => {
     done.end('Mazda');
     done.handOver();
     expect(done.handedOver).toBe(false);
+  });
+  it('gives another photo of the car the same answer whether it ends before or after the review starts', () => {
+    for (const make of ['Mazda', '', null]) {
+      const live = new LiveLogo('/a.jpg');
+      const got: (string | null)[] = [];
+      expect(live.whenRead('/b.jpg', (m) => got.push(m))).toBe(true);
+      live.end(make);
+      expect(got).toEqual([live.known('/b.jpg')]);
+      expect(got).toEqual([make || null]);
+    }
+  });
+  it('lets go of the picture when it ends, and still knows the make', () => {
+    for (const make of ['Mazda', '', null]) {
+      const live = new LiveLogo('/a.jpg');
+      live.job = { plate: 'AAA111', area: 'data:image/jpeg;base64,AAAA', text: '', done: () => undefined };
+      live.end(make);
+      expect(live.job).toBeNull();
+      expect(live.known('/a.jpg')).toBe(make);
+    }
+  });
+  it('still running gives its answer to the review of the same photo, once', () => {
+    const live = new LiveLogo('/a.jpg');
+    const got: (string | null)[] = [];
+    expect(live.whenRead('/a.jpg', (m) => got.push(m))).toBe(true);
+    live.end('Ford');
+    live.end('Mazda');
+    expect(got).toEqual(['Ford']);
+    expect(live.whenRead('/a.jpg', (m) => got.push(m))).toBe(false);
   });
 });
 

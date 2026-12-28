@@ -33,7 +33,7 @@ The owner: logo recognition is a must. Most vehicles carry an emblem in the cent
 
 - **Search area.** Starting values: one and a half plate widths wide, centred on the plate, reaching two and a half plate widths above it. The trial sets the final values.
 - **Model.** A small detector that finds the emblem in that area and names its make, or reports none. It runs with Google's LiteRT, which supports the app's minimum Android version (API 24). Only model code and starting weights whose licences allow commercial use are used.
-- **Where it fits.** During the patrol for a plate saved at the read, and otherwise after the badge text read, for reviewed captures and for reads accepted without review. The browser version keeps text only.
+- **Where it fits.** During the patrol, for every car, after its plate check. A photo not read by then is read after the badge text, at review or for reads accepted without review. The browser version keeps text only.
 - **Log.** Make, confidence, time taken, and the reason when blank. Never the image.
 
 ## Example photos

@@ -51,18 +51,37 @@ export function logoArea(frame: HTMLCanvasElement, plate: Box): string | null {
   return area && resizeCanvas(cropCanvas(frame, area), MAX_EDGE).toDataURL('image/jpeg', 0.92);
 }
 
-/** The line on the patrol camera once a make is on the record: "Mazda (logo)". */
+/** The line on the patrol camera once a car's make is read: "Mazda (logo)". */
 export const makeLine = (plate: string, make: string, source: string | undefined): { plate: string; text: string } => ({ plate, text: `${make} (${source === 'logo' ? 'logo' : 'badge'})` });
 
-/** The logo read made while the patrol is still running, for a record saved at the read. */
+/** The logo read made while the patrol is still running, for a car with or without a record yet. */
 export class LiveLogo {
   private make: string | null = null;
+  private ended = false;
+  /** The read itself while it is pending, for the review to add the photo's text to. It holds the picture: let go at the end. */
+  job: LogoJob | null = null;
+  private readonly waiting: { path: string; then: (make: string | null) => void }[] = [];
   /** The review, or the reads after the patrol, took this photo before its read ended: they fill the record. */
   handedOver = false;
   constructor(private readonly path: string) {}
 
   /** null: not read, so it is read again after the patrol. */
-  end(make: string | null): void { this.make = make; }
+  end(make: string | null): void {
+    this.make = make;
+    this.ended = true;
+    this.job = null;
+    for (const w of this.waiting.splice(0)) w.then(this.known(w.path));
+  }
+  get pending(): boolean { return !this.ended; }
+  /**
+   * `then` with what `known(path)` says once the read ends; false when it has ended. Also for another
+   * photo of the same car: its make must not depend on which came first, the read's end or the review.
+   */
+  whenRead(path: string, then: (make: string | null) => void): boolean {
+    if (this.ended) return false;
+    this.waiting.push({ path, then });
+    return true;
+  }
   handOver(): void { this.handedOver ||= this.make === null; }
   /** What the logo gave, '' for nothing; null when the photo at `path` still has to be read. */
   known(path: string): string | null { return this.make || (path === this.path ? this.make : null); }
@@ -103,6 +122,8 @@ export interface LogoJob {
 
 export class LogoReads {
   private jobs: LogoJob[] = [];
+  /** A read's end can add a job itself: the runner already going takes it. */
+  private running = false;
   private hot = false;
   private readonly hotWaitMs: number;
   private readonly timeoutMs: number;
@@ -119,10 +140,19 @@ export class LogoReads {
     this.jobs.push(job);
     // The first is being read: the oldest waiting gives way.
     if (this.jobs.length > this.limit) this.end(this.jobs.splice(1, 1)[0]!, blank('hot'));
-    if (this.jobs.length === 1) void this.run();
+    if (!this.running) void this.run();
+  }
+
+  /** Text found since the job was added: with it the job is not held back by a hot phone. */
+  withText(job: LogoJob, text: string): void {
+    job.text = text;
+    if (!text || !this.hot || !this.jobs.includes(job)) return;
+    this.jobs = this.jobs.filter((j) => j !== job);
+    this.end(job, blank('hot'));
   }
 
   private async run(): Promise<void> {
+    this.running = true;
     for (let job = this.jobs[0]; job; job = this.jobs[0]) {
       const r = await within(this.read(job.area).catch(() => blank('failed')), this.timeoutMs, blank('failed'));
       this.hot = r.why === 'hot';
@@ -134,10 +164,13 @@ export class LogoReads {
         if (this.jobs.length) await new Promise((next) => { setTimeout(next, this.hotWaitMs); });
         continue;
       }
-      this.jobs.shift();
+      // Ended by `withText` while it was tried again.
+      if (!this.jobs.includes(job)) continue;
+      this.jobs = this.jobs.filter((j) => j !== job);
       this.end(job, r);
     }
-    this.hot = false;
+    // With nothing awaited since the last look at the jobs, so none is missed.
+    this.hot = this.running = false;
   }
 
   private end(job: LogoJob, r: LogoRead): void {

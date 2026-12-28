@@ -2978,7 +2978,13 @@ async function main() {
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
           if (method === 'readLogo') await new Promise((r) => { setTimeout(r, Number(sessionStorage.getItem('smokeLogoMs') ?? 0)); });
           if (method === 'readLogo' && logo === 'fail') throw new Error('the logo reader failed');
+          if (method === 'readLogo' && logo === 'hot') return { make: '', why: 'hot', guess: '', sure: 0, found: 0, durationMs: 0 };
           if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
+          // As PatrolCamera: no make line behind an alert or a result screen.
+          if (method === 'showAlert') fake.alert = true;
+          if (method === 'closeAlert') fake.alert = false;
+          if (method === 'hidePanel' || method === 'showPanel') fake.hidden = method === 'hidePanel';
+          if (method === 'showMake') return { shown: !fake.alert && !fake.hidden };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
           return undefined;
         },
@@ -3028,21 +3034,21 @@ async function main() {
     // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
     // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
     let jitter = 0;
-    const sight = async (plate, accuracy = GPS.accuracy, manual = false, captureMode = 'multi') => {
+    const sight = async (plate, accuracy = GPS.accuracy, manual = false, captureMode = 'multi', badge = undefined) => {
       jitter += 1e-7;
       await p2.setGeolocation({ ...GPS, accuracy, latitude: GPS.latitude + jitter });
       await sleep(150);
-      return sightNow(plate, manual, captureMode);
+      return sightNow(plate, manual, captureMode, badge);
     };
-    const sightNow = (plate, manual = false, captureMode = 'multi') => p2.evaluate((plate, manual, captureMode) => {
+    const sightNow = (plate, manual = false, captureMode = 'multi', badge = undefined) => p2.evaluate((plate, manual, captureMode, badge) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');
-      g.fillStyle = '#556'; g.fillRect(0, 0, 1280, 720);
+      g.fillStyle = manual ? '#565' : '#556'; g.fillRect(0, 0, 1280, 720); // the shutter's is another photo
       g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
-      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1 });
-    }, plate, manual, captureMode);
+      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1, ...(badge ? { badge } : {}) });
+    }, plate, manual, captureMode, badge);
 
     const waitConfirm = (plate) => p2.waitForFunction((p) => window.__patrol.calls.some((c) => c.method === 'showConfirm' && c.options.plate === p), { timeout: 20000 }, plate);
     // PR #186 review: a shutter capture replaces the queue entry of a timing saved on a ±15 m fix. Its own
@@ -3360,6 +3366,159 @@ async function main() {
     await p2.waitForFunction(() => document.querySelector('h1')?.textContent.includes('XYZ789'), { timeout: 10000 });
     const after = await singleMakes(['TWB641', 'XYZ789']);
     if (after !== 'Toyota:officer,:unclear') throw new Error(`after the second plate was corrected the two records hold ${after}`);
+    // Owner 28/12/2026: the make shows for every car, also where nothing is saved until review.
+    // An earlier patrol's plate still to review would open over the new patrol.
+    const forgetReviews = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('kv', 'readwrite');
+        tx.objectStore('kv').delete(IDBKeyRange.bound('patrolReview:', 'patrolReview:\uffff'));
+        tx.oncomplete = () => { e.target.result.close(); res(); };
+      };
+    }));
+    const patrolOn = async (url, reads) => {
+      await forgetReviews();
+      await p2.evaluate((r) => { sessionStorage.clear(); for (const [k, v] of Object.entries(r)) sessionStorage.setItem(k, v); }, reads);
+      await p2.goto(url);
+      await p2.reload();
+      await p2.waitForSelector('[aria-label="Start walking patrol"]', { visible: true, timeout: 20000 });
+      await p2.click('[aria-label="Start walking patrol"]');
+      await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
+    };
+    const lineOf = (plate, text) => p2.waitForFunction((p, t) => window.__patrol.calls.some((c) => c.method === 'showMake' && c.options.plate === p && c.options.text === t), { timeout: 10000 }, plate, text)
+      .catch(async () => { throw new Error(`no "${plate} · ${text}" on the camera: ${JSON.stringify(await calls('showMake'))}`); });
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, {});
+    await sight('GRV271');
+    await lineOf('GRV271', 'Mazda (logo)');
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'GRV271', badge: 'MAZDA' }));
+    await p2.evaluate(() => sessionStorage.setItem('smokeLogo', 'fail'));
+    await sight('PLK640');
+    await waitCalls('readLogo', 2);
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'PLK640', badge: 'TOYOTA' }));
+    await lineOf('PLK640', 'Toyota (badge)');
+    // The patrol ends while the last car's logo is being read: the review uses that read.
+    await p2.evaluate(() => { sessionStorage.setItem('smokeLogo', 'Ford'); sessionStorage.setItem('smokeLogoMs', '5000'); });
+    await sight('WDN385');
+    await waitCalls('readLogo', 3);
+    if ((await calls('showMake')).length !== 2) throw new Error(`make lines with no list: ${JSON.stringify(await calls('showMake'))}`);
+    await p2.evaluate(() => window.__patrol.emit('finished', {}));
+    await waitPlate('GRV271');
+    await p2.click('[data-testid=dismiss]');
+    await waitPlate('PLK640');
+    await p2.click('[data-testid=dismiss]');
+    await waitPlate('WDN385');
+    await p2.waitForFunction(() => /Ford.*Read from the logo/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 });
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    if (await singleMakes(['WDN385']) !== 'Ford:logo') throw new Error(`the record with no list holds ${await singleMakes(['WDN385'])}`);
+    const again = (await calls('readLogo')).length;
+    if (again !== 4) throw new Error(`${again} logo reads: only the failed one is tried again`);
+    // Review of #202: a shutter capture takes the car's place while its logo is read, and its badge differs from that logo.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogoMs: '6000' });
+    await sight('JHX482');
+    await waitCalls('readLogo', 1);
+    await sleep(2000);
+    await sight('JHX482', undefined, true);
+    await sleep(500);
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'JHX482', badge: 'TOYOTA' }));
+    await lineOf('JHX482', 'Toyota (badge)');
+    await sleep(6000); // the first capture's logo read ends
+    const lines = (await calls('showMake')).map((c) => c.text).join();
+    if (lines !== 'Toyota (badge)') throw new Error(`badge and logo differ, but the camera showed: ${lines}`);
+    // Review of #202: the phone is hot, so the logo waits; the make in the photo's text does not.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogo: 'hot' });
+    await sight('FQH307');
+    await waitCalls('readLogo', 1);
+    await p2.evaluate(() => sessionStorage.setItem('smokeText', 'FORD'));
+    await p2.evaluate(() => window.__patrol.emit('finished', {}));
+    await waitPlate('FQH307');
+    await p2.waitForFunction(() => /Ford/.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 })
+      .catch(() => { throw new Error('on a hot phone the make from text waits for the logo'); });
+    // Review of #202: a shutter capture brings the badge itself.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogo: 'fail' });
+    await sight('DRV593');
+    await sleep(2000);
+    await sight('DRV593', undefined, true, 'multi', 'TOYOTA');
+    await lineOf('DRV593', 'Toyota (badge)');
+    // Review of #202: two photos of one car, Mazda then Ford. The saved make is the same whether the first
+    // one's logo read ends on patrol or during the review, reviewed or accepted without review.
+    for (const [plate, ms, url] of [['KNP518', '0', `${ORIGIN}/#/scan/platewatch:no-list`], ['WZF264', '6000', `${ORIGIN}/#/scan/platewatch:no-list`], ['BTR806', '6000', timedUrl.replace('#/list/', '#/scan/')]]) {
+      await patrolOn(url, { smokeLogoMs: ms });
+      await sight(plate, 8);
+      await waitCalls('readLogo', 1);
+      await p2.evaluate(() => { sessionStorage.setItem('smokeLogo', 'Ford'); sessionStorage.setItem('smokeLogoMs', '0'); });
+      await sleep(2000);
+      await sight(plate, 8, true);
+      await sleep(1000);
+      await p2.evaluate(() => window.__patrol.emit('finished', {}));
+      if (plate !== 'BTR806') {
+        await waitPlate(plate);
+        await p2.click('[data-testid=check]');
+        await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+      }
+      let makes = '';
+      for (let i = 0; i < 20 && !/[A-Z]/.test(makes); i++) { await sleep(500); makes = await singleMakes([plate]); }
+      if (makes !== 'Mazda:logo') throw new Error(`${plate}: two photos of one car saved as ${makes}`);
+    }
+    // Review of #202: the shutter capture that takes a saved car's place reads its plate one character differently. Its
+    // badge shows, a logo that differs from it does not, and neither goes on the wrong plate's record.
+    const timedScan = timedUrl.replace('#/list/', '#/scan/');
+    const makeOnceSaved = async (plate, want) => {
+      let makes = '';
+      for (let i = 0; i < 30 && makes !== want; i++) { await sleep(300); makes = await singleMakes([plate]); }
+      if (makes !== want) throw new Error(`${plate} saved as ${makes}, not ${want}`);
+    };
+    for (const [first, second, reads] of [['HBD526', 'HBD527', { smokeLogo: 'fail' }], ['NQW614', 'NQW615', { smokeLogoMs: '6000' }]]) {
+      await patrolOn(timedScan, reads);
+      await sight(first, 4);
+      await waitConfirm(first);
+      await waitCalls('readLogo', 1);
+      await sleep(2000);
+      await sight(second, 4, true, 'multi', 'TOYOTA');
+      await lineOf(second, 'Toyota (badge)');
+      await makeOnceSaved(first, reads.smokeLogo ? ':' : 'Mazda:logo');
+      await sleep(500);
+      const shown = (await calls('showMake')).map((c) => `${c.plate} ${c.text}`).join();
+      if (shown !== `${second} Toyota (badge)`) throw new Error(`a corrected plate's lines: ${shown}`);
+    }
+    // Review of #202: on a hot phone the logo of a saved car is read long after it passed: saved, not shown.
+    await patrolOn(timedScan, { smokeLogo: 'hot' });
+    await p2.evaluate(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 4000 : ms, ...a); });
+    await sight('DLR305', 4, false, 'single');
+    await waitCalls('readLogo', 1);
+    await sight('YFT938', 4);
+    await waitConfirm('YFT938');
+    await sleep(500);
+    await p2.evaluate(() => { sessionStorage.setItem('smokeLogo', 'Ford'); const now = Date.now.bind(Date); Date.now = () => now() + 30_000; });
+    await makeOnceSaved('YFT938', 'Ford:logo');
+    await sleep(500);
+    if ((await calls('showMake')).length) throw new Error(`a make read 30 s late was shown: ${JSON.stringify(await calls('showMake'))}`);
+    // Saved from the banner's answer while its logo is still being read.
+    await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
+    // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.
+    const makesLogged = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch-diagnostics').onsuccess = (e) => { e.target.result.transaction('events').objectStore('events').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.kind === 'make_shown' && x.plate === 'TGN508').length); };
+    }));
+    await sight('TGN508');
+    await waitCalls('showAlert', 1);
+    await waitCalls('showMake', 1);
+    await sleep(500);
+    if (await makesLogged() !== 0) throw new Error('a make hidden by an alert is logged as shown');
+    await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'dismiss_no_permit' }), (await calls('showAlert'))[0].id);
+    await waitCalls('closeAlert', 1);
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'TGN508', badge: 'MAZDA' }));
+    await waitCalls('showMake', 2);
+    await sleep(500);
+    if (await makesLogged() !== 1) throw new Error(`the make shown after the alert is logged ${await makesLogged()} times`);
+    await p2.evaluate(() => sessionStorage.setItem('smokeLogoMs', '3000'));
+    await sight('VSP914');
+    await waitCalls('showAlert', 2);
+    await waitCalls('readLogo', 2);
+    const zoneBanner = (await calls('showAlert'))[1];
+    await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'visitor_permit' }), zoneBanner.id);
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.some((x) => x.plate === 'VSP914' && x.vehicleRead?.make === 'Mazda' && x.vehicleRead.makeSource === 'logo')); };
+    }), { timeout: 15000, polling: 500 }).catch(async () => { throw new Error(`the record saved from the banner holds ${await singleMakes(['VSP914'])}`); });
+    await p2.evaluate(() => window.__patrol.emit('finished', {}));
     await p2.evaluate(() => sessionStorage.clear());
     await p2.evaluate((old) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
@@ -3369,7 +3528,7 @@ async function main() {
       };
     }), before);
     await p2.close();
-    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit recorded at the read and left out of the review; a confident timing accepted with no review screen, a plate read two ways kept; first sighting timed at the read; after the app is closed mid-review, that plate comes back for review on the next start');
+    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit recorded at the read and left out of the review; a confident timing accepted with no review screen, a plate read two ways kept; first sighting timed at the read; the make on the camera for every car, with or without a list; after the app is closed mid-review, that plate comes back for review on the next start');
   }
 
   {

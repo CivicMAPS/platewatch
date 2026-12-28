@@ -51,18 +51,30 @@ export function logoArea(frame: HTMLCanvasElement, plate: Box): string | null {
   return area && resizeCanvas(cropCanvas(frame, area), MAX_EDGE).toDataURL('image/jpeg', 0.92);
 }
 
-/** The line on the patrol camera once a make is on the record: "Mazda (logo)". */
+/** The line on the patrol camera once a car's make is read: "Mazda (logo)". */
 export const makeLine = (plate: string, make: string, source: string | undefined): { plate: string; text: string } => ({ plate, text: `${make} (${source === 'logo' ? 'logo' : 'badge'})` });
 
-/** The logo read made while the patrol is still running, for a record saved at the read. */
+/** The logo read made while the patrol is still running, for a car with or without a record yet. */
 export class LiveLogo {
   private make: string | null = null;
+  private ended = false;
+  private readonly waiting: ((make: string | null) => void)[] = [];
   /** The review, or the reads after the patrol, took this photo before its read ended: they fill the record. */
   handedOver = false;
   constructor(private readonly path: string) {}
 
   /** null: not read, so it is read again after the patrol. */
-  end(make: string | null): void { this.make = make; }
+  end(make: string | null): void {
+    this.make = make;
+    this.ended = true;
+    for (const then of this.waiting.splice(0)) then(make);
+  }
+  /** `then` when the read of the photo at `path` ends; false when it is not being read. */
+  whenRead(path: string, then: (make: string | null) => void): boolean {
+    if (this.ended || path !== this.path) return false;
+    this.waiting.push(then);
+    return true;
+  }
   handOver(): void { this.handedOver ||= this.make === null; }
   /** What the logo gave, '' for nothing; null when the photo at `path` still has to be read. */
   known(path: string): string | null { return this.make || (path === this.path ? this.make : null); }

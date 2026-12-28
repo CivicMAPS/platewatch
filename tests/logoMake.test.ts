@@ -217,6 +217,16 @@ describe('a make shown on patrol', () => {
     done.handOver();
     expect(done.handedOver).toBe(false);
   });
+  it('still running gives its answer to the review of the same photo, once', () => {
+    const live = new LiveLogo('/a.jpg');
+    const got: (string | null)[] = [];
+    expect(live.whenRead('/b.jpg', (m) => got.push(m))).toBe(false);
+    expect(live.whenRead('/a.jpg', (m) => got.push(m))).toBe(true);
+    live.end('Ford');
+    live.end('Mazda');
+    expect(got).toEqual(['Ford']);
+    expect(live.whenRead('/a.jpg', (m) => got.push(m))).toBe(false);
+  });
 });
 
 describe('text read after a make from the logo alone', () => {

@@ -455,8 +455,12 @@ export function scanView(params: Record<string, string>, app: App): View {
      * `byAddress`: recorded because the position matched the permit's registered address.
      */
     permit?: SavedFix & { scanId: string };
-    /** The logo read made on patrol for that record. */
+    /** A sighting saved from the banner's answer: the car has left the queue, its logo may still be read. */
+    keptScanId?: string;
+    /** The logo read made on patrol. */
     logo?: LiveLogo;
+    /** The make last shown on the camera for this car: not shown twice. */
+    makeShown?: string;
     /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
@@ -519,8 +523,9 @@ export function scanView(params: Record<string, string>, app: App): View {
    * A make read after its sighting was saved at the read: fill the blank on the saved record (and its
    * timing's sightings). Optional work: a record since issued, corrected or removed is left alone.
    */
+  const savedAtRead = (item: Queued) => item.rt?.auto?.scanId ?? item.rt?.permit?.scanId ?? item.rt?.keptScanId;
   const saveLateMake = async (item: Queued, make: string, source: 'badge' | 'photo' | 'logo') => {
-    const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
+    const scanId = savedAtRead(item);
     if (!scanId || !make) return;
     try {
       const saved = source === 'logo' ? await fillTimingMake(scanId, item.s.plate, make, 'logo') : await settleTimingMake(scanId, item.s.plate, make);
@@ -531,7 +536,47 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   /** One line on the camera, for a car of this patrol only (a hot phone can end an earlier one's read late). */
   const showMakeOnPatrol = (item: Queued, make: string, source?: 'logo') => {
-    if (nativeActive && queue.some((q) => q === item || (!!q.rt && q.rt === item.rt))) void patrol.showMake(makeLine(item.s.plate, make, source)).catch(() => undefined);
+    const car = queue.find((q) => q === item || (!!q.rt && (q.rt === item.rt || (!!q.rt.logo && q.rt.logo === item.rt?.logo))));
+    if (!nativeActive || !car || car.rt?.makeShown === make) return;
+    if (car.rt) car.rt.makeShown = make;
+    void logDiag('make_shown', { plate: car.s.plate, make, source: source ?? 'badge' });
+    void patrol.showMake(makeLine(car.s.plate, make, source)).catch(() => undefined);
+  };
+  /** A car with no record yet: what its badge and logo give so far, nothing when they differ. Saved at review. */
+  const showUnsavedMake = (item: Queued) => {
+    if (savedAtRead(item)) return;
+    const { make, makeSource } = combineMakes(makeFromText(item.badge ?? ''), item.rt?.logo?.known(item.s.path) ?? '');
+    if (make) showMakeOnPatrol(item, make, makeSource === 'logo' ? 'logo' : undefined);
+  };
+  /** A logo read this long after its car (a hot phone) is not shown: the officer has walked on. */
+  const MAKE_LINE_MS = 15_000;
+  /**
+   * Owner 28/12/2026: the make shows for every car read on patrol, also with no list or where nothing
+   * is saved until review. After the plate's own check and alert; nothing is saved here.
+   */
+  const readUnsavedMake = async (read: Queued) => {
+    // Another capture of the same car can have taken its place.
+    const item = queue.find((q) => q === read || (!!q.rt && q.rt === read.rt));
+    if (!nativeActive || !item?.rt || item.rt.logo || savedAtRead(item)) return;
+    const rt = item.rt;
+    showUnsavedMake(item);
+    if (!hasNativeOcr() || !settings().logoReader) return;
+    const live = rt.logo = new LiveLogo(item.s.path);
+    const drop = () => { live.end(null); if (rt.logo === live) delete rt.logo; };
+    let area: string | null = null;
+    try {
+      const response = await fetch(frameUrlFor(item.s));
+      if (response.ok) area = logoArea(await fileToCanvas(await response.blob()), item.s);
+    } catch { /* read at review */ }
+    if (!area) return drop();
+    const from = Date.now();
+    logoReads.add({ plate: item.s.plate, area, text: makeFromText(item.badge ?? ''), done: (_make, _source, logo) => {
+      live.end(logo);
+      if (!logo || live.handedOver) return;
+      if (!savedAtRead(item)) { if (Date.now() - from < MAKE_LINE_MS) showUnsavedMake(item); }
+      // Saved meanwhile, from the banner's answer. A badge read on patrol is on that record already.
+      else if (!makeFromText(item.badge ?? '')) void saveLateMake(item, logo, 'logo');
+    } });
   };
   /**
    * A record saved at the read: its make goes on the camera, and with the logo reader on its logo is
@@ -596,12 +641,16 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Not while the capture is still opening: it draws itself, and there may be no result to draw yet.
       if (!disposed && logoRead === mine && phase === 'confirm' && reviewing === item) app.update();
     };
-    if (known !== null) {
-      const both = combineMakes(text, known);
+    const withLogo = (logo: string) => {
+      const both = combineMakes(text, logo);
       return end(both.make, both.makeSource);
-    }
-    item.rt?.logo?.handOver();
-    logoReads.add({ plate: item.s.plate, area: area!, text, done: (make, source) => void end(make, source) });
+    };
+    if (known !== null) return withLogo(known);
+    const readNow = () => logoReads.add({ plate: item.s.plate, area: area!, text, done: (make, source) => void end(make, source) });
+    const live = item.rt?.logo;
+    live?.handOver();
+    // Still being read since the patrol: its answer is used, not a second read.
+    if (!live?.whenRead(item.s.path, (logo) => { if (logo === null) readNow(); else void withLogo(logo); })) readNow();
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: MakeSource } => {
@@ -662,6 +711,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!kept.badge && dropped.badge) {
       kept.badge = dropped.badge;
       void saveLateMake(kept, makeFromText(dropped.badge), 'badge');
+      showUnsavedMake(kept);
     }
     mergeReadState(kept.s, dropped.s);
     const latest = (dropped.lastAt ?? dropped.s.at) >= (kept.lastAt ?? kept.s.at);
@@ -728,6 +778,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       void retirePermitAtRead(dropped.s.plate, d).catch(() => { /* durable entry remains for review */ });
     }
     if (d.auto && d.auto.scanId !== kept.rt.auto?.scanId) void voidAutoTiming(d.auto, 'merged');
+    // No record on either: what the other photo's logo gave is this car's too, and was shown already.
+    if (!kept.rt.auto && !kept.rt.permit) kept.rt.logo ??= d.logo;
+    kept.rt.makeShown ??= d.makeShown;
   };
 
   /** Report the exact hot-list hits of a capture (pop-up state, supervisor and dispatch, watchdog). */
@@ -753,6 +806,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       .then(() => checkAtRead(item))
       .catch((e: unknown) => void logDiag('rt_error', { plate: key, error: (e as Error).message }));
     rtChains.set(key, run);
+    void run.then(() => readUnsavedMake(item));
   };
 
   /** Q3: the payment lookup at the read, at most PAYMENT_WAIT_MS. */
@@ -956,6 +1010,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     };
     const scan = as === 'red_sign' ? seen : permitZoneDismissal({ scan: seen, reason: 'visitor_permit', at: Date.now(), officerNumber: officerNumber(settings().officerNumber) });
     await saveScan(scan);
+    const rt = item.rt ??= {};
+    rt.keptScanId = scan.id;
+    if (!read?.make) void saveLateMake(item, rt.logo?.known(item.s.path) ?? '', 'logo');
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
     const i = queue.indexOf(item);
     if (i >= 0) queue.splice(i, 1);
@@ -1353,6 +1410,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (item && !item.badge) {
           item.badge = b.badge;
           void saveLateMake(item, makeFromText(b.badge), 'badge');
+          showUnsavedMake(item);
         }
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));

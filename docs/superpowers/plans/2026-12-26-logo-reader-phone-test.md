@@ -19,6 +19,8 @@
 - **The officer never waits.** A read that ends after the save fills a blank make. Until it ends the record has no make, not even one from text in review, so the result does not depend on how fast the officer confirms.
 - **`makeSource: 'logo'`** is stored only when the logo alone gave the make. Otherwise the make came from text or, by `vehicleSource`, the officer.
 - **A badge read on patrol is already on the record** when its photo is read, and rule 5 keeps it. The logo is still read, for the log, so the two can be compared.
+- **Read while still on patrol** (owner, 28 December 2026). A plate saved at the read, a new timing or a recorded permit, has its logo read straight after, on the reader's background thread. The camera then shows one line, "ABC123 · Mazda (logo)", for 4 seconds; the next replaces it, and an alert hides it. Words elsewhere in the photo are still read after the patrol: if they name another make, the make is cleared (rule 5). Before this, every logo was read after the patrol.
+- **Shown at review and on the record**, with where it came from. The officer can edit it on the record (`makeSource: 'officer'`), and later reads leave it alone.
 - **Patrol captures only.** Typed plates and the browser are unchanged.
 
 ## Tasks
@@ -51,11 +53,11 @@ Same phone, same street, same time of day, one straight after the other, once th
 
 1. Settings → Diagnostics: clear diagnostics, leave "Read make from logo (test)" off. Walk for 30 minutes, passing at least 30 cars. Export diagnostics.
 2. Clear diagnostics, switch it on, walk the same way for 30 minutes. Export diagnostics.
-3. Send both exports. For the second, set the right make on each record, or list the real makes.
+3. Send both exports. For the second, open each record and correct a wrong or blank make with Edit make; save a right one too, so it counts as checked. Each save is in the export (`make_set`).
 
 | Compared | From the log |
 | --- | --- |
-| Right when filled, and how often blank, for each make | `logo_read` against the makes confirmed |
+| Right when filled, and how often blank, for each make | `logo_read` against `make_set` |
 | Plate check time, 95th percentile | `rt_check` in both |
 | Heat | `stats` in both |
 | Time for each logo | `logo_read.durationMs` |

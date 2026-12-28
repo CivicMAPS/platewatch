@@ -177,6 +177,9 @@ public class PatrolCamera extends Plugin {
     /** Kerb-sign red (--pw-sign-red), never the Code 1 red. */
     private static final int SIGN_RED = 0xFFBA2A26;
     private TextView signStrip;
+    /** The make now on a car's record, one at a time (owner 28/12/2026). */
+    private TextView makeStrip;
+    private final Runnable makeTimeout = this::hideMake;
     private ToneGenerator alarmTone;
     private volatile boolean panelHidden;
     private Runnable confirmTimeout;
@@ -558,7 +561,7 @@ public class PatrolCamera extends Plugin {
         if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
         stopAlarm();
         if(confirmTimeout!=null){later.removeCallbacks(confirmTimeout);confirmTimeout=null;}
-        alertCard=null;confirmCard=null;signStrip=null;shutterButton=null;panelHidden=false;
+        alertCard=null;confirmCard=null;signStrip=null;hideMake();makeStrip=null;shutterButton=null;panelHidden=false;
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         unwatchThermal();
@@ -672,10 +675,18 @@ public class PatrolCamera extends Plugin {
         signStrip.setBackgroundColor(SIGN_RED);
         signStrip.setPadding((int)dp(14),(int)dp(8),(int)dp(14),(int)dp(8));
         signStrip.setVisibility(View.GONE);
+        makeStrip = new TextView(ctx);
+        makeStrip.setTextColor(Color.WHITE);
+        makeStrip.setTextSize(17);
+        makeStrip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        makeStrip.setBackgroundColor(0xE61F2937);
+        makeStrip.setPadding((int)dp(14),(int)dp(8),(int)dp(14),(int)dp(8));
+        makeStrip.setVisibility(View.GONE);
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(LinearLayout.VERTICAL);
         top.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
         top.addView(signStrip,new LinearLayout.LayoutParams(-1,-2));
+        top.addView(makeStrip,new LinearLayout.LayoutParams(-1,-2));
         panel.addView(top,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
 
         // Bottom controls: optional zoom slider, then zoom | shutter | capture mode.
@@ -1704,6 +1715,7 @@ public class PatrolCamera extends Plugin {
             if (panel==null || controls==null) { call.reject("Patrol not active"); return; }
             removeAlertCard();
             removeConfirmCard();
+            hideMake();
             String id = call.getString("id","");
             boolean hot = "hot".equals(call.getString("tone","alert"));
             LinearLayout card = new LinearLayout(getContext());
@@ -1849,6 +1861,26 @@ public class PatrolCamera extends Plugin {
             later.postDelayed(confirmTimeout, 1800);
             call.resolve();
         });
+    }
+
+    /** The make now on a car's record: one line under the top bar, replacing the last, never over an alert. */
+    @PluginMethod public void showMake(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (makeStrip!=null && alertCard==null && !panelHidden) {
+                String line = call.getString("plate","")+" · "+call.getString("text","");
+                makeStrip.setText(line);
+                makeStrip.setVisibility(View.VISIBLE);
+                makeStrip.announceForAccessibility(line);
+                later.removeCallbacks(makeTimeout);
+                later.postDelayed(makeTimeout,4000);
+            }
+            call.resolve();
+        });
+    }
+
+    private void hideMake() {
+        later.removeCallbacks(makeTimeout);
+        if (makeStrip!=null) makeStrip.setVisibility(View.GONE);
     }
 
     /** A result screen opens over the patrol: the camera stays bound (quick return) and stops reading. */

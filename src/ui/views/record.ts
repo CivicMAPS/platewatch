@@ -1,13 +1,13 @@
 import { isNoList, NO_LIST } from '../../lib/noList';
 import { comparePlates, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
-import { recordVehicle, sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
+import { makeSourceLabel, recordVehicle, sightingVehicle, stateSourceLabel } from '../../lib/vehicleRead';
 import { getAllowLists,getHotLists,getObservations,getSharedHotLists } from '../../lib/db';
 import { isSharedHotList } from '../../lib/sharedHotLists';
 import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, updateTimingSightings } from '../../lib/db';
+import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
@@ -37,7 +37,8 @@ import { evidenceViewer } from '../evidenceViewer';
 import { scanLocationMap } from '../scanLocationMap';
 import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { handoffVehicleFrom, plateReentry, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
+import { comboField } from '../comboField';
+import { canonicalOption, handoffVehicleFrom, plateReentry, VEHICLE_MAKES, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { permitToSave, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -266,6 +267,29 @@ export function recordView(params: Record<string, string>, app: App): View {
     </form>`;
   };
 
+  /** The make on the sighting and where it came from, with an edit (owner 28/12/2026). An issued notice shows its own. */
+  const makeCard = (s: ScanRecord, first: ScanRecord): TemplateResult => {
+    const from = first.id === s.id ? undefined : first;
+    const make = sightingVehicle(s, from).make ?? '';
+    if (makeDraft === null)
+      return html`<section class="card mt-3 flex items-center justify-between gap-3" data-testid="record-make">
+        <div class="min-w-0">
+          <p class="field-label">Make</p>
+          <p class="text-lg font-semibold" data-testid="record-make-value">${make || '—'}</p>
+          <p class="text-xs text-neutral-600" data-testid="record-make-source">${makeSourceLabel(s, from)}</p>
+        </div>
+        <button type="button" class="btn-secondary" data-testid="record-make-edit" @click=${() => { makeDraft = make; app.update(); }}>${icon('edit')} Edit make</button>
+      </section>`;
+    return html`<form class="card mt-3" data-testid="record-make-form" @submit=${(event: Event) => { event.preventDefault(); void saveMake(make, makeSourceLabel(s, from)); }}>
+      ${comboField({ id: 'record-make-input', label: 'Make', value: makeDraft, options: VEHICLE_MAKES, placeholder: 'e.g. Toyota', onChange: (v) => { makeDraft = v; app.update(); } })}
+      <p class="mt-1 text-xs text-neutral-600">Applies to every sighting of this vehicle in this timing. Issued evidence is not changed.</p>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        <button type="button" class="btn-secondary" @click=${() => { makeDraft = null; app.update(); }}>Cancel</button>
+        <button type="submit" class="btn-primary" data-testid="record-make-save">${icon('check')} Save make</button>
+      </div>
+    </form>`;
+  };
+
   const lifecycleActions = (s: ScanRecord): TemplateResult | typeof nothing => {
     const i = s.infringement;
     if (!i || i.status !== 'issued' || i.paidAt || !hasBundle || !isConfigured()) return nothing;
@@ -337,13 +361,29 @@ export function recordView(params: Record<string, string>, app: App): View {
   const saveState = async () => {
     const state = stateDraft;
     if (!scan || !state || !(PLATE_STATE_CODES as readonly string[]).includes(state)) return;
-    const plate = scan.plate;
+    const { plate, observationId } = scan;
     try {
       // One vehicle: every sighting in the timing takes the officer's state, except issued evidence,
       // in one transaction.
-      const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) })));
+      const changed = await serialPayment(() => setTimingState(id, plate, state, observationId ?? null));
       stateDraft = null;
       app.toast(`State set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
+    } catch (error) {
+      app.toast(`Not saved: ${(error as Error).message}`, 'error');
+    }
+    await load();
+  };
+  /** The make being corrected on the record; '' clears it. */
+  let makeDraft: string | null = null;
+  const saveMake = async (was: string, wasFrom: string) => {
+    if (!scan || makeDraft === null) return;
+    const make = canonicalOption(VEHICLE_MAKES, makeDraft.trim());
+    const { plate, observationId } = scan;
+    try {
+      const changed = await serialPayment(() => setTimingMake(id, plate, make, observationId ?? null));
+      void logDiag('make_set', { plate, scanId: id, from: was, source: wasFrom, to: make });
+      makeDraft = null;
+      app.toast(`${make ? `Make set to ${make}` : 'Make cleared'}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
     } catch (error) {
       app.toast(`Not saved: ${(error as Error).message}`, 'error');
     }
@@ -366,6 +406,8 @@ export function recordView(params: Record<string, string>, app: App): View {
       getOutbox(),
     ]);
     if (disposed || version !== loadVersion) return;
+    // A corrected plate can join another car's timing: a make or state being typed was not for that one (review of #201).
+    if (scan && (scan.plate !== s.plate || (scan.observationId ?? null) !== (s.observationId ?? null))) makeDraft = stateDraft = null;
     scan = s;
     list = currentList;
     observation = timing;
@@ -793,6 +835,7 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
           ${s.infringement ? infringementRecord(s, html`${serviceBlock(s)}${lifecycleActions(s)}`) : nothing}
           ${stateCard(s, first, locked)}
+          ${locked ? nothing : makeCard(s, first)}
           ${permitZoneNote(s)}
           ${!locked && canAddPermit(s)
             ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="record-add-permit" @click=${() => openPermitForm()}>${icon('plus')} Add permit</button>`

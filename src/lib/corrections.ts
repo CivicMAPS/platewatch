@@ -5,6 +5,7 @@ import { timingPaymentFromScans } from './paymentLookup';
 import { timingWindowEnd } from './time';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import { expiredPermitOf } from './history';
+import { movedVehicle, withoutSighting } from './vehicleRead';
 import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord, Weekday } from './types';
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
@@ -85,7 +86,11 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   }
   const amendedAt = Date.now();
   const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];
-  const amended: ScanRecord = {...s, plate,key:plateKey(plate),corrected:true,revisions,
+  // Another timing's sighting, or none's: the vehicle details shared with the old one stay behind (review of #201).
+  const moved = !previous || target?.id !== previous.id;
+  const joins = target && target.firstScanId !== id ? await scans.get(target.firstScanId) : undefined;
+  const vehicle = moved ? movedVehicle(s, previous?.firstScanId, joins && joins.meta.capturedAt <= at ? joins : undefined) : s;
+  const amended: ScanRecord = {...vehicle, plate,key:plateKey(plate),corrected:true,revisions,
     plateCorrections: [...(s.plateCorrections ?? []), { from: s.plate, to: plate, at: amendedAt }],
     payment: payment?.check, paymentLookup: payment?.lookup, paymentAlt: undefined, paymentConflict: undefined, paymentAlertDismissedAt: undefined,
     observationId:target?.id ?? null,
@@ -117,8 +122,9 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     for (const row of rows) {
       const outcome = row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
       if (outcome === 'overstay') updated.overstayFlaggedAt ??= row.meta.capturedAt;
-      if (row.outcome !== outcome) {
-        await scans.put({...row,outcome});
+      const own = moved && group === previous && !(row.infringement && row.infringement.status !== 'cancelled') ? withoutSighting(row, id, previous.firstScanId) : row;
+      if (row.outcome !== outcome || own !== row) {
+        await scans.put({...own,outcome});
         await queue(outbox, 'scan', row.id);
       }
     }

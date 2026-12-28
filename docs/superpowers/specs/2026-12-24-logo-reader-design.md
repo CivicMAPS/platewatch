@@ -17,7 +17,7 @@ The owner: logo recognition is a must. Most vehicles carry an emblem in the cent
 1. The logo reader runs on the phone. No photo is sent anywhere to be read, and it works without signal.
 2. Plate reading, timing and alerts come first. Logos are read from the saved photo, one at a time, and wait while the phone is hot.
 3. It looks only in the area centred above this plate, so the next car's emblem is not used.
-4. Text and logo agree, or only one gives a make: fill it. They disagree: leave it blank.
+4. Text and logo agree, or only one gives a make: fill it. They disagree: leave it blank, noted on the record (`unclear`) so no later read fills it; only the officer can. It is noted on the sighting whose photo showed it and on those that inherit from it, never on an earlier one. What a timing shares keeps the sighting it came from (`vehicleFrom`), so a corrected plate takes only its own make, colour and state along.
 5. It never replaces a make already there or one the officer set, and never touches an issued record.
 6. It never affects the plate, permits, timing or whether an offence is raised.
 
@@ -33,7 +33,7 @@ The owner: logo recognition is a must. Most vehicles carry an emblem in the cent
 
 - **Search area.** Starting values: one and a half plate widths wide, centred on the plate, reaching two and a half plate widths above it. The trial sets the final values.
 - **Model.** A small detector that finds the emblem in that area and names its make, or reports none. It runs with Google's LiteRT, which supports the app's minimum Android version (API 24). Only model code and starting weights whose licences allow commercial use are used.
-- **Where it fits.** After the badge text read, for reviewed captures and for reads accepted without review. The browser version keeps text only.
+- **Where it fits.** During the patrol for a plate saved at the read, and otherwise after the badge text read, for reviewed captures and for reads accepted without review. The browser version keeps text only.
 - **Log.** Make, confidence, time taken, and the reason when blank. Never the image.
 
 ## Example photos

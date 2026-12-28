@@ -818,15 +818,20 @@ export interface ScanRecord {
    * Make (from badge or model text), paint colour and state of registration (from the state
    * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; makeSource?: 'logo'; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
+  vehicleRead?: { make?: string; makeSource?: 'logo' | 'officer' | 'unclear'; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
   /**
    * Field test 2026-12-08 item 3: where `vehicleRead`'s make and colour came from. `inherited`: a
    * re-sighting takes them from the first sighting; `officer`: set or confirmed in the pickers.
    * Absent: the automatic read (a first sighting, or a record saved before 1.3.0).
    */
   vehicleSource?: 'inherited' | 'officer';
-  /** 8 Dec item 3: the automatic make and colour read of a re-sighting, kept for audit only (never shown as its value). */
-  autoVehicleRead?: { make?: string; colour?: string };
+  /**
+   * The parts of `vehicleRead` that came from another sighting of the timing, with that sighting's ID
+   * (both, for one confirmed on a comparison of two); a part not named is this record's own. A plate correction takes back what crossed over (review of #201).
+   */
+  vehicleFrom?: { make?: string[]; colour?: string[]; state?: string[] };
+  /** 8 Dec item 3: what this record had of its own where `vehicleRead` holds another sighting's. Never shown as its value; a plate correction goes back to it. */
+  autoVehicleRead?: ScanRecord['vehicleRead'];
   /** Patrol capture with other readings: the readings offered and the one the officer kept (field test item 8). */
   variantCheck?: { shown: string[]; kept: string; choice: 'primary' | 'variant' | 'typed' };
   /** Tesseract mean confidence 0–100 (null for ML Kit and patrol readings, and manual entry). */

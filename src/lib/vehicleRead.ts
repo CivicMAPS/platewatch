@@ -260,6 +260,11 @@ export function makeForPlate(make: string, readPlate: string, plate: string): st
   return !a || a === b || isPlateVariant(a, b) || isSameCarPlate(a, b) ? make : '';
 }
 
+/** `makeForPlate` with where the make came from: why there is none goes with the car too. */
+export function readForPlate(read: { make: string; source?: MakeSource }, readPlate: string, plate: string): { make: string; source?: MakeSource } {
+  return makeForPlate('same car', readPlate, plate) ? read : { make: '' };
+}
+
 /** makeNearPlate with the reason. */
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
@@ -292,22 +297,54 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
  */
 export type StateSource = 'ocr' | 'inferred' | 'officer';
 
-/** `makeSource`: only when the logo alone gave the make; otherwise it came from badge text or, by `vehicleSource`, the officer. */
-export type VehicleRead = { make?: string; makeSource?: 'logo'; colour?: string; registrationState?: string; stateSource?: StateSource };
+/**
+ * `logo`: the logo alone gave the make. `officer`: set on the saved record. `unclear`: badge text and
+ * logo differ, so there is no make until the officer sets one. Absent: badge text or, by `vehicleSource`, the officer.
+ */
+export type MakeSource = 'logo' | 'officer' | 'unclear';
+export type VehicleRead = { make?: string; makeSource?: MakeSource; colour?: string; registrationState?: string; stateSource?: StateSource };
 
-/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
-export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: 'logo'): VehicleRead | undefined {
-  const out = { ...(make ? { make, ...(makeSource ? { makeSource } : {}) } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
+/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out, but not why there is no make). */
+export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: MakeSource): VehicleRead | undefined {
+  const out = { ...(make ? { make } : {}), ...(makeSource && (make || makeSource !== 'logo') ? { makeSource } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
 /**
  * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
- * only: never over a make already there, nor on a sighting whose vehicle the officer set.
+ * only: never over a make already there, nor on a sighting whose vehicle the officer set, nor where
+ * badge text and logo differed: that is itself noted where there is no make ('' with `unclear`).
  */
-export function withReadMake<T extends { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' }>(scan: T, make: string, makeSource?: 'logo'): T {
-  if (!make || scan.vehicleRead?.make || scan.vehicleSource === 'officer') return scan;
-  return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
+export function withReadMake<T extends Sighted>(scan: T, make: string, makeSource?: MakeSource): T {
+  if (!make && makeSource !== 'unclear') return scan;
+  if (scan.vehicleRead?.make || officerMake(scan) || scan.vehicleRead?.makeSource === 'unclear') return scan;
+  return { ...scan, vehicleRead: { ...scan.vehicleRead, ...(make ? { make } : {}), ...(makeSource ? { makeSource } : {}) } };
+}
+
+export type Sighted = { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' };
+export type VehicleFrom = { make?: string[]; colour?: string[]; state?: string[] };
+/** A saved sighting, with where each part of its vehicle came from. */
+export type Shared = Sighted & { id: string; vehicleFrom?: VehicleFrom; autoVehicleRead?: VehicleRead };
+/** The officer chose this make, or that there is none. */
+const officerMake = (scan: Sighted) => scan.vehicleSource === 'officer' || scan.vehicleRead?.makeSource === 'officer';
+
+/**
+ * A record once badge text has been read as well: `make` is what text and logo together give, '' when
+ * they disagree. It replaces a make from the logo alone; otherwise as `withReadMake`. A disagreement
+ * is noted (`unclear`), so a later read, also after a restart, does not bring a rejected make back.
+ */
+export function withSettledMake<T extends Sighted>(scan: T, make: string): T {
+  const source = scan.vehicleRead?.makeSource;
+  if (officerMake(scan) || source === 'unclear') return scan;
+  if (source !== 'logo' && (make || scan.vehicleRead?.make)) return withReadMake(scan, make);
+  const { make: _logo, makeSource: _source, ...rest } = scan.vehicleRead ?? {};
+  return { ...scan, vehicleRead: { ...rest, ...(make ? { make } : { makeSource: 'unclear' }) } };
+}
+
+/** The officer's make on a saved sighting; '' for none. The colour and state stay as they are. */
+export function withOfficerMake(read: VehicleRead | undefined, make: string): VehicleRead {
+  const { make: _old, ...rest } = read ?? {};
+  return { ...rest, ...(make ? { make } : {}), makeSource: 'officer' };
 }
 
 /**
@@ -341,12 +378,14 @@ export function mergeReads(earlier: VehicleRead | undefined, later: VehicleRead 
  * sighting (5 of 9 automatic colours changed between passes; make was blank on 6 of 9). The
  * automatic read of the re-sighting never overwrites them, and only ever pre-fills a first
  * sighting. The state is merged as before (a state read on the plate beats an inferred one).
+ * Badge text and logo that differ on this photo are noted when there is no make to take.
  */
 export function inheritVehicle(first: VehicleRead | undefined, auto: VehicleRead | undefined): VehicleRead | undefined {
   const merged = mergeReads(first, auto);
   delete merged.make;
   delete merged.colour;
-  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource, first?.makeSource);
+  const source = first?.makeSource ?? (!first?.make && auto?.makeSource === 'unclear' ? 'unclear' : undefined);
+  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource, source);
 }
 
 /**
@@ -359,8 +398,21 @@ export function sightingVehicle(
   first?: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' },
 ): VehicleRead {
   const state = mergeReads(first?.vehicleRead, scan.vehicleRead);
-  const own = scan.vehicleSource || !first ? scan.vehicleRead : first.vehicleRead;
-  return { ...state, make: own?.make ?? '', colour: own?.colour ?? '' };
+  const own = ownVehicle(scan, first).vehicleRead;
+  delete state.makeSource;
+  return { ...state, make: own?.make ?? '', ...(own?.makeSource ? { makeSource: own.makeSource } : {}), colour: own?.colour ?? '' };
+}
+
+/** The sighting whose make and colour are shown for `scan`. */
+const ownVehicle = (scan: Sighted, first?: Sighted): Sighted => (scan.vehicleSource || !first ? scan : first);
+
+/** Where the make shown for a sighting came from. */
+export function makeSourceLabel(scan: Sighted, first?: Sighted): string {
+  const own = ownVehicle(scan, first);
+  if (officerMake(own)) return 'Set by officer';
+  if (own.vehicleRead?.makeSource === 'unclear') return 'Badge and logo differ';
+  if (!own.vehicleRead?.make) return 'Not read';
+  return own.vehicleRead.makeSource === 'logo' ? 'Read from the logo' : 'Read from the badge';
 }
 
 /**
@@ -395,4 +447,129 @@ export function stateSourceLabel(read: VehicleRead): string {
  */
 export function withOfficerState(read: VehicleRead | undefined, state: string): VehicleRead {
   return { ...read, registrationState: state, stateSource: 'officer' };
+}
+
+/* A make, colour or state is shared across a timing. Each keeps the sighting it came from, so that
+ * a sighting found to be another car takes only its own along (review of PR #201). */
+
+const FIELDS = { make: ['make', 'makeSource'], colour: ['colour'], state: ['registrationState', 'stateSource'] } as const;
+type Part = keyof typeof FIELDS;
+const PARTS = Object.keys(FIELDS) as Part[];
+const only = (read: VehicleRead | undefined, part: Part): VehicleRead =>
+  Object.fromEntries(FIELDS[part].flatMap((f) => (read?.[f] ? [[f, read[f]]] : [])));
+const without = (read: VehicleRead | undefined, part: Part): VehicleRead => {
+  const out: VehicleRead = { ...read };
+  for (const f of FIELDS[part]) delete out[f];
+  return out;
+};
+const filled = (read: VehicleRead) => Object.keys(read).length > 0;
+
+/**
+ * A record saved before origins were kept, with them: make and colour inherited, or confirmed on two
+ * sightings together, are those of the timing's first sighting. Always its ID: a stand-in, once saved,
+ * would match no sighting later (Codex P2 on PR #201).
+ */
+export const withOrigins = <T extends Shared>(scan: T, firstId: string | undefined): T =>
+  scan.vehicleFrom || !scan.vehicleSource || !firstId ? scan : { ...scan, vehicleFrom: { make: [firstId], colour: [firstId] } };
+
+/** `next`, which is `row` with one part set from the sighting `from` (or two confirmed together): that is noted, and the row's own is kept underneath. */
+export function sharedFrom<T extends Shared>(row: T, next: T, part: Part, from: string | string[]): T {
+  if (next === row) return row;
+  const origins = { ...row.vehicleFrom }, own = only(row.vehicleRead, part);
+  const keep = from !== row.id && !origins[part] && filled(own);
+  // A blank too: the officer can leave the colour out of what both share.
+  if (from !== row.id) origins[part] = [from].flat();
+  else delete origins[part];
+  return { ...next, vehicleFrom: origins, ...(keep ? { autoVehicleRead: { ...without(row.autoVehicleRead, part), ...own } } : {}) };
+}
+
+/** `scan`, given the make of the saved record `now` (withStoredMake in db.ts): where that came from goes with it. */
+export function withMakeOrigin<T extends Shared>(scan: T, now: Shared): T {
+  if (!now.vehicleFrom) return scan;
+  const origins = { ...(scan.vehicleFrom ?? now.vehicleFrom) };
+  if (now.vehicleFrom.make) origins.make = now.vehicleFrom.make;
+  else delete origins.make;
+  const own = only(now.autoVehicleRead, 'make');
+  return { ...scan, vehicleFrom: origins, ...(filled(own) ? { autoVehicleRead: { ...scan.autoVehicleRead, ...own } } : {}) };
+}
+
+/** The vehicle of a re-sighting that read `own` from its photo: as `inheritVehicle`, with what came from `first`. */
+export function inheritFrom(first: Shared | undefined, own: VehicleRead | undefined): Pick<Shared, 'vehicleRead' | 'vehicleFrom' | 'autoVehicleRead'> & { vehicleSource: 'inherited' } {
+  const read = inheritVehicle(first?.vehicleRead, own), origins: VehicleFrom = {};
+  for (const part of first ? PARTS : []) {
+    const has = only(read, part);
+    // Make and colour are the first's wherever it has them; a state may be read alike on both.
+    const theirs = part === 'state' ? JSON.stringify(has) !== JSON.stringify(only(own, part)) : filled(only(first!.vehicleRead, part));
+    if (filled(has) && theirs) origins[part] = withOrigins(first!, first!.id).vehicleFrom?.[part] ?? [first!.id];
+  }
+  return { ...(read ? { vehicleRead: read } : {}), vehicleSource: 'inherited', vehicleFrom: origins, ...(own && filled(own) ? { autoVehicleRead: own } : {}) };
+}
+
+/** What is left of a sighting's vehicle without the parts `gone` says came from elsewhere: its own read of those. */
+function ownRead(scan: Shared, gone: (from: string[]) => boolean, firstId?: string, parts = PARTS): { read: VehicleRead; origins: VehicleFrom; changed: boolean } {
+  const origins = { ...withOrigins(scan, firstId).vehicleFrom };
+  let read: VehicleRead = { ...scan.vehicleRead }, changed = false;
+  for (const part of parts) {
+    if (!origins[part] || !gone(origins[part]!)) continue;
+    read = { ...without(read, part), ...only(scan.autoVehicleRead, part) };
+    delete origins[part];
+    changed = true;
+  }
+  return { read, origins, changed };
+}
+
+/**
+ * A sighting whose corrected plate takes it out of its timing (first sighting `firstId`): only its own
+ * make, colour and state go along, then those of the timing it joins, by that timing's earlier `first`
+ * sighting. A make the officer set on this record itself stays.
+ */
+export function movedVehicle<T extends Shared>(scan: T, firstId: string | undefined, first?: Shared): T {
+  const { vehicleRead: _read, vehicleSource: _source, vehicleFrom: _from, autoVehicleRead: _auto, ...rest } = scan;
+  const { read } = ownRead(scan, () => true, firstId);
+  // Blank only because it followed a blank first sighting: this photo's own read.
+  for (const part of PARTS) if (!filled(only(read, part))) Object.assign(read, only(scan.autoVehicleRead, part));
+  const own = filled(read) ? read : undefined;
+  if (!first) return { ...rest, ...(own ? { vehicleRead: own } : {}) } as T;
+  const joined = inheritFrom(first, own);
+  if (own?.makeSource === 'officer') {
+    joined.vehicleRead = { ...without(joined.vehicleRead, 'make'), ...only(own, 'make') };
+    delete joined.vehicleFrom!.make;
+  }
+  return { ...rest, ...joined } as T;
+}
+
+/** A sighting that stays when `leftId` turns out to be another car: without what came from there. */
+export function withoutSighting<T extends Shared>(row: T, leftId: string, firstId?: string, parts?: Part[]): T {
+  const { read, origins, changed } = ownRead(row, (from) => from.includes(leftId), firstId, parts);
+  if (!changed) return row;
+  const next: T = { ...row, vehicleRead: read, vehicleFrom: origins };
+  // Without the make the officer confirmed, what is left is a read again.
+  if (row.vehicleSource === 'officer' && read.makeSource !== 'officer') {
+    if (row.id === firstId) delete next.vehicleSource;
+    else next.vehicleSource = 'inherited';
+  }
+  return next;
+}
+
+/**
+ * Badge text and logo differ on the photo of `source`: noted on that sighting and on those that inherit
+ * from it, never on an earlier one, whose photo showed nothing of the kind. A make its logo gave to
+ * others is taken back; one that another photo gave stays on them.
+ */
+export function withDisagreement<T extends Shared>(row: T, source: T): T {
+  const later = source.vehicleSource === 'inherited';
+  if (row.id === source.id) return later && row.vehicleRead?.make && row.vehicleFrom?.make ? row : sharedFrom(row, withSettledMake(row, ''), 'make', source.id);
+  const others = !!row.vehicleRead?.make && !row.vehicleFrom?.make?.includes(source.id);
+  if (!later && row.vehicleSource === 'inherited') return others ? row : sharedFrom(row, withSettledMake(row, ''), 'make', source.id);
+  return row.vehicleRead?.makeSource === 'logo' ? withoutSighting(row, source.id, undefined, ['make']) : row;
+}
+
+/**
+ * The officer's make and colour, confirmed on a comparison with the sighting `other` (`firstId`: the
+ * timing's first): of both together, so neither keeps them if one is another car.
+ */
+export function confirmedVehicle<T extends Shared>(scan: T, make: string, colour: string, other: string, firstId: string): T {
+  const row = withOrigins(scan, firstId);
+  const made = sharedFrom(row, { ...row, vehicleRead: withOfficerMake(row.vehicleRead, make), vehicleSource: 'officer' }, 'make', [scan.id, other]);
+  return sharedFrom(made, { ...made, vehicleRead: { ...without(made.vehicleRead, 'colour'), ...(colour ? { colour } : {}) } }, 'colour', [scan.id, other]);
 }

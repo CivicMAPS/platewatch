@@ -1,0 +1,191 @@
+/** Review of PR #201: a make, colour or state shared across a timing keeps the sighting it came from. */
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { closeDb, fillTimingMake, getScan, putList, saveScan, setTimingMake, setTimingState, settleTimingMake } from '../src/lib/db';
+import { correctRecord } from '../src/lib/corrections';
+import { newObservation } from '../src/lib/engine';
+import { confirmedMakes } from '../src/lib/logoPhotos';
+import type { Observation, ScanRecord, TimedList } from '../src/lib/types';
+import { confirmedVehicle, inheritFrom, makeSourceLabel, type VehicleRead } from '../src/lib/vehicleRead';
+import { at, r2P, timed } from './fixtures';
+
+const T = at(2026, 11, 16, 10), MIN = 60_000;
+let n = 0, list: TimedList, obs: Observation;
+const row = (id: string, minutes: number, vehicleRead?: VehicleRead, plate = 'QVN358', timing = obs.id) => ({
+  id, listId: list.id, observationId: timing, plate, key: plate, outcome: 'recorded', createdAt: T + minutes * MIN, corrected: false,
+  ocrText: plate, meta: { capturedAt: T + minutes * MIN, restriction: r2P() }, image: new Blob(), thumb: new Blob(), sha256: 'x', ...(vehicleRead ? { vehicleRead } : {}),
+}) as unknown as ScanRecord;
+const timing = (id: string, plate: string, scanId: string, minutes = 0) =>
+  newObservation({ id, list, plate, scanId, at: T + minutes * MIN, instance: { restriction: r2P(), start: T - 60 * MIN, end: T + 8 * 60 * MIN } });
+const get = async (id: string) => (await getScan(id))!;
+const shown = async (id: string) => makeSourceLabel(await get(id));
+const id = (s: string) => `${s}-${n}`;
+/** A timing with a first sighting, and a second that inherits from it. */
+const two = async (first?: VehicleRead, second?: VehicleRead) => {
+  await saveScan(row(id('a'), 0, first), obs);
+  await resight('b', 5, second);
+};
+const resight = async (name: string, minutes: number, own?: VehicleRead) =>
+  saveScan({ ...row(id(name), minutes), ...inheritFrom(await get(id('a')), own) }, { ...obs, lastScanId: id(name), scanCount: 2 });
+
+beforeEach(async () => {
+  await closeDb();
+  await new Promise<void>((res, rej) => { const req = indexedDB.deleteDatabase('platewatch'); req.onsuccess = () => res(); req.onerror = () => rej(req.error); });
+  n++;
+  list = timed({ id: `list-${n}` });
+  await putList(list);
+  obs = timing(`o-${n}`, 'QVN358', id('a'));
+});
+
+describe('a disagreement between text and logo', () => {
+  it('stays on the later photo that produced it, whichever ends first', async () => {
+    await two(undefined, { makeSource: 'unclear' });
+    expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Not read', 'Badge and logo differ']);
+    await resight('c', 10);
+    await fillTimingMake(id('c'), 'QVN358', '', 'unclear');
+    expect([await shown(id('a')), await shown(id('c'))]).toEqual(['Not read', 'Badge and logo differ']);
+    // The first can still be filled by a later read.
+    await resight('d', 15);
+    await fillTimingMake(id('d'), 'QVN358', 'Mazda', 'logo');
+    expect([await shown(id('a')), await shown(id('b')), await shown(id('c'))]).toEqual(['Read from the logo', 'Badge and logo differ', 'Badge and logo differ']);
+  });
+  it('on the first photo reaches the sightings that inherit from it', async () => {
+    await two();
+    await fillTimingMake(id('a'), 'QVN358', '', 'unclear');
+    expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Badge and logo differ', 'Badge and logo differ']);
+  });
+  it('on the first photo leaves a make the later photo gave by itself', async () => {
+    await two();
+    await resight('c', 10);
+    await fillTimingMake(id('b'), 'QVN358', 'Mazda', 'logo');
+    await settleTimingMake(id('a'), 'QVN358', '');
+    expect([await shown(id('a')), await shown(id('b')), await shown(id('c'))]).toEqual(['Badge and logo differ', 'Read from the logo', 'Read from the logo']);
+  });
+  it('takes back that photo\'s logo make, and leaves one from another photo', async () => {
+    await two({ make: 'Mazda', makeSource: 'logo' });
+    await settleTimingMake(id('b'), 'QVN358', '');
+    expect([(await get(id('a'))).vehicleRead, (await get(id('b'))).vehicleRead]).toEqual(Array(2).fill({ make: 'Mazda', makeSource: 'logo' }));
+    await settleTimingMake(id('a'), 'QVN358', '');
+    expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Badge and logo differ', 'Badge and logo differ']);
+  });
+});
+
+describe('a logo make given to an earlier photo', () => {
+  it('is taken back when that photo\'s text differs, with nothing noted on the earlier one', async () => {
+    await two();
+    await fillTimingMake(id('b'), 'QVN358', 'Mazda', 'logo');
+    await setTimingState(id('b'), 'QVN358', 'QLD');
+    await settleTimingMake(id('b'), 'QVN358', '');
+    expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Not read', 'Badge and logo differ']);
+    expect((await get(id('a'))).vehicleRead).toEqual({ registrationState: 'QLD', stateSource: 'officer' });
+  });
+});
+
+describe('a corrected plate', () => {
+  it('leaves the old timing\'s make behind, with the officer\'s confirmation', async () => {
+    await two({ colour: 'White', registrationState: 'VIC', stateSource: 'ocr' }, { make: 'Kia', makeSource: 'logo', colour: 'Red', registrationState: 'NSW', stateSource: 'inferred' });
+    await setTimingMake(id('a'), 'QVN358', 'Toyota');
+    await setTimingState(id('a'), 'QVN358', 'QLD');
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    const b = await get(id('b'));
+    // Its own photo's read is what is left.
+    expect(b.vehicleRead).toEqual({ make: 'Kia', makeSource: 'logo', colour: 'Red', registrationState: 'NSW', stateSource: 'inferred' });
+    expect(b).not.toHaveProperty('vehicleSource');
+    const { makes } = confirmedMakes([await get(id('a')), b], []);
+    expect([makes.get('QVN358')?.make, makes.get('XYZ789')]).toEqual(['Toyota', undefined]);
+  });
+  it('keeps a make the officer set on that record itself, and takes it off the others', async () => {
+    await two({ make: 'Ford' });
+    await setTimingMake(id('b'), 'QVN358', 'Toyota');
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect((await get(id('b'))).vehicleRead).toEqual({ make: 'Toyota', makeSource: 'officer' });
+    expect((await get(id('a'))).vehicleRead).toEqual({ make: 'Ford' });
+  });
+  it('on the first sighting takes its details off the ones that stay', async () => {
+    await two({ make: 'Mazda', makeSource: 'logo', colour: 'Blue' }, { colour: 'Red' });
+    await correctRecord(id('a'), 'XYZ789', 'QVN358');
+    expect((await get(id('a'))).vehicleRead).toEqual({ make: 'Mazda', makeSource: 'logo', colour: 'Blue' });
+    expect((await get(id('b'))).vehicleRead).toEqual({ colour: 'Red' });
+  });
+  it('takes a late logo make back off the first sighting', async () => {
+    await two();
+    await fillTimingMake(id('b'), 'QVN358', 'Mazda', 'logo');
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Not read', 'Read from the logo']);
+  });
+  it('takes the details of the timing it joins', async () => {
+    const other = timing(id('x'), 'XYZ789', id('x1'));
+    await two({ make: 'Toyota', makeSource: 'officer' }, { colour: 'Red' });
+    await saveScan(row(id('x1'), 0, { make: 'Honda', makeSource: 'officer', colour: 'Blue' }, 'XYZ789', other.id), other);
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    const b = await get(id('b'));
+    expect(b).toMatchObject({ observationId: other.id, vehicleSource: 'inherited', vehicleRead: { make: 'Honda', makeSource: 'officer', colour: 'Blue' } });
+    // And leaves them there when it is corrected again.
+    await correctRecord(id('b'), 'QWE456', 'XYZ789');
+    expect((await get(id('b'))).vehicleRead).toEqual({ colour: 'Red' });
+  });
+  it('drops a make confirmed on a comparison of the two photos from both', async () => {
+    await two({ make: 'Ford' });
+    const a = await get(id('a')), b = await get(id('b'));
+    await saveScan(confirmedVehicle(a, 'Toyota', 'Red', b.id, a.id));
+    await saveScan(confirmedVehicle(b, 'Toyota', 'Red', a.id, a.id));
+    await correctRecord(b.id, 'XYZ789', 'QVN358');
+    expect(confirmedMakes([await get(a.id), await get(b.id)], []).makes.size).toBe(0);
+    expect((await get(a.id)).vehicleRead).toEqual({ make: 'Ford' });
+  });
+  it('drops it from a later sighting that inherited it too, whichever of the two was another car', async () => {
+    for (const [gone, stays] of [['a', 'b'], ['b', 'a']] as const) {
+      await two({ make: 'Ford' });
+      for (const name of ['a', 'b']) await saveScan(confirmedVehicle(await get(id(name)), 'Toyota', 'Red', id(name === 'a' ? 'b' : 'a'), id('a')));
+      await resight('c', 10, { colour: 'Grey' });
+      expect((await get(id('c'))).vehicleRead).toEqual({ make: 'Toyota', makeSource: 'officer', colour: 'Red' });
+      await correctRecord(id(gone), 'XYZ789', 'QVN358');
+      expect((await get(id('c'))).vehicleRead).toEqual({ colour: 'Grey' });
+      expect(confirmedMakes([await get(id(stays)), await get(id('c'))], []).makes.size).toBe(0);
+      await correctRecord(id(gone), 'QWE456', 'XYZ789');
+      n++;
+      obs = timing(`o-${n}`, 'QVN358', id('a'));
+    }
+  });
+  it('drops what a sighting saved by an earlier version inherited', async () => {
+    await two({ make: 'Toyota', makeSource: 'officer' });
+    const { vehicleFrom: _from, ...old } = await get(id('b'));
+    await saveScan(old);
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect(await shown(id('b'))).toBe('Not read');
+  });
+  it('takes back what an earlier version\'s sighting inherited, also after a make, state or comparison was saved on it', async () => {
+    const later: (() => Promise<unknown>)[] = [
+      () => setTimingMake(id('b'), 'QVN358', 'Toyota'),
+      () => setTimingState(id('b'), 'QVN358', 'QLD'),
+      async () => saveScan(confirmedVehicle(await get(id('b')), 'Toyota', '', id('a'), id('a'))),
+      async () => { const copy = await get(id('b')); await setTimingMake(id('a'), 'QVN358', 'Toyota'); await saveScan(copy); },
+      async () => { await resight('c', 10); },
+    ];
+    for (const save of later) {
+      await two({ make: 'Mazda', colour: 'Blue' }, { colour: 'Red' });
+      const { vehicleFrom: _from, ...old } = await get(id('b'));
+      await saveScan(old);
+      await save();
+      for (const name of ['a', 'b', 'c']) for (const from of Object.values((await getScan(id(name)))?.vehicleFrom ?? {}).flat()) expect([id('a'), id('b')]).toContain(from);
+      await correctRecord(id('a'), 'XYZ789', 'QVN358');
+      expect((await get(id('b'))).vehicleRead?.colour).toBe('Red');
+      await correctRecord(id('a'), 'QWE456', 'XYZ789');
+      n++;
+      obs = timing(`o-${n}`, 'QVN358', id('a'));
+    }
+    // A first sighting confirmed by an earlier version gives its own ID on.
+    await saveScan({ ...row(id('a'), 0, { make: 'Kia', colour: 'Blue' }), vehicleSource: 'officer' }, obs);
+    await resight('b', 5);
+    expect((await get(id('b'))).vehicleFrom).toEqual({ make: [id('a')], colour: [id('a')] });
+  });
+  it('keeps the origin through a screen\'s older copy saved later', async () => {
+    await two();
+    const copy = await get(id('b'));
+    await setTimingMake(id('a'), 'QVN358', 'Toyota');
+    await saveScan(copy);
+    expect((await get(id('b'))).vehicleRead).toMatchObject({ make: 'Toyota', makeSource: 'officer' });
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect(await shown(id('b'))).toBe('Not read');
+  });
+});

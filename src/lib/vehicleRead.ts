@@ -296,9 +296,9 @@ export type StateSource = 'ocr' | 'inferred' | 'officer';
 export type MakeSource = 'logo' | 'officer';
 export type VehicleRead = { make?: string; makeSource?: MakeSource; colour?: string; registrationState?: string; stateSource?: StateSource };
 
-/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
+/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out, but not that the officer chose no make). */
 export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: MakeSource): VehicleRead | undefined {
-  const out = { ...(make ? { make, ...(makeSource ? { makeSource } : {}) } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
+  const out = { ...(make ? { make } : {}), ...(makeSource && (make || makeSource === 'officer') ? { makeSource } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 

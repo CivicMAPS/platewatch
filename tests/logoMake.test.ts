@@ -214,6 +214,11 @@ describe("the officer's make on a saved record", () => {
     expect(withReadMake(cleared, 'Kia', 'logo')).toBe(cleared);
     expect(inheritVehicle(set.vehicleRead, { make: 'Kia' })).toEqual({ colour: 'White', make: 'Ford', makeSource: 'officer' });
   });
+  it('cleared by the officer stays cleared on a later sighting, whose own logo read ends after it is saved', () => {
+    const next = { vehicleSource: 'inherited' as const, vehicleRead: inheritVehicle(withOfficerMake({ colour: 'White', make: 'Mazda', makeSource: 'logo' }, ''), { make: 'Kia', makeSource: 'logo' }) };
+    expect(next.vehicleRead).toEqual({ colour: 'White', makeSource: 'officer' });
+    expect(withReadMake(next, 'Kia', 'logo')).toBe(next);
+  });
   it('is on every sighting of the timing, and a screen with the older copy does not undo it', async () => {
     const scan = (id: string, more: Partial<ScanRecord> = {}) => ({ id, listId: 'l', observationId: 'om', plate: 'OFF111', key: 'OFF111', outcome: 'recorded', createdAt: 1, meta: {}, image: new Blob(), thumb: new Blob(), vehicleRead: { make: 'Mazda', makeSource: 'logo' }, ...more }) as unknown as ScanRecord;
     await saveScan(scan('o1'));

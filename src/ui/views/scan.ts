@@ -3244,8 +3244,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         for (const id of [...new Set([c.current.id, c.first.id])]) {
           const fresh = await getScan(id);
           if (!fresh) continue;
-          const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, colour }, vehicleSource: 'officer' };
-          delete rec.vehicleRead!.makeSource;
+          const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, makeSource: 'officer', colour }, vehicleSource: 'officer' };
           if (!make) delete rec.vehicleRead!.make;
           if (!colour) delete rec.vehicleRead!.colour;
           await saveScan(rec);

@@ -181,7 +181,8 @@ sign in one description is noted on the list, not imported.
 Captures of the same sign on the same kerb become A and B, the two furthest apart, and the sign covers the kerb between
 them only. The file holds no accuracy, so each end is taken as ±10 m. One pin of a zone is kept as A until B is set; one
 pin of a time limit leaves it the kerb's limit. Pins more than 30 m from the kerb's line are not used until the officer
-confirms the street. Pins add their signs to the kerb and remove none, and ends recorded on site or on a map stay. Every
+confirms the street. Pins add their signs to the kerb and remove none, and ends recorded on site or on a map stay. The kerb's other
+permit areas and its notes stay too: `RPA-8` is the area on that sign, not all that the kerb accepts. Every
 capture is noted on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
 with no sign is imported as a placeholder. A permit zone also needs its council, which a raw capture does not
 carry, so it is listed as an issue: enter it in the timed-segments template with a `segment_id`.

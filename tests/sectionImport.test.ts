@@ -131,6 +131,45 @@ describe('importing pins onto a kerb', () => {
     expect(l).toMatchObject({ id: 'k1', type: 'timed', rpa: '12' });
     expect(l.untimedControls!.map((c) => c.control)).toEqual(['permit_zone', 'bus_zone']);
   });
+
+  describe('what a pin does not say about the kerb stays', () => {
+    const areas = (l: TimedList) => [l.rpa, l.acceptedAreas];
+    const bus = (rpa = '') => [pin(0, 'BUS ZONE', `${rpa} ${WHERE}`), pin(60, 'BUS ZONE', `${rpa} ${WHERE}`)];
+    const after = (over: Partial<TimedList>, ...pins: string[]) => plan([kerb(over)], ...pins).run().updated[0] as TimedList;
+
+    it('keeps the border areas when the pins name the kerb\'s own area', () => {
+      expect(areas(after({ rpa: '1', acceptedAreas: ['1B', '7B'] }, ...bus('RPA-1')))).toEqual(['1', ['1B', '7B']]);
+      expect(areas(after({ rpa: '1', acceptedAreas: ['1B', '7B'] }, ...bus()))).toEqual(['1', ['1B', '7B']]);
+    });
+
+    it('keeps the kerb\'s own area when the pins name one it accepts, and does not list a new own area twice', () => {
+      expect(areas(after({ rpa: '1', acceptedAreas: ['1B', '7B'] }, ...bus('RPA-7B')))).toEqual(['1', ['1B', '7B']]);
+      expect(areas(after({ acceptedAreas: ['1', '7B'] }, ...bus('RPA-1')))).toEqual(['1', ['7B']]);
+    });
+
+    it('takes the area the pins give when the kerb has another or none', () => {
+      expect(areas(after({}, ...bus('RPA-1')))).toEqual(['1', undefined]);
+      expect(areas(after({ rpa: '7', acceptedAreas: ['1B', '7B'] }, ...bus('RPA-1')))).toEqual(['1', ['1B', '7B']]);
+    });
+
+    it('adds the captures to the kerb\'s notes, once each however often the file is read', () => {
+      const once = after({ notes: 'West side (owner correction).' }, ...bus());
+      expect(once.notes).toMatch(/^West side \(owner correction\)\. Field capture "BUS ZONE"/);
+      expect(once.notes.match(/Field capture/g)).toHaveLength(2);
+      const again = plan([once], ...bus(), pin(120, 'TAXI ZONE', WHERE)).run().updated[0] as TimedList;
+      expect(again.notes.startsWith(once.notes)).toBe(true);
+      expect(again.notes.match(/Field capture/g)).toHaveLength(3);
+    });
+
+    it('keeps a permit zone\'s areas and notes when a limit for the whole kerb takes its place', () => {
+      const { id, name, createdAt, updatedAt, segment } = kerb();
+      const pz: PermitZoneList = { id, name, notes: 'Checked on site.', createdAt, updatedAt, segment, type: 'permit_zone', councilCode: 'copp', rpa: '12', acceptedAreas: ['12B'], externalId: 'copp-sample:north:all', patrolZone: '4' };
+      const l = plan([pz], pin(0, 'x', `${WHERE} 2P / MON-FRI / 0800-1800`)).run().updated[0] as TimedList;
+      expect(l).toMatchObject({ id: 'k1', type: 'timed', rpa: '12', acceptedAreas: ['12B'], externalId: 'copp-sample:north:all', patrolZone: '4', restrictions: [{ code: '2P' }] });
+      expect(l.untimedControls ?? []).toEqual([]);
+      expect(l.notes).toMatch(/^Checked on site\. Field capture/);
+    });
+  });
 });
 
 describe('entering a section', () => {

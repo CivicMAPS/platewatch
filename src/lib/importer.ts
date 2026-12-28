@@ -1741,6 +1741,12 @@ function joinPayment(was: PaymentAreas | undefined, given: PaymentAreas | undefi
   });
 }
 
+/** Each capture is added to the kerb's notes once, however often its file is read. */
+function joinNotes(was: string, given: string): string {
+  const captures = given.split(/(?=Field capture ")/).map((x) => x.trim());
+  return [was.trim(), ...captures.filter((x) => x && !was.includes(x))].filter(Boolean).join(' ');
+}
+
 /** A permit zone kerb as a timed list with the PZ sign on it, so that pins can add another sign beside it. */
 function permitZoneAsTimed(l: PermitZoneList): TimedList {
   const { type: _t, councilCode: _c, schedule, ...rest } = l;
@@ -1817,14 +1823,20 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   }
   if (d.kind === 'timed' && target.type === 'permit_zone') {
     if (d.pending) return target;
-    if (d.captured && !d.list.restrictions.length) return mergeInto(permitZoneAsTimed(target), d, now);
+    if (d.captured) {
+      // A limit for the whole kerb takes the place of the zone's sign; what else is known of the kerb stays.
+      const asTimed = permitZoneAsTimed(target);
+      return mergeInto(d.list.restrictions.length ? { ...asTimed, untimedControls: [] } : asTimed, d, now);
+    }
     return { ...structuredClone(d.list), ...kept, notes: d.list.notes || target.notes } as PlateList;
   }
   if (d.kind === 'timed' && target.type === 'timed') {
     const l = d.list;
-    // permit_area given: its other areas replace the kerb's (one value clears them, WS7).
+    // permit_area given: its other areas replace the kerb's (one value clears them, WS7). A pin gives the
+    // area on one sign, not all that the kerb accepts, so it takes none away.
     const { acceptedAreas: keptAreas, ...base } = target;
-    const areas = l.rpa ? l.acceptedAreas : keptAreas;
+    const rpa = d.captured && target.rpa && l.rpa && keptAreas?.includes(l.rpa) ? target.rpa : l.rpa;
+    const areas = d.captured ? keptAreas?.filter((a) => a !== rpa) : l.rpa ? l.acceptedAreas : keptAreas;
     const payment = d.captured ? joinPayment(target.payment, l.payment) : mergedPayment(target, d);
     const cols = d.captured ? undefined : d.paymentColumns;
     const signs = d.captured && !d.pending ? withCaptured(target, l) : { restrictions: l.restrictions, untimedControls: keepSignExtent(l.untimedControls ?? [], target.untimedControls ?? []) };
@@ -1833,7 +1845,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(areas?.length ? { acceptedAreas: [...areas] } : {}),
       ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
       ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
-      ...(l.rpa ? { rpa: l.rpa } : {}),
+      ...(rpa ? { rpa } : {}),
       ...(l.roadSegmentId && !(d.captured && target.roadSegmentId) ? { roadSegmentId: l.roadSegmentId } : {}),
       ...(l.bays?.length && (!d.systemId || !target.bays?.length) ? { bays: l.bays } : {}),
       ...(l.bayPoints?.length ? { bayPoints: l.bayPoints } : {}),
@@ -1847,7 +1859,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       payment,
       segment: { ...target.segment, ...(l.segment.suburb && !(d.captured && target.segment.suburb) ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : keepPaidBy(signs.restrictions, target.restrictions, cols, payment),
-      notes: l.notes || target.notes,
+      notes: d.captured ? joinNotes(target.notes, l.notes) : l.notes || target.notes,
       updatedAt: now,
     };
   }

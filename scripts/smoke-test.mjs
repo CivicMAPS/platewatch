@@ -3402,6 +3402,18 @@ async function main() {
     if (await singleMakes(['WDN385']) !== 'Ford:logo') throw new Error(`the record with no list holds ${await singleMakes(['WDN385'])}`);
     const again = (await calls('readLogo')).length;
     if (again !== 4) throw new Error(`${again} logo reads: only the failed one is tried again`);
+    // Review of #202: a shutter capture takes the car's place while its logo is read, and its badge differs from that logo.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogoMs: '6000' });
+    await sight('JHX482');
+    await waitCalls('readLogo', 1);
+    await sleep(2000);
+    await sight('JHX482', undefined, true);
+    await sleep(500);
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'JHX482', badge: 'TOYOTA' }));
+    await lineOf('JHX482', 'Toyota (badge)');
+    await sleep(6000); // the first capture's logo read ends
+    const lines = (await calls('showMake')).map((c) => c.text).join();
+    if (lines !== 'Toyota (badge)') throw new Error(`badge and logo differ, but the camera showed: ${lines}`);
     // Saved from the banner's answer while its logo is still being read.
     await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
     // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.

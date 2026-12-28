@@ -534,9 +534,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       showMakeOnPatrol(item, make, source === 'logo' ? 'logo' : undefined);
     } catch { /* the officer can still choose the make */ }
   };
+  /** The queue entry a car is in now: another capture of it can have taken this one's place, with a badge of its own. */
+  const queuedCar = (item: Queued) => queue.find((q) => q === item || (!!q.rt && (q.rt === item.rt || (!!q.rt.logo && q.rt.logo === item.rt?.logo))));
   /** One line on the camera, for a car of this patrol only (a hot phone can end an earlier one's read late). */
   const showMakeOnPatrol = (item: Queued, make: string, source?: 'logo') => {
-    const car = queue.find((q) => q === item || (!!q.rt && (q.rt === item.rt || (!!q.rt.logo && q.rt.logo === item.rt?.logo))));
+    const car = queuedCar(item);
     const rt = car?.rt;
     if (!nativeActive || !car || rt?.makeShown === make) return;
     if (rt) rt.makeShown = make;
@@ -548,9 +550,10 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   /** A car with no record yet: what its badge and logo give so far, nothing when they differ. Saved at review. */
   const showUnsavedMake = (item: Queued) => {
-    if (savedAtRead(item)) return;
-    const { make, makeSource } = combineMakes(makeFromText(item.badge ?? ''), item.rt?.logo?.known(item.s.path) ?? '');
-    if (make) showMakeOnPatrol(item, make, makeSource === 'logo' ? 'logo' : undefined);
+    const car = queuedCar(item);
+    if (!car || savedAtRead(car)) return;
+    const { make, makeSource } = combineMakes(makeFromText(car.badge ?? ''), car.rt?.logo?.known(car.s.path) ?? '');
+    if (make) showMakeOnPatrol(car, make, makeSource === 'logo' ? 'logo' : undefined);
   };
   /** A logo read this long after its car (a hot phone) is not shown: the officer has walked on. */
   const MAKE_LINE_MS = 15_000;
@@ -577,9 +580,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     logoReads.add({ plate: item.s.plate, area, text: makeFromText(item.badge ?? ''), done: (_make, _source, logo) => {
       live.end(logo);
       if (!logo || live.handedOver) return;
-      if (!savedAtRead(item)) { if (Date.now() - from < MAKE_LINE_MS) showUnsavedMake(item); }
+      const car = queuedCar(item) ?? item;
+      if (!savedAtRead(car)) { if (Date.now() - from < MAKE_LINE_MS) showUnsavedMake(car); }
       // Saved meanwhile, from the banner's answer. A badge read on patrol is on that record already.
-      else if (!makeFromText(item.badge ?? '')) void saveLateMake(item, logo, 'logo');
+      else if (!makeFromText(car.badge ?? '')) void saveLateMake(car, logo, 'logo');
     } });
   };
   /**

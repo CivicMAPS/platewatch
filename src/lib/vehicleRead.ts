@@ -464,23 +464,30 @@ const without = (read: VehicleRead | undefined, part: Part): VehicleRead => {
 };
 const filled = (read: VehicleRead) => Object.keys(read).length > 0;
 
-/** Records saved before origins were kept: make and colour inherited, or confirmed on two sightings together, are the first sighting's. */
-const originsOf = (scan: Shared, firstId = 'first'): VehicleFrom => scan.vehicleFrom ?? (scan.vehicleSource ? { make: firstId, colour: firstId } : {});
+/**
+ * A record saved before origins were kept, with them: make and colour inherited, or confirmed on two
+ * sightings together, are those of the timing's first sighting. Always its ID: a stand-in, once saved,
+ * would match no sighting later (Codex P2 on PR #201).
+ */
+export const withOrigins = <T extends Shared>(scan: T, firstId: string | undefined): T =>
+  scan.vehicleFrom || !scan.vehicleSource || !firstId ? scan : { ...scan, vehicleFrom: { make: firstId, colour: firstId } };
 
 /** `next`, which is `row` with one part set from the sighting `from`: that is noted, and the row's own is kept underneath. */
 export function sharedFrom<T extends Shared>(row: T, next: T, part: Part, from: string): T {
   if (next === row) return row;
-  const origins = { ...originsOf(row) }, own = only(row.vehicleRead, part);
+  const origins = { ...row.vehicleFrom }, own = only(row.vehicleRead, part);
   const keep = from !== row.id && !origins[part] && filled(own);
-  if (from !== row.id && filled(only(next.vehicleRead, part))) origins[part] = from;
+  // A blank too: the officer can leave the colour out of what both share.
+  if (from !== row.id) origins[part] = from;
   else delete origins[part];
   return { ...next, vehicleFrom: origins, ...(keep ? { autoVehicleRead: { ...without(row.autoVehicleRead, part), ...own } } : {}) };
 }
 
 /** `scan`, given the make of the saved record `now` (withStoredMake in db.ts): where that came from goes with it. */
 export function withMakeOrigin<T extends Shared>(scan: T, now: Shared): T {
-  const origins = { ...originsOf(scan) }, from = originsOf(now).make;
-  if (from) origins.make = from;
+  if (!now.vehicleFrom) return scan;
+  const origins = { ...(scan.vehicleFrom ?? now.vehicleFrom) };
+  if (now.vehicleFrom.make) origins.make = now.vehicleFrom.make;
   else delete origins.make;
   const own = only(now.autoVehicleRead, 'make');
   return { ...scan, vehicleFrom: origins, ...(filled(own) ? { autoVehicleRead: { ...scan.autoVehicleRead, ...own } } : {}) };
@@ -493,14 +500,14 @@ export function inheritFrom(first: Shared | undefined, own: VehicleRead | undefi
     const has = only(read, part);
     // Make and colour are the first's wherever it has them; a state may be read alike on both.
     const theirs = part === 'state' ? JSON.stringify(has) !== JSON.stringify(only(own, part)) : filled(only(first!.vehicleRead, part));
-    if (filled(has) && theirs) origins[part] = originsOf(first!)[part] ?? first!.id;
+    if (filled(has) && theirs) origins[part] = withOrigins(first!, first!.id).vehicleFrom?.[part] ?? first!.id;
   }
   return { ...(read ? { vehicleRead: read } : {}), vehicleSource: 'inherited', vehicleFrom: origins, ...(own && filled(own) ? { autoVehicleRead: own } : {}) };
 }
 
 /** What is left of a sighting's vehicle without the parts `gone` says came from elsewhere: its own read of those. */
 function ownRead(scan: Shared, gone: (from: string) => boolean, firstId?: string, parts = PARTS): { read: VehicleRead; origins: VehicleFrom; changed: boolean } {
-  const origins = { ...originsOf(scan, firstId) };
+  const origins = { ...withOrigins(scan, firstId).vehicleFrom };
   let read: VehicleRead = { ...scan.vehicleRead }, changed = false;
   for (const part of parts) {
     if (!origins[part] || !gone(origins[part]!)) continue;
@@ -551,18 +558,17 @@ export function withoutSighting<T extends Shared>(row: T, leftId: string, firstI
  */
 export function withDisagreement<T extends Shared>(row: T, source: T): T {
   const later = source.vehicleSource === 'inherited';
-  if (row.id === source.id) return later && row.vehicleRead?.make && originsOf(row).make ? row : sharedFrom(row, withSettledMake(row, ''), 'make', source.id);
+  if (row.id === source.id) return later && row.vehicleRead?.make && row.vehicleFrom?.make ? row : sharedFrom(row, withSettledMake(row, ''), 'make', source.id);
   if (!later && row.vehicleSource === 'inherited') return sharedFrom(row, withSettledMake(row, ''), 'make', source.id);
   return row.vehicleRead?.makeSource === 'logo' ? withoutSighting(row, source.id, undefined, ['make']) : row;
 }
 
-/** The officer's make and colour, confirmed on a comparison with the sighting `other`: of both together, so neither keeps them if one is another car. */
-export function confirmedVehicle<T extends Shared>(scan: T, make: string, colour: string, other: string): T {
-  const read: VehicleRead = { ...withOfficerMake(scan.vehicleRead, make), colour };
-  if (!colour) delete read.colour;
-  const next: T = { ...scan, vehicleRead: read, vehicleSource: 'officer' };
-  const made = sharedFrom(scan, next, 'make', other);
-  const { colour: from } = sharedFrom(scan, next, 'colour', other).vehicleFrom!;
-  const auto = { ...made.autoVehicleRead, ...(originsOf(scan).colour ? {} : only(scan.vehicleRead, 'colour')) };
-  return { ...made, vehicleFrom: { ...made.vehicleFrom, ...(from ? { colour: from } : {}) }, ...(filled(auto) ? { autoVehicleRead: auto } : {}) };
+/**
+ * The officer's make and colour, confirmed on a comparison with the sighting `other` (`firstId`: the
+ * timing's first): of both together, so neither keeps them if one is another car.
+ */
+export function confirmedVehicle<T extends Shared>(scan: T, make: string, colour: string, other: string, firstId: string): T {
+  const row = withOrigins(scan, firstId);
+  const made = sharedFrom(row, { ...row, vehicleRead: withOfficerMake(row.vehicleRead, make), vehicleSource: 'officer' }, 'make', other);
+  return sharedFrom(made, { ...made, vehicleRead: { ...without(made.vehicleRead, 'colour'), ...(colour ? { colour } : {}) } }, 'colour', other);
 }

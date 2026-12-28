@@ -120,8 +120,8 @@ describe('a corrected plate', () => {
   it('drops a make confirmed on a comparison of the two photos from both', async () => {
     await two({ make: 'Ford' });
     const a = await get(id('a')), b = await get(id('b'));
-    await saveScan(confirmedVehicle(a, 'Toyota', 'Red', b.id));
-    await saveScan(confirmedVehicle(b, 'Toyota', 'Red', a.id));
+    await saveScan(confirmedVehicle(a, 'Toyota', 'Red', b.id, a.id));
+    await saveScan(confirmedVehicle(b, 'Toyota', 'Red', a.id, a.id));
     await correctRecord(b.id, 'XYZ789', 'QVN358');
     expect(confirmedMakes([await get(a.id), await get(b.id)], []).makes.size).toBe(0);
     expect((await get(a.id)).vehicleRead).toEqual({ make: 'Ford' });
@@ -132,6 +132,31 @@ describe('a corrected plate', () => {
     await saveScan(old);
     await correctRecord(id('b'), 'XYZ789', 'QVN358');
     expect(await shown(id('b'))).toBe('Not read');
+  });
+  it('takes back what an earlier version\'s sighting inherited, also after a make, state or comparison was saved on it', async () => {
+    const later: (() => Promise<unknown>)[] = [
+      () => setTimingMake(id('b'), 'QVN358', 'Toyota'),
+      () => setTimingState(id('b'), 'QVN358', 'QLD'),
+      async () => saveScan(confirmedVehicle(await get(id('b')), 'Toyota', '', id('a'), id('a'))),
+      async () => { const copy = await get(id('b')); await setTimingMake(id('a'), 'QVN358', 'Toyota'); await saveScan(copy); },
+      async () => { await resight('c', 10); },
+    ];
+    for (const save of later) {
+      await two({ make: 'Mazda', colour: 'Blue' }, { colour: 'Red' });
+      const { vehicleFrom: _from, ...old } = await get(id('b'));
+      await saveScan(old);
+      await save();
+      for (const name of ['a', 'b', 'c']) for (const from of Object.values((await getScan(id(name)))?.vehicleFrom ?? {})) expect([id('a'), id('b')]).toContain(from);
+      await correctRecord(id('a'), 'XYZ789', 'QVN358');
+      expect((await get(id('b'))).vehicleRead?.colour).toBe('Red');
+      await correctRecord(id('a'), 'QWE456', 'XYZ789');
+      n++;
+      obs = timing(`o-${n}`, 'QVN358', id('a'));
+    }
+    // A first sighting confirmed by an earlier version gives its own ID on.
+    await saveScan({ ...row(id('a'), 0, { make: 'Kia', colour: 'Blue' }), vehicleSource: 'officer' }, obs);
+    await resight('b', 5);
+    expect((await get(id('b'))).vehicleFrom).toEqual({ make: id('a'), colour: id('a') });
   });
   it('keeps the origin through a screen\'s older copy saved later', async () => {
     await two();

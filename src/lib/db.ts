@@ -3,7 +3,7 @@ import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
 import { timingWindowEnd } from './time';
-import { sharedFrom, withDisagreement, withMakeOrigin, withOfficerMake, withOfficerState, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
+import { sharedFrom, withDisagreement, withMakeOrigin, withOrigins, withOfficerMake, withOfficerState, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -681,11 +681,13 @@ export async function updateTimingSightings(scanId: string, plate: string, updat
     if (issued(fresh)) throw new Error('Issued evidence is locked.');
     const rows = fresh.observationId ? await scans.index('by-observation').getAll(fresh.observationId) : [fresh];
     let n = 0;
-    const settled = followSource && update(fresh, fresh) === fresh;
+    const firstId = [...rows].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt || a.createdAt - b.createdAt)[0]?.id;
+    const source = withOrigins(fresh, firstId);
+    const settled = followSource && update(source, source) === source;
     for (const row of settled ? [] : rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
       if (row.key !== fresh.key || issued(row)) continue;
-      const next = update(row, fresh);
-      if (next === row) continue;
+      const known = withOrigins(row, firstId), next = update(known, source);
+      if (next === known) continue;
       await scans.put(next);
       await queue(tx.objectStore('outbox'), 'scan', row.id);
       n++;

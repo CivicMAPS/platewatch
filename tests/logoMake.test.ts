@@ -54,6 +54,26 @@ describe('logo reads', () => {
     const add = (area: string, text = '') => q.add({ plate: 'AAA111', area, text, done: (make, source) => { done.push(`${area}:${make}:${source ?? ''}`); } });
     return { asked, done, add };
   };
+  it('stay one at a time when the end of a failed read adds its retry', async () => {
+    const asked: string[] = [], done: string[] = [];
+    let reading = 0, most = 0;
+    const q = new LogoReads(async (area) => {
+      asked.push(area);
+      most = Math.max(most, ++reading);
+      await new Promise((r) => { setTimeout(r, 1); });
+      reading--;
+      if (area === 'a') throw new Error('failed');
+      return read('Mazda');
+    });
+    const add = (area: string, then?: () => void) => q.add({ plate: 'AAA111', area, text: '', done: (make) => { done.push(`${area}:${make}`); then?.(); } });
+    // The review waits for the patrol's read, and reads the logo itself when that gave no answer.
+    add('a', () => { add('retry'); add('next'); });
+    await vi.waitFor(() => expect(done).toContain('next:Mazda'));
+    await new Promise((r) => { setTimeout(r, 20); });
+    expect(asked).toEqual(['a', 'retry', 'next']);
+    expect(done).toEqual(['a:', 'retry:Mazda', 'next:Mazda']);
+    expect(most).toBe(1);
+  });
   it('are done one at a time, and a failure is a blank that keeps the text', async () => {
     vi.useFakeTimers();
     let end!: (r: LogoRead) => void;

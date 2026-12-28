@@ -115,6 +115,8 @@ export interface LogoJob {
 
 export class LogoReads {
   private jobs: LogoJob[] = [];
+  /** A read's end can add a job itself: the runner already going takes it. */
+  private running = false;
   private hot = false;
   private readonly hotWaitMs: number;
   private readonly timeoutMs: number;
@@ -131,10 +133,11 @@ export class LogoReads {
     this.jobs.push(job);
     // The first is being read: the oldest waiting gives way.
     if (this.jobs.length > this.limit) this.end(this.jobs.splice(1, 1)[0]!, blank('hot'));
-    if (this.jobs.length === 1) void this.run();
+    if (!this.running) void this.run();
   }
 
   private async run(): Promise<void> {
+    this.running = true;
     for (let job = this.jobs[0]; job; job = this.jobs[0]) {
       const r = await within(this.read(job.area).catch(() => blank('failed')), this.timeoutMs, blank('failed'));
       this.hot = r.why === 'hot';
@@ -149,7 +152,8 @@ export class LogoReads {
       this.jobs.shift();
       this.end(job, r);
     }
-    this.hot = false;
+    // With nothing awaited since the last look at the jobs, so none is missed.
+    this.hot = this.running = false;
   }
 
   private end(job: LogoJob, r: LogoRead): void {

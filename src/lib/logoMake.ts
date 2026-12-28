@@ -8,7 +8,7 @@ import { cropCanvas, resizeCanvas } from './image';
 import { searchArea } from './logoPhotos';
 import { patrol } from './patrol';
 import { within } from './photoQueue';
-import type { Box } from './vehicleRead';
+import type { Box, MakeSource, Sighted } from './vehicleRead';
 
 /** Why a logo gave no make: unsure; another make than those taught; no logo; too small; hot; the reader failed. */
 export interface LogoRead {
@@ -25,6 +25,19 @@ export interface LogoRead {
 export function combineMakes(text: string, logo: string): { make: string; makeSource?: 'logo' } {
   if (text && logo && text !== logo) return { make: '' };
   return text || !logo ? { make: text } : { make: logo, makeSource: 'logo' };
+}
+
+/**
+ * The make a record saved at the read already has for good, shown as it is when the capture is
+ * reviewed: the officer's, or a badge read on patrol, which the logo does not undo. null: none, or
+ * from the logo alone, so the photo's text and the logo decide. `badge`: its own save may not have ended.
+ */
+export function makeOnRecord(saved: Sighted | undefined, badge: string): { make: string; source?: MakeSource } | null {
+  if (!saved) return null;
+  const { make = '', makeSource } = saved.vehicleRead ?? {};
+  if (makeSource === 'officer' || (make && saved.vehicleSource === 'officer')) return { make, source: 'officer' };
+  if (make && !makeSource) return { make };
+  return badge ? { make: badge } : null;
 }
 
 /** Longest edge of the picture handed to the reader. */
@@ -127,26 +140,26 @@ export class LogoReads {
  */
 export class ReviewMake {
   private readonly saved: { id: string; plate: string }[] = [];
-  private result: { make: string; source?: 'logo' } | null = null;
+  private result: { make: string; source?: MakeSource } | null = null;
 
   /** `fill` rejects when the record is not there yet: it is asked again, `tries` times in all. */
-  constructor(private readonly fill: (id: string, plate: string, make: string, source?: 'logo') => Promise<unknown>, private readonly tries = 5, private readonly waitMs = 1_000) {}
+  constructor(private readonly fill: (id: string, plate: string, make: string, source?: MakeSource) => Promise<unknown>, private readonly tries = 5, private readonly waitMs = 1_000) {}
 
   /** What was read, or null until the read ends. */
-  get read(): { make: string; source?: 'logo' } | null { return this.result; }
+  get read(): { make: string; source?: MakeSource } | null { return this.result; }
 
   /** The make for a record about to be saved. */
-  forRecord(id: string, plate: string): { make: string; source?: 'logo' } {
+  forRecord(id: string, plate: string): { make: string; source?: MakeSource } {
     if (!this.result) this.saved.push({ id, plate });
     return this.result ?? { make: '' };
   }
 
-  end(make: string, source?: 'logo'): void {
+  end(make: string, source?: MakeSource): void {
     this.result = { make, source };
     if (make) for (const r of this.saved) void this.late(r.id, r.plate, make, source);
   }
 
-  private async late(id: string, plate: string, make: string, source?: 'logo'): Promise<void> {
+  private async late(id: string, plate: string, make: string, source?: MakeSource): Promise<void> {
     for (let i = 1; ; i++) {
       try { await this.fill(id, plate, make, source); return; } catch { if (i >= this.tries) return; }
       await new Promise((next) => { setTimeout(next, this.waitMs); });

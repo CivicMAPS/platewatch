@@ -3,7 +3,7 @@ import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
 import { timingWindowEnd } from './time';
-import { withOfficerMake, withReadMake, withSettledMake } from './vehicleRead';
+import { withOfficerMake, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -635,7 +635,7 @@ export async function savePermitOnScan<T extends { scan: ScanRecord; flag: Plate
  * A make read after the sighting was saved, on it and its timing's other sightings: blanks only.
  * Nothing when the source has a make by now or the officer set its vehicle (review PW06).
  */
-export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: 'logo'): Promise<number> {
+export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: MakeSource): Promise<number> {
   return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make, makeSource), true);
 }
 
@@ -644,9 +644,9 @@ export async function settleTimingMake(scanId: string, plate: string, make: stri
   return updateTimingSightings(scanId, plate, (row) => withSettledMake(row, make), true);
 }
 
-/** The officer's make, on every sighting of this car in the timing except issued evidence. '' for none. */
-export async function setTimingMake(scanId: string, plate: string, make: string): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => ({ ...row, vehicleRead: withOfficerMake(row.vehicleRead, make) }));
+/** The officer's make, on every sighting of this car in the timing except issued evidence. '' for none. `timing`: the one the officer had open. */
+export async function setTimingMake(scanId: string, plate: string, make: string, timing?: string | null): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => ({ ...row, vehicleRead: withOfficerMake(row.vehicleRead, make) }), false, timing);
 }
 
 /**
@@ -654,15 +654,16 @@ export async function setTimingMake(scanId: string, plate: string, make: string)
  * of the same plate in the timing of `scanId`, except issued evidence, is rewritten by `update` and
  * queued, in one transaction. A failure part way leaves every sighting as it was (PR 26 review).
  * Throws when the record changed since the officer opened it, or is itself issued evidence.
+ * `timing`, when given, is the timing it must still be in (null: none).
  * A row `update` returns as it was is not saved; with `followSource`, neither is any when that is `scanId`'s.
  */
-export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord, followSource = false): Promise<number> {
+export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord, followSource = false, timing?: string | null): Promise<number> {
   const tx = (await db()).transaction(['scans', 'outbox'], 'readwrite');
   const scans = tx.objectStore('scans');
   const issued = (r: ScanRecord) => !!r.infringement && r.infringement.status !== 'cancelled';
   try {
     const fresh = await scans.get(scanId);
-    if (!fresh || fresh.plate !== plate) throw new Error('Record changed. Reopen it to edit.');
+    if (!fresh || fresh.plate !== plate || (timing !== undefined && (fresh.observationId ?? null) !== timing)) throw new Error('Record changed. Reopen it to edit.');
     if (issued(fresh)) throw new Error('Issued evidence is locked.');
     const rows = fresh.observationId ? await scans.index('by-observation').getAll(fresh.observationId) : [fresh];
     let n = 0;

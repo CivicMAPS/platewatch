@@ -311,7 +311,7 @@ export function withReadMake<T extends Sighted>(scan: T, make: string, makeSourc
   return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
 }
 
-type Sighted = { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' };
+export type Sighted = { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' };
 /** The officer chose this make, or that there is none. */
 const officerMake = (scan: Sighted) => scan.vehicleSource === 'officer' || scan.vehicleRead?.makeSource === 'officer';
 

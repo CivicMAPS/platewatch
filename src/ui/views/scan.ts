@@ -67,7 +67,7 @@ import { sectionMap } from '../sectionMap';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatCountdown, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, ReviewMake, textThenLogo } from '../../lib/logoMake';
+import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, makeOnRecord, ReviewMake, textThenLogo } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -86,7 +86,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -568,6 +568,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   let logoRead: ReviewMake | null = null;
   const readLogoInReview = async (item: Queued, frame: HTMLCanvasElement, text: string) => {
     logoRead = null;
+    const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
+    const kept = makeOnRecord(scanId ? await getScan(scanId).catch(() => undefined) : undefined, makeFromText(item.badge ?? ''));
+    if (kept) {
+      logoRead = new ReviewMake(async () => undefined);
+      return logoRead.end(kept.make, kept.source);
+    }
     if (!hasNativeOcr() || !settings().logoReader) return;
     // Read on patrol already: not read twice.
     const known = item.rt?.logo?.known(item.s.path) ?? null;
@@ -598,9 +604,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     logoReads.add({ plate: item.s.plate, area: area!, text, done: (make, source) => void end(make, source) });
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
-  const reviewMake = (id: string, plate: string): { make: string; source?: 'logo' } => {
+  const reviewMake = (id: string, plate: string): { make: string; source?: MakeSource } => {
     const read = logoRead ? logoRead.forRecord(id, plate) : { make: ocr?.make ?? '', source: undefined };
-    return { make: makeForPlate(read.make, ocr?.plate ?? '', plate), source: read.source };
+    const make = makeForPlate(read.make, ocr?.plate ?? '', plate);
+    // Without the make its source goes too: "the officer chose none" was for the other car.
+    return { make, source: make ? read.source : undefined };
   };
   /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */
   const MAKE_WAIT_MS = 3_000;
@@ -2762,7 +2770,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const makeNote = (): TemplateResult | typeof nothing => {
     if (!fromPatrol) return nothing;
     if (logoRead && !logoRead.read) return html`<p class="mt-3 text-sm text-neutral-600" data-testid="review-make">Reading make…</p>`;
-    const read: { make: string; source?: 'logo' } = logoRead?.read ?? { make: ocr?.make ?? '' };
+    const read: { make: string; source?: MakeSource } = logoRead?.read ?? { make: ocr?.make ?? '' };
     const make = makeForPlate(read.make, ocr?.plate ?? '', normalisePlate(plateInput));
     if (!make) return nothing;
     const from = makeSourceLabel({ vehicleRead: { make, ...(read.source ? { makeSource: read.source } : {}) } });

@@ -2276,12 +2276,25 @@ async function main() {
   await page.$$eval('[data-testid=pay-source]', (buttons) => buttons.find((button) => button.textContent.trim() === 'Ticket').click());
   await page.click('[data-testid=pay-save]');
   await page.waitForFunction((selector) => /No payment/i.test(document.querySelector(selector)?.textContent), {}, card);
+  // Review of #201: an open make (or state) form is dropped when the plate is corrected, as the record may join another timing.
+  await page.goto(`${ORIGIN}/#/record/CARD01`);
+  await page.waitForSelector('[data-testid=record-make-edit]', { visible: true });
+  await page.click('[data-testid=record-make-edit]');
+  await type('[data-testid=record-make-input]', 'Ford');
+  await page.click('[data-testid=record-state-edit]');
+  await click('Edit plate');
+  await type('#edit-plate', 'CARD06');
+  await click('Save and recheck');
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent.includes('CARD06'), { timeout: 10000 });
+  if (await page.$('[data-testid=record-make-form], [data-testid=record-state-select]')) throw new Error("another plate's make or state form stayed open after the plate was corrected");
   await page.evaluate(async (ids) => {
     const db = await new Promise((resolve) => {
       const request = indexedDB.open('platewatch');
       request.onsuccess = () => resolve(request.result);
     });
     const tx = db.transaction(['scans', 'observations'], 'readwrite');
+    // The corrected plate's own timing.
+    tx.objectStore('observations').getAll().onsuccess = (e) => { for (const o of e.target.result) if (ids.includes(o.firstScanId)) tx.objectStore('observations').delete(o.id); };
     for (const id of ids) {
       tx.objectStore('scans').delete(id);
       tx.objectStore('observations').delete(id);
@@ -3109,6 +3122,11 @@ async function main() {
     await p2.waitForFunction(() => ['QVN358', 'LKT308', 'RES001'].every((plate) => window.__patrol.calls.some((c) => c.method === 'showMake' && c.options.plate === plate && c.options.text === 'Mazda (logo)')), { timeout: 20000 });
     const makesShown = (await calls('showMake')).map((c) => c.plate), logosRead = (await calls('readLogo')).length;
     if (new Set(makesShown).size !== makesShown.length) throw new Error(`a make shown twice: ${makesShown}`);
+    // Review of #201: a badge read after the logo wins on the record, so review shows it too.
+    for (const plate of ['HTD453', 'MWD552']) await p2.evaluate((p) => window.__patrol.emit('badge', { plate: p, badge: 'TOYOTA' }), plate);
+    await p2.waitForFunction(() => ['HTD453', 'MWD552'].every((plate) => window.__patrol.calls.some((c) => c.method === 'showMake' && c.options.plate === plate && c.options.text === 'Toyota (badge)')), { timeout: 10000 });
+    const badgeInReview = (plate) => p2.waitForFunction(() => /Toyota.*Read from the badge/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 })
+      .catch(() => { throw new Error(`review of ${plate} does not show the badge on its record`); });
     // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
     // from its banner has left the queue.
     await p2.evaluate(() => window.__patrol.emit('finished', {}));
@@ -3135,6 +3153,7 @@ async function main() {
     await sleep(3000);
     await p2.click('[data-testid=next-scan]');
     await waitPlate('HTD453');
+    await badgeInReview('HTD453');
     await p2.click('[data-testid=dismiss]');
     await waitPlate('BAD999');
     const retired = await p2.evaluate(() => new Promise(resolve => {
@@ -3194,6 +3213,7 @@ async function main() {
     if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate to dismiss is not shown under its own list');
     await p2.click('[data-testid=dismiss]');
     await waitPlate('MWD552');
+    await badgeInReview('MWD552'); // after a restart
     const thrown = await p2.evaluate((names) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('dismissed').objectStore('dismissed').getAll().onsuccess = async (ev) => {
         const d = ev.target.result.filter((x) => x.plate === 'HBC327').sort((a, b) => b.createdAt - a.createdAt)[0];

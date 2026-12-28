@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { confirmSeenElsewhere, dismissOverstay, fillTimingMake, getScan, saveScan, setTimingMake, settleTimingMake } from '../src/lib/db';
-import { combineMakes, LiveLogo, LogoReads, makeLine, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
+import { combineMakes, LiveLogo, LogoReads, makeLine, makeOnRecord, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
 import { DEFAULT_SETTINGS, type Observation, type ScanRecord } from '../src/lib/types';
 import { inheritVehicle, makeSourceLabel, mergeReads, sightingVehicle, vehicleRead, withOfficerMake, withReadMake, withSettledMake } from '../src/lib/vehicleRead';
 
@@ -160,6 +160,21 @@ describe('a make shown on patrol', () => {
     // Another photo of the same car may show the logo better.
     expect(none.known('/b.jpg')).toBeNull();
   });
+  it('stays the badge at review when the logo names another make, its read ended or not', () => {
+    const kept = { make: 'Toyota' };
+    expect(makeOnRecord({ vehicleRead: { make: 'Toyota' } }, 'Toyota')).toEqual(kept);
+    // Restored after a restart, without the badge that came after the record was saved.
+    expect(makeOnRecord({ vehicleRead: { make: 'Toyota' } }, '')).toEqual(kept);
+    // The badge's own save has not ended yet.
+    expect(makeOnRecord({ vehicleRead: { make: 'Mazda', makeSource: 'logo' } }, 'Toyota')).toEqual(kept);
+    // The officer's, set or cleared, before all.
+    expect(makeOnRecord({ vehicleRead: { make: 'Ford', makeSource: 'officer' } }, 'Toyota')).toEqual({ make: 'Ford', source: 'officer' });
+    expect(makeOnRecord({ vehicleRead: { makeSource: 'officer' } }, 'Toyota')).toEqual({ make: '', source: 'officer' });
+    // Not settled on patrol: the photo's text and the logo decide, none when they disagree.
+    expect(makeOnRecord({ vehicleRead: { make: 'Mazda', makeSource: 'logo' } }, '')).toBeNull();
+    expect(makeOnRecord({}, '')).toBeNull();
+    expect(makeOnRecord(undefined, 'Toyota')).toBeNull();
+  });
   it('that ends while the photo text is read is used, so text naming another make can clear it', async () => {
     const live = new LiveLogo('/a.jpg');
     const both = await textThenLogo(live, '/a.jpg', async () => { live.end('Mazda'); return 'Ford'; });
@@ -229,6 +244,15 @@ describe("the officer's make on a saved record", () => {
     expect((await getScan('o1'))?.vehicleRead).toEqual({ make: 'Ford', makeSource: 'officer' });
     expect((await getScan('o2'))?.vehicleRead).toEqual({ make: 'Ford', makeSource: 'officer' });
     expect((await getScan('o3'))?.vehicleRead).toEqual({ make: 'Mazda', makeSource: 'logo' });
+  });
+  it('is not saved from a form opened on another timing', async () => {
+    const scan = (id: string, observationId: string, vehicleRead: ScanRecord['vehicleRead']) => ({ id, listId: 'l', observationId, plate: 'JON123', key: 'JON123', outcome: 'recorded', createdAt: 1, meta: {}, image: new Blob(), thumb: new Blob(), vehicleRead }) as unknown as ScanRecord;
+    await saveScan(scan('j1', 'first', { make: 'Toyota', makeSource: 'officer' }));
+    // Its plate was corrected, which joined it to the first timing, after the form was opened on `second`.
+    await saveScan(scan('j2', 'first', {}));
+    await expect(setTimingMake('j2', 'JON123', 'Ford', 'second')).rejects.toThrow('Record changed');
+    expect((await getScan('j1'))?.vehicleRead).toEqual({ make: 'Toyota', makeSource: 'officer' });
+    expect(await setTimingMake('j2', 'JON123', 'Kia', 'first')).toBe(2);
   });
   it('and every other make say where they came from', () => {
     expect(makeSourceLabel({ vehicleRead: { make: 'Mazda', makeSource: 'logo' } })).toBe('Read from the logo');

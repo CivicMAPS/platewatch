@@ -361,11 +361,11 @@ export function recordView(params: Record<string, string>, app: App): View {
   const saveState = async () => {
     const state = stateDraft;
     if (!scan || !state || !(PLATE_STATE_CODES as readonly string[]).includes(state)) return;
-    const plate = scan.plate;
+    const { plate, observationId } = scan;
     try {
       // One vehicle: every sighting in the timing takes the officer's state, except issued evidence,
       // in one transaction.
-      const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) })));
+      const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) }), false, observationId ?? null));
       stateDraft = null;
       app.toast(`State set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
     } catch (error) {
@@ -378,9 +378,9 @@ export function recordView(params: Record<string, string>, app: App): View {
   const saveMake = async (was: string, wasFrom: string) => {
     if (!scan || makeDraft === null) return;
     const make = canonicalOption(VEHICLE_MAKES, makeDraft.trim());
-    const { plate } = scan;
+    const { plate, observationId } = scan;
     try {
-      const changed = await serialPayment(() => setTimingMake(id, plate, make));
+      const changed = await serialPayment(() => setTimingMake(id, plate, make, observationId ?? null));
       void logDiag('make_set', { plate, scanId: id, from: was, source: wasFrom, to: make });
       makeDraft = null;
       app.toast(`${make ? `Make set to ${make}` : 'Make cleared'}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
@@ -406,6 +406,8 @@ export function recordView(params: Record<string, string>, app: App): View {
       getOutbox(),
     ]);
     if (disposed || version !== loadVersion) return;
+    // A corrected plate can join another car's timing: a make or state being typed was not for that one (review of #201).
+    if (scan && (scan.plate !== s.plate || (scan.observationId ?? null) !== (s.observationId ?? null))) makeDraft = stateDraft = null;
     scan = s;
     list = currentList;
     observation = timing;

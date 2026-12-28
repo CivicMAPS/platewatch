@@ -257,10 +257,28 @@ describe('a make shown on patrol', () => {
     done.handOver();
     expect(done.handedOver).toBe(false);
   });
+  it('gives another photo of the car the same answer whether it ends before or after the review starts', () => {
+    for (const make of ['Mazda', '', null]) {
+      const live = new LiveLogo('/a.jpg');
+      const got: (string | null)[] = [];
+      expect(live.whenRead('/b.jpg', (m) => got.push(m))).toBe(true);
+      live.end(make);
+      expect(got).toEqual([live.known('/b.jpg')]);
+      expect(got).toEqual([make || null]);
+    }
+  });
+  it('lets go of the picture when it ends, and still knows the make', () => {
+    for (const make of ['Mazda', '', null]) {
+      const live = new LiveLogo('/a.jpg');
+      live.job = { plate: 'AAA111', area: 'data:image/jpeg;base64,AAAA', text: '', done: () => undefined };
+      live.end(make);
+      expect(live.job).toBeNull();
+      expect(live.known('/a.jpg')).toBe(make);
+    }
+  });
   it('still running gives its answer to the review of the same photo, once', () => {
     const live = new LiveLogo('/a.jpg');
     const got: (string | null)[] = [];
-    expect(live.whenRead('/b.jpg', (m) => got.push(m))).toBe(false);
     expect(live.whenRead('/a.jpg', (m) => got.push(m))).toBe(true);
     live.end('Ford');
     live.end('Mazda');

@@ -617,6 +617,27 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
     } catch { /* the officer can still choose the make */ }
   };
+  /**
+   * The logo of a photo not read on patrol, in review or accepted without it: what the car's read still
+   * running gives, else this photo's own (`area`, null when it has none).
+   */
+  const logoAfterPatrol = (item: Queued, area: string | null, text: string, done: (make: string, source?: 'logo' | 'unclear') => void) => {
+    const readNow = () => {
+      if (area) logoReads.add({ plate: item.s.plate, area, text, done });
+      else done(text);
+    };
+    const live = item.rt?.logo;
+    live?.handOver();
+    // Still being read since the patrol: its answer is used, and this photo is read only when it gave none.
+    const waits = live?.whenRead(item.s.path, (logo) => {
+      if (logo === null) return readNow();
+      const both = combineMakes(text, logo);
+      done(both.make, both.makeSource);
+    });
+    if (!waits) readNow();
+    // A hot phone holds back a read without text: with it, the make is there at once.
+    else if (live?.job) logoReads.withText(live.job, text);
+  };
   /** The logo read of the capture open in review, or null when its logo is not read. */
   let logoRead: ReviewMake | null = null;
   const readLogoInReview = async (item: Queued, frame: HTMLCanvasElement, text: string) => {
@@ -631,7 +652,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Read on patrol already: not read twice.
     const known = logoOnRecord(saved, item.s.plate, item.rt?.logo, item.s.path);
     const area = known === null && hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
-    if (known === null && !area) return;
+    if (known === null && !area && !item.rt?.logo?.pending) return;
     const mine = new ReviewMake(async (id, plate, make, source) => {
       const own = readForPlate({ make, source }, item.s.plate, plate);
       if (!own.make && !own.source) return;
@@ -649,18 +670,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Not while the capture is still opening: it draws itself, and there may be no result to draw yet.
       if (!disposed && logoRead === mine && phase === 'confirm' && reviewing === item) app.update();
     };
-    const withLogo = (logo: string) => {
-      const both = combineMakes(text, logo);
+    if (known !== null) {
+      const both = combineMakes(text, known);
       return end(both.make, both.makeSource);
-    };
-    if (known !== null) return withLogo(known);
-    const readNow = () => logoReads.add({ plate: item.s.plate, area: area!, text, done: (make, source) => void end(make, source) });
-    const live = item.rt?.logo;
-    live?.handOver();
-    // Still being read since the patrol: its answer is used, not a second read.
-    if (!live?.whenRead(item.s.path, (logo) => { if (logo === null) readNow(); else void withLogo(logo); })) readNow();
-    // A hot phone holds back a read without text: with it, the make is there at once.
-    else if (live.job) logoReads.withText(live.job, text);
+    }
+    logoAfterPatrol(item, area, text, (make, source) => void end(make, source));
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: MakeSource } => {
@@ -684,11 +698,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (known !== null) return void (text && !badge && await settleMakeAtRead(item, combineMakes(text, known).make));
       const area = logo ? logoArea(frame, item.s) : null;
       // A badge read on patrol is on the record already: its logo is read for the log only.
-      if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => {
+      logoAfterPatrol(item, area, text, (make, source) => {
         if (badge) return;
         void (source === 'unclear' ? settleMakeAtRead(item, '') : saveLateMake(item, make, source ?? 'photo'));
-      } });
-      else await saveLateMake(item, text, 'photo');
+      });
     },
     release: () => void patrol.release({path:item.s.path}),
   });
@@ -721,7 +734,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!kept.badge && dropped.badge) {
       kept.badge = dropped.badge;
       void saveLateMake(kept, makeFromText(dropped.badge), 'badge');
-      showUnsavedMake(kept);
     }
     mergeReadState(kept.s, dropped.s);
     const latest = (dropped.lastAt ?? dropped.s.at) >= (kept.lastAt ?? kept.s.at);
@@ -1384,11 +1396,17 @@ export function scanView(params: Record<string, string>, app: App): View {
         else {
           const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
           const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
+          const badgeBefore = queue[dedup.index]!.badge;
           mergeQueued(kept, dropped, { mode, action: dedup.action });
           // The window rolls: this repeat restarts it, from where it was seen.
           kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, item.s.at);
           kept.lastLocation = location;
           if (dedup.action === 'replace') queue[dedup.index] = item;
+          // The other capture's badge is new for this car.
+          if (kept.badge && kept.badge !== badgeBefore) {
+            if (kept === item) void saveLateMake(kept, makeFromText(kept.badge), 'badge');
+            showUnsavedMake(kept);
+          }
         }
       }));
       listeners.push(await patrol.addListener('noRead', n => { void logDiag('no_read', noReadEvent(n.choice, n.state)); }));

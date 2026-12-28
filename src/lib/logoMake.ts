@@ -58,9 +58,9 @@ export const makeLine = (plate: string, make: string, source: string | undefined
 export class LiveLogo {
   private make: string | null = null;
   private ended = false;
-  /** The read itself, for the review to add the photo's text to. */
+  /** The read itself while it is pending, for the review to add the photo's text to. It holds the picture: let go at the end. */
   job: LogoJob | null = null;
-  private readonly waiting: ((make: string | null) => void)[] = [];
+  private readonly waiting: { path: string; then: (make: string | null) => void }[] = [];
   /** The review, or the reads after the patrol, took this photo before its read ended: they fill the record. */
   handedOver = false;
   constructor(private readonly path: string) {}
@@ -69,12 +69,17 @@ export class LiveLogo {
   end(make: string | null): void {
     this.make = make;
     this.ended = true;
-    for (const then of this.waiting.splice(0)) then(make);
+    this.job = null;
+    for (const w of this.waiting.splice(0)) w.then(this.known(w.path));
   }
-  /** `then` when the read of the photo at `path` ends; false when it is not being read. */
+  get pending(): boolean { return !this.ended; }
+  /**
+   * `then` with what `known(path)` says once the read ends; false when it has ended. Also for another
+   * photo of the same car: its make must not depend on which came first, the read's end or the review.
+   */
   whenRead(path: string, then: (make: string | null) => void): boolean {
-    if (this.ended || path !== this.path) return false;
-    this.waiting.push(then);
+    if (this.ended) return false;
+    this.waiting.push({ path, then });
     return true;
   }
   handOver(): void { this.handedOver ||= this.make === null; }

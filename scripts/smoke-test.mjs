@@ -3034,21 +3034,21 @@ async function main() {
     // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
     // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
     let jitter = 0;
-    const sight = async (plate, accuracy = GPS.accuracy, manual = false, captureMode = 'multi') => {
+    const sight = async (plate, accuracy = GPS.accuracy, manual = false, captureMode = 'multi', badge = undefined) => {
       jitter += 1e-7;
       await p2.setGeolocation({ ...GPS, accuracy, latitude: GPS.latitude + jitter });
       await sleep(150);
-      return sightNow(plate, manual, captureMode);
+      return sightNow(plate, manual, captureMode, badge);
     };
-    const sightNow = (plate, manual = false, captureMode = 'multi') => p2.evaluate((plate, manual, captureMode) => {
+    const sightNow = (plate, manual = false, captureMode = 'multi', badge = undefined) => p2.evaluate((plate, manual, captureMode, badge) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');
-      g.fillStyle = '#556'; g.fillRect(0, 0, 1280, 720);
+      g.fillStyle = manual ? '#565' : '#556'; g.fillRect(0, 0, 1280, 720); // the shutter's is another photo
       g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
-      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1 });
-    }, plate, manual, captureMode);
+      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1, ...(badge ? { badge } : {}) });
+    }, plate, manual, captureMode, badge);
 
     const waitConfirm = (plate) => p2.waitForFunction((p) => window.__patrol.calls.some((c) => c.method === 'showConfirm' && c.options.plate === p), { timeout: 20000 }, plate);
     // PR #186 review: a shutter capture replaces the queue entry of a timing saved on a ±15 m fix. Its own
@@ -3424,6 +3424,32 @@ async function main() {
     await waitPlate('FQH307');
     await p2.waitForFunction(() => /Ford/.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 })
       .catch(() => { throw new Error('on a hot phone the make from text waits for the logo'); });
+    // Review of #202: a shutter capture brings the badge itself.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogo: 'fail' });
+    await sight('DRV593');
+    await sleep(2000);
+    await sight('DRV593', undefined, true, 'multi', 'TOYOTA');
+    await lineOf('DRV593', 'Toyota (badge)');
+    // Review of #202: two photos of one car, Mazda then Ford. The saved make is the same whether the first
+    // one's logo read ends on patrol or during the review, reviewed or accepted without review.
+    for (const [plate, ms, url] of [['KNP518', '0', `${ORIGIN}/#/scan/platewatch:no-list`], ['WZF264', '6000', `${ORIGIN}/#/scan/platewatch:no-list`], ['BTR806', '6000', timedUrl.replace('#/list/', '#/scan/')]]) {
+      await patrolOn(url, { smokeLogoMs: ms });
+      await sight(plate, 8);
+      await waitCalls('readLogo', 1);
+      await p2.evaluate(() => { sessionStorage.setItem('smokeLogo', 'Ford'); sessionStorage.setItem('smokeLogoMs', '0'); });
+      await sleep(2000);
+      await sight(plate, 8, true);
+      await sleep(1000);
+      await p2.evaluate(() => window.__patrol.emit('finished', {}));
+      if (plate !== 'BTR806') {
+        await waitPlate(plate);
+        await p2.click('[data-testid=check]');
+        await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+      }
+      let makes = '';
+      for (let i = 0; i < 20 && !/[A-Z]/.test(makes); i++) { await sleep(500); makes = await singleMakes([plate]); }
+      if (makes !== 'Mazda:logo') throw new Error(`${plate}: two photos of one car saved as ${makes}`);
+    }
     // Saved from the banner's answer while its logo is still being read.
     await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
     // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.

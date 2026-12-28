@@ -173,6 +173,7 @@ File: `platewatch-allow-list-template.csv`. **One row per permit, one permit per
 | `registration_state` | | Blank is read as `VIC` |
 | `registration_type`, `type`, `make`, `colour` | When known | From the fixed lists above |
 | `label` | When the date is assumed | Say so here |
+| `streets` | | Extra streets a street permit covers: plain names with `;` between them, `Example Street;Sample Road`. No brackets or quotes |
 
 ¹ The importer does not insist on it. PlateWatch's requirements do.
 

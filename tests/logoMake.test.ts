@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { confirmSeenElsewhere, dismissOverstay, fillTimingMake, getScan, saveScan, setTimingMake, settleTimingMake } from '../src/lib/db';
-import { combineMakes, LiveLogo, LogoReads, makeLine, ReviewMake, type LogoRead } from '../src/lib/logoMake';
+import { combineMakes, LiveLogo, LogoReads, makeLine, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
 import { DEFAULT_SETTINGS, type Observation, type ScanRecord } from '../src/lib/types';
 import { inheritVehicle, makeSourceLabel, mergeReads, sightingVehicle, vehicleRead, withOfficerMake, withReadMake, withSettledMake } from '../src/lib/vehicleRead';
 
@@ -159,6 +159,17 @@ describe('a make shown on patrol', () => {
     expect(none.known('/a.jpg')).toBe('');
     // Another photo of the same car may show the logo better.
     expect(none.known('/b.jpg')).toBeNull();
+  });
+  it('that ends while the photo text is read is used, so text naming another make can clear it', async () => {
+    const live = new LiveLogo('/a.jpg');
+    const both = await textThenLogo(live, '/a.jpg', async () => { live.end('Mazda'); return 'Ford'; });
+    expect(both).toEqual({ text: 'Ford', known: 'Mazda' });
+    expect(live.handedOver).toBe(false);
+    // Still not read by then: the read after the patrol fills the record instead.
+    const slow = new LiveLogo('/a.jpg');
+    expect(await textThenLogo(slow, '/a.jpg', async () => 'Ford')).toEqual({ text: 'Ford', known: null });
+    expect(slow.handedOver).toBe(true);
+    expect(await textThenLogo(undefined, '/a.jpg', async () => '')).toEqual({ text: '', known: null });
   });
   it('is left to the review when that starts first', () => {
     const live = new LiveLogo('/a.jpg');

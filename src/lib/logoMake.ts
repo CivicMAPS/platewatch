@@ -53,6 +53,18 @@ export class LiveLogo {
   known(path: string): string | null { return this.make || (path === this.path ? this.make : null); }
 }
 
+/**
+ * The photo's text, then what the patrol's logo read gave by the time the text is known: it can end
+ * while the text is read, its make then saved already (Codex P2 on PR #201). When it has not ended,
+ * `known` is null and it no longer fills the record: the caller reads the logo.
+ */
+export async function textThenLogo(live: LiveLogo | undefined, path: string, readText: () => Promise<string>): Promise<{ text: string; known: string | null }> {
+  const text = await readText();
+  const known = live?.known(path) ?? null;
+  if (known === null) live?.handOver();
+  return { text, known };
+}
+
 export interface LogoJob {
   plate: string;
   area: string;

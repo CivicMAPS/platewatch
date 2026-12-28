@@ -67,7 +67,7 @@ import { sectionMap } from '../sectionMap';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatCountdown, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, ReviewMake } from '../../lib/logoMake';
+import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, ReviewMake, textThenLogo } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -611,16 +611,14 @@ export function scanView(params: Record<string, string>, app: App): View {
   const readMakeThenRelease = (item: Queued) => patrolPhotos.add({
     read: async () => {
       const badge = makeFromText(item.badge ?? ''), logo = settings().logoReader;
-      const known = item.rt?.logo?.known(item.s.path) ?? null;
-      if (!hasNativeOcr() || (badge && (!logo || known !== null))) return;
+      if (!hasNativeOcr() || (badge && (!logo || (item.rt?.logo?.known(item.s.path) ?? null) !== null))) return;
       const response = await fetch(frameUrlFor(item.s));
       if (!response.ok) return;
       const frame = await fileToCanvas(await response.blob());
-      const text = badge || await readFrameMake(frame, item.s);
+      const { text, known } = await textThenLogo(item.rt?.logo, item.s.path, async () => badge || readFrameMake(frame, item.s));
       // Its logo was read on patrol: only the text is new.
-      if (known !== null) return void (text && await settleMakeAtRead(item, combineMakes(text, known).make));
+      if (known !== null) return void (text && !badge && await settleMakeAtRead(item, combineMakes(text, known).make));
       const area = logo ? logoArea(frame, item.s) : null;
-      if (area) item.rt?.logo?.handOver();
       // A badge read on patrol is on the record already: its logo is read for the log only.
       if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => { if (!badge) void saveLateMake(item, make, source ?? 'photo'); } });
       else await saveLateMake(item, text, 'photo');

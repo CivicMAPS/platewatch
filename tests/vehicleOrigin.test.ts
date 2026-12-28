@@ -54,6 +54,13 @@ describe('a disagreement between text and logo', () => {
     await fillTimingMake(id('a'), 'QVN358', '', 'unclear');
     expect([await shown(id('a')), await shown(id('b'))]).toEqual(['Badge and logo differ', 'Badge and logo differ']);
   });
+  it('on the first photo leaves a make the later photo gave by itself', async () => {
+    await two();
+    await resight('c', 10);
+    await fillTimingMake(id('b'), 'QVN358', 'Mazda', 'logo');
+    await settleTimingMake(id('a'), 'QVN358', '');
+    expect([await shown(id('a')), await shown(id('b')), await shown(id('c'))]).toEqual(['Badge and logo differ', 'Read from the logo', 'Read from the logo']);
+  });
   it('takes back that photo\'s logo make, and leaves one from another photo', async () => {
     await two({ make: 'Mazda', makeSource: 'logo' });
     await settleTimingMake(id('b'), 'QVN358', '');
@@ -126,6 +133,20 @@ describe('a corrected plate', () => {
     expect(confirmedMakes([await get(a.id), await get(b.id)], []).makes.size).toBe(0);
     expect((await get(a.id)).vehicleRead).toEqual({ make: 'Ford' });
   });
+  it('drops it from a later sighting that inherited it too, whichever of the two was another car', async () => {
+    for (const [gone, stays] of [['a', 'b'], ['b', 'a']] as const) {
+      await two({ make: 'Ford' });
+      for (const name of ['a', 'b']) await saveScan(confirmedVehicle(await get(id(name)), 'Toyota', 'Red', id(name === 'a' ? 'b' : 'a'), id('a')));
+      await resight('c', 10, { colour: 'Grey' });
+      expect((await get(id('c'))).vehicleRead).toEqual({ make: 'Toyota', makeSource: 'officer', colour: 'Red' });
+      await correctRecord(id(gone), 'XYZ789', 'QVN358');
+      expect((await get(id('c'))).vehicleRead).toEqual({ colour: 'Grey' });
+      expect(confirmedMakes([await get(id(stays)), await get(id('c'))], []).makes.size).toBe(0);
+      await correctRecord(id(gone), 'QWE456', 'XYZ789');
+      n++;
+      obs = timing(`o-${n}`, 'QVN358', id('a'));
+    }
+  });
   it('drops what a sighting saved by an earlier version inherited', async () => {
     await two({ make: 'Toyota', makeSource: 'officer' });
     const { vehicleFrom: _from, ...old } = await get(id('b'));
@@ -146,7 +167,7 @@ describe('a corrected plate', () => {
       const { vehicleFrom: _from, ...old } = await get(id('b'));
       await saveScan(old);
       await save();
-      for (const name of ['a', 'b', 'c']) for (const from of Object.values((await getScan(id(name)))?.vehicleFrom ?? {})) expect([id('a'), id('b')]).toContain(from);
+      for (const name of ['a', 'b', 'c']) for (const from of Object.values((await getScan(id(name)))?.vehicleFrom ?? {}).flat()) expect([id('a'), id('b')]).toContain(from);
       await correctRecord(id('a'), 'XYZ789', 'QVN358');
       expect((await get(id('b'))).vehicleRead?.colour).toBe('Red');
       await correctRecord(id('a'), 'QWE456', 'XYZ789');
@@ -156,7 +177,7 @@ describe('a corrected plate', () => {
     // A first sighting confirmed by an earlier version gives its own ID on.
     await saveScan({ ...row(id('a'), 0, { make: 'Kia', colour: 'Blue' }), vehicleSource: 'officer' }, obs);
     await resight('b', 5);
-    expect((await get(id('b'))).vehicleFrom).toEqual({ make: id('a'), colour: id('a') });
+    expect((await get(id('b'))).vehicleFrom).toEqual({ make: [id('a')], colour: [id('a')] });
   });
   it('keeps the origin through a screen\'s older copy saved later', async () => {
     await two();

@@ -826,10 +826,10 @@ export interface ScanRecord {
    */
   vehicleSource?: 'inherited' | 'officer';
   /**
-   * The parts of `vehicleRead` that came from another sighting of the timing, with that sighting's ID;
-   * a part not named is this record's own. A plate correction takes back what crossed over (review of #201).
+   * The parts of `vehicleRead` that came from another sighting of the timing, with that sighting's ID
+   * (both, for one confirmed on a comparison of two); a part not named is this record's own. A plate correction takes back what crossed over (review of #201).
    */
-  vehicleFrom?: { make?: string; colour?: string; state?: string };
+  vehicleFrom?: { make?: string[]; colour?: string[]; state?: string[] };
   /** 8 Dec item 3: what this record had of its own where `vehicleRead` holds another sighting's. Never shown as its value; a plate correction goes back to it. */
   autoVehicleRead?: ScanRecord['vehicleRead'];
   /** Patrol capture with other readings: the readings offered and the one the officer kept (field test item 8). */

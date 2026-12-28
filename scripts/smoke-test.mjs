@@ -401,14 +401,17 @@ async function main() {
   const longPermit = 'TEST/0123456789012345678901234567890123456789/2026';
   const address = '501 Synthetic Long Street, Test Suburb VIC 3000';
   await writeFile(csv, [
-    'list_name,plate,permit_no,council,valid_from,valid_to,parking_area,street_number,street,label',
-    `Synthetic RPP Zone 24,ZXQ241,${longPermit},com,2026-01-01,2027-12-31,24,501,"Synthetic Long Street, Test Suburb VIC 3000",Resident concession`,
+    'list_name,plate,permit_no,council,valid_from,valid_to,parking_area,street_number,street,label,office_ref',
+    `Synthetic RPP Zone 24,ZXQ241,${longPermit},com,2026-01-01,2027-12-31,24,501,"Synthetic Long Street, Test Suburb VIC 3000",Resident concession,A1`,
     '',
   ].join('\n'));
   await page.goto(`${ORIGIN}/#/import`);
   await page.waitForSelector('[data-testid=import-file]');
   await (await page.$('[data-testid=import-file]')).uploadFile(csv);
   await page.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true });
+  // Owner 28/12/2026: a column PlateWatch does not know is named, never dropped in silence.
+  if (!(await page.$eval('[data-testid=import-unused]', (e) => e.innerText)).includes('office_ref')) throw new Error('an unknown CSV column is not reported');
+  if (process.env.IMPORT_SHOT) await page.screenshot({ path: process.env.IMPORT_SHOT, fullPage: true });
   await page.click('[data-testid=import-save]');
   await waitText('Zone 12 residents');
   if (await page.$('[aria-label="Scan Synthetic RPP Zone 24"]')) throw new Error('RPA allow list visible without a filter');

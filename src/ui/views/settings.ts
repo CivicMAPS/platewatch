@@ -254,9 +254,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       });
       const added = permits.length - kept.length - removed.length;
       const skipped = r.issues.length ? ` ${r.issues.length} row(s) skipped (${r.issues[0]!.row ? `row ${r.issues[0]!.row}: ` : ''}${r.issues[0]!.message}).` : '';
+      const unusedNote = r.unusedColumns?.length ? ` Columns not used: ${r.unusedColumns.join(', ')}.` : '';
       const protectedNote = kept.length ? ` Kept as tagged: ${kept.map((f) => f.plate).join(', ')}.` : '';
       const removedNote = removed.length ? ` Not re-added: ${removed.map((f) => f.plate).join(', ')}.` : '';
-      app.toast(`${added} permit(s) imported.${protectedNote}${removedNote}${skipped}`, added ? (skipped || protectedNote || removedNote ? 'warn' : 'success') : 'error');
+      app.toast(`${added} permit(s) imported.${protectedNote}${removedNote}${skipped}${unusedNote}`, added ? (skipped || protectedNote || removedNote || unusedNote ? 'warn' : 'success') : 'error');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {

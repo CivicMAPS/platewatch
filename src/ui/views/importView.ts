@@ -198,6 +198,7 @@ export function importView(_p: Record<string, string>, app: App): View {
     const replacing = ps.filter((x) => taggedKeys.has(plateKey(normalisePlate(x.plate)))).length;
     const issues = results.flatMap((r) => r.issues);
     const skipped = results.flatMap((r) => r.skipped.map((s) => `${r.file}: ${s}`));
+    const unused = results.filter((r) => r.unusedColumns?.length);
     const shown = showAllIssues ? issues : issues.slice(0, ISSUES_SHOWN);
     return html`<section class="card mt-4" data-testid="import-summary">
         <h2 class="section-title">Files</h2>
@@ -243,6 +244,15 @@ export function importView(_p: Record<string, string>, app: App): View {
               ${shown.map((i) => html`<li><span class="font-plate text-xs text-neutral-600">${i.file}${i.row ? ` row ${i.row}` : ''}:</span> ${i.message}</li>`)}
             </ul>
             ${issues.length > shown.length ? html`<button type="button" class="btn-ghost mt-2" @click=${() => { showAllIssues = true; app.update(); }}>Show all ${issues.length}</button>` : nothing}
+          </section>`
+        : nothing}
+      ${unused.length
+        ? html`<section class="card mt-4" data-testid="import-unused">
+            <h2 class="section-title flex items-center gap-1.5">${icon('alert', 'h-4 w-4')} Columns not used</h2>
+            <p class="text-sm">PlateWatch does not know these columns, so nothing in them was imported. Check each one for a mistake in its name.</p>
+            <ul class="mt-2 grid gap-1 text-sm">
+              ${unused.map((r) => html`<li><span class="font-plate text-xs text-neutral-600">${r.file}:</span> ${r.unusedColumns!.join(', ')}</li>`)}
+            </ul>
           </section>`
         : nothing}
       ${skipped.length

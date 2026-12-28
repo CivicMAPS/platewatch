@@ -3297,21 +3297,21 @@ async function main() {
     if (recordedOn !== other.id) throw new Error(`capture after the restored review recorded on ${recordedOn}, not the run's list ${other.id}`);
     // Review of #201: a Single capture has no record until Check, so what review found goes with it. Text
     // and logo differ on the first; on the second only the logo is read, after Record anyway.
-    const single = async (reads) => {
+    const single = async (reads, plate = 'QVS358') => {
       await p2.evaluate((r) => { sessionStorage.clear(); for (const [k, v] of Object.entries(r)) sessionStorage.setItem(k, v); }, reads);
       await p2.goto(timedUrl.replace('#/list/', '#/scan/'));
       await p2.reload();
       await p2.waitForSelector('[aria-label="Start walking patrol"]', { visible: true, timeout: 20000 });
       await p2.click('[aria-label="Start walking patrol"]');
       await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
-      await sight('QVS358', undefined, false, 'single');
+      await sight(plate, undefined, false, 'single');
       await p2.evaluate(() => window.__patrol.emit('finished', {}));
-      await waitPlate('QVS358');
+      await waitPlate(plate);
       await waitCalls('readLogo', 1);
     };
-    const singleMakes = () => p2.evaluate(() => new Promise((res) => {
-      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'QVS358').map((x) => `${x.vehicleRead?.make ?? ''}:${x.vehicleRead?.makeSource ?? ''}`).join()); };
-    }));
+    const singleMakes = (plates = ['QVS358']) => p2.evaluate((plates) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => plates.includes(x.plate)).sort((a, b) => a.meta.capturedAt - b.meta.capturedAt).map((x) => `${x.vehicleRead?.make ?? ''}:${x.vehicleRead?.makeSource ?? ''}`).join()); };
+    }), plates);
     await single({ smokeText: 'FORD' });
     await p2.waitForFunction(() => !document.querySelector('[data-testid=review-make]'), { timeout: 10000 });
     await p2.click('[data-testid=check]');
@@ -3327,6 +3327,39 @@ async function main() {
     await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
     await sleep(8000); // the logo read ends, and would have been saved
     if (await singleMakes() !== ':unclear,:unclear') throw new Error(`after a later logo read the two Single records hold ${await singleMakes()}`);
+    // Review of #201: text and logo differ on the second photo only, known after Record anyway. The first says nothing of it.
+    await single({ smokeLogo: 'fail' }, 'TWB641');
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    await single({ smokeText: 'FORD', smokeLogoMs: '6000' }, 'TWB641');
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=too-early-record]', { visible: true, timeout: 20000 });
+    await p2.click('[data-testid=too-early-record]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    await sleep(8000);
+    if (await singleMakes(['TWB641']) !== ':,:unclear') throw new Error(`a disagreement on the second photo only: the two records hold ${await singleMakes(['TWB641'])}`);
+    // The officer sets the first one's make, then finds the second was another car: that make is not for it.
+    const pair = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'TWB641').sort((a, b) => a.meta.capturedAt - b.meta.capturedAt).map((x) => x.id)); };
+    }));
+    await p2.goto(`${ORIGIN}/#/record/${pair[0]}`);
+    await p2.waitForSelector('[data-testid=record-make-edit]', { visible: true });
+    await p2.click('[data-testid=record-make-edit]');
+    await p2.waitForSelector('[data-testid=record-make-input]', { visible: true });
+    await p2.type('[data-testid=record-make-input]', 'Toyota');
+    await p2.click('[data-testid=record-make-save]');
+    await p2.waitForFunction(() => document.querySelector('[data-testid=record-make-value]')?.textContent.trim() === 'Toyota', { timeout: 10000 });
+    if (await singleMakes(['TWB641']) !== 'Toyota:officer,Toyota:officer') throw new Error(`the officer's make is on both sightings, not ${await singleMakes(['TWB641'])}`);
+    await p2.goto(`${ORIGIN}/#/record/${pair[1]}`);
+    const press = (label) => p2.waitForFunction((t) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === t && x.offsetParent); b?.click(); return !!b; }, { timeout: 10000 }, label);
+    await press('Edit plate');
+    await p2.waitForSelector('#edit-plate', { visible: true });
+    await p2.click('#edit-plate', { count: 3 });
+    await p2.type('#edit-plate', 'XYZ789');
+    await press('Save and recheck');
+    await p2.waitForFunction(() => document.querySelector('h1')?.textContent.includes('XYZ789'), { timeout: 10000 });
+    const after = await singleMakes(['TWB641', 'XYZ789']);
+    if (after !== 'Toyota:officer,:unclear') throw new Error(`after the second plate was corrected the two records hold ${after}`);
     await p2.evaluate(() => sessionStorage.clear());
     await p2.evaluate((old) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {

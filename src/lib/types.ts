@@ -825,8 +825,13 @@ export interface ScanRecord {
    * Absent: the automatic read (a first sighting, or a record saved before 1.3.0).
    */
   vehicleSource?: 'inherited' | 'officer';
-  /** 8 Dec item 3: the automatic make and colour read of a re-sighting, kept for audit only (never shown as its value). */
-  autoVehicleRead?: { make?: string; colour?: string };
+  /**
+   * The parts of `vehicleRead` that came from another sighting of the timing, with that sighting's ID;
+   * a part not named is this record's own. A plate correction takes back what crossed over (review of #201).
+   */
+  vehicleFrom?: { make?: string; colour?: string; state?: string };
+  /** 8 Dec item 3: what this record had of its own where `vehicleRead` holds another sighting's. Never shown as its value; a plate correction goes back to it. */
+  autoVehicleRead?: ScanRecord['vehicleRead'];
   /** Patrol capture with other readings: the readings offered and the one the officer kept (field test item 8). */
   variantCheck?: { shown: string[]; kept: string; choice: 'primary' | 'variant' | 'typed' };
   /** Tesseract mean confidence 0–100 (null for ML Kit and patrol readings, and manual entry). */

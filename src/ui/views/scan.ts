@@ -86,7 +86,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, readForPlate, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, confirmedVehicle, inheritFrom, makeForPlate, makeSourceLabel, makeFromText, readForPlate, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -1741,8 +1741,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const id = extra.id ?? (captureId ??= uid());
     const readMake = reviewMake(id, plate);
     const auto = vehicleRead(readMake.make, colour, st.state, st.stateSource, readMake.source);
-    const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
-    const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
+    const vehicle = inherit ? inheritFrom(inherit.first, auto) : auto ? { vehicleRead: auto } : {};
+    const read = vehicle.vehicleRead;
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
@@ -1770,8 +1770,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       sha256: ev.sha256,
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
-      ...(read ? { vehicleRead: read } : {}),
-      ...(inherit ? { vehicleSource: 'inherited' as const, ...(Object.keys(autoMakeColour).length ? { autoVehicleRead: autoMakeColour } : {}) } : {}),
+      ...vehicle,
       ...(vc ? { variantCheck: vc } : {}),
       ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
@@ -3252,9 +3251,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         for (const id of [...new Set([c.current.id, c.first.id])]) {
           const fresh = await getScan(id);
           if (!fresh) continue;
-          const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, makeSource: 'officer', colour }, vehicleSource: 'officer' };
-          if (!make) delete rec.vehicleRead!.make;
-          if (!colour) delete rec.vehicleRead!.colour;
+          const rec: ScanRecord = confirmedVehicle(fresh, make, colour, id === c.first.id ? c.current.id : c.first.id);
           await saveScan(rec);
           out.push(rec);
         }

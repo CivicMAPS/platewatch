@@ -3,7 +3,7 @@ import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
 import { timingWindowEnd } from './time';
-import { withOfficerMake, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
+import { sharedFrom, withDisagreement, withMakeOrigin, withOfficerMake, withOfficerState, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -551,14 +551,16 @@ async function withStoredMake(scans: { get(id: string): Promise<ScanRecord | und
   const now = await scans.get(scan.id);
   // A make the officer has since set on the record, over whatever this copy holds.
   if (now?.key === scan.key && now.vehicleRead?.makeSource === 'officer' && scan.vehicleSource !== 'officer' && scan.vehicleRead?.makeSource !== 'officer')
-    return { ...scan, vehicleRead: withOfficerMake(scan.vehicleRead, now.vehicleRead.make ?? '') };
+    return withMakeOrigin({ ...scan, vehicleRead: withOfficerMake(scan.vehicleRead, now.vehicleRead.make ?? '') }, now);
   // Badge text and logo differed: a make this copy holds from either is not brought back.
   if (now?.key === scan.key && now.vehicleRead?.makeSource === 'unclear' && scan.vehicleSource !== 'officer' && scan.vehicleRead?.makeSource !== 'officer') {
     const { make: _make, ...rest } = scan.vehicleRead ?? {};
-    return { ...scan, vehicleRead: { ...rest, makeSource: 'unclear' } };
+    return withMakeOrigin({ ...scan, vehicleRead: { ...rest, makeSource: 'unclear' } }, now);
   }
   if (scan.vehicleRead?.make) return scan;
-  return now?.key === scan.key ? withReadMake(scan, now.vehicleRead?.make ?? '', now.vehicleRead?.makeSource) : scan;
+  if (now?.key !== scan.key) return scan;
+  const out = withReadMake(scan, now.vehicleRead?.make ?? '', now.vehicleRead?.makeSource);
+  return out === scan ? scan : withMakeOrigin(out, now);
 }
 
 /**
@@ -638,20 +640,27 @@ export async function savePermitOnScan<T extends { scan: ScanRecord; flag: Plate
 
 /**
  * A make read after the sighting was saved, on it and its timing's other sightings: blanks only.
- * Nothing when the source has a make by now or the officer set its vehicle (review PW06).
+ * Nothing when the source has a make by now or the officer set its vehicle (review PW06). `unclear`
+ * is of that photo only (withDisagreement).
  */
 export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: MakeSource): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make, makeSource), true);
+  if (!make) return makeSource === 'unclear' ? settleTimingMake(scanId, plate, '') : 0;
+  return updateTimingSightings(scanId, plate, (row) => sharedFrom(row, withReadMake(row, make, makeSource), 'make', scanId), true);
 }
 
 /** Badge text read after the logo: `make` is what the two give together, over a make from the logo alone (withSettledMake). */
 export async function settleTimingMake(scanId: string, plate: string, make: string): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => withSettledMake(row, make), true);
+  return updateTimingSightings(scanId, plate, (row, source) => (make ? sharedFrom(row, withSettledMake(row, make), 'make', scanId) : withDisagreement(row, source)), true);
 }
 
 /** The officer's make, on every sighting of this car in the timing except issued evidence. '' for none. `timing`: the one the officer had open. */
 export async function setTimingMake(scanId: string, plate: string, make: string, timing?: string | null): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => ({ ...row, vehicleRead: withOfficerMake(row.vehicleRead, make) }), false, timing);
+  return updateTimingSightings(scanId, plate, (row) => sharedFrom(row, { ...row, vehicleRead: withOfficerMake(row.vehicleRead, make) }, 'make', scanId), false, timing);
+}
+
+/** The officer's state of registration, as `setTimingMake`. */
+export async function setTimingState(scanId: string, plate: string, state: string, timing?: string | null): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => sharedFrom(row, { ...row, vehicleRead: withOfficerState(row.vehicleRead, state) }, 'state', scanId), false, timing);
 }
 
 /**
@@ -662,7 +671,7 @@ export async function setTimingMake(scanId: string, plate: string, make: string,
  * `timing`, when given, is the timing it must still be in (null: none).
  * A row `update` returns as it was is not saved; with `followSource`, neither is any when that is `scanId`'s.
  */
-export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord, followSource = false, timing?: string | null): Promise<number> {
+export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord, source: ScanRecord) => ScanRecord, followSource = false, timing?: string | null): Promise<number> {
   const tx = (await db()).transaction(['scans', 'outbox'], 'readwrite');
   const scans = tx.objectStore('scans');
   const issued = (r: ScanRecord) => !!r.infringement && r.infringement.status !== 'cancelled';
@@ -672,10 +681,10 @@ export async function updateTimingSightings(scanId: string, plate: string, updat
     if (issued(fresh)) throw new Error('Issued evidence is locked.');
     const rows = fresh.observationId ? await scans.index('by-observation').getAll(fresh.observationId) : [fresh];
     let n = 0;
-    const settled = followSource && update(fresh) === fresh;
+    const settled = followSource && update(fresh, fresh) === fresh;
     for (const row of settled ? [] : rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
       if (row.key !== fresh.key || issued(row)) continue;
-      const next = update(row);
+      const next = update(row, fresh);
       if (next === row) continue;
       await scans.put(next);
       await queue(tx.objectStore('outbox'), 'scan', row.id);

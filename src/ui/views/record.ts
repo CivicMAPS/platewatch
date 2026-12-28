@@ -1,13 +1,13 @@
 import { isNoList, NO_LIST } from '../../lib/noList';
 import { comparePlates, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
-import { makeSourceLabel, recordVehicle, sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
+import { makeSourceLabel, recordVehicle, sightingVehicle, stateSourceLabel } from '../../lib/vehicleRead';
 import { getAllowLists,getHotLists,getObservations,getSharedHotLists } from '../../lib/db';
 import { isSharedHotList } from '../../lib/sharedHotLists';
 import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, updateTimingSightings } from '../../lib/db';
+import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
@@ -365,7 +365,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     try {
       // One vehicle: every sighting in the timing takes the officer's state, except issued evidence,
       // in one transaction.
-      const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) }), false, observationId ?? null));
+      const changed = await serialPayment(() => setTimingState(id, plate, state, observationId ?? null));
       stateDraft = null;
       app.toast(`State set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
     } catch (error) {

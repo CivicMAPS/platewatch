@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { confirmSeenElsewhere, dismissOverstay, fillTimingMake, getScan, saveScan, setTimingMake, settleTimingMake } from '../src/lib/db';
 import { combineMakes, LiveLogo, LogoReads, makeLine, logoOnRecord, makeOnRecord, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
 import { DEFAULT_SETTINGS, type Observation, type ScanRecord } from '../src/lib/types';
-import { inheritVehicle, makeSourceLabel, mergeReads, sightingVehicle, vehicleRead, withOfficerMake, withReadMake, withSettledMake } from '../src/lib/vehicleRead';
+import { inheritVehicle, makeSourceLabel, mergeReads, readForPlate, sightingVehicle, vehicleRead, withOfficerMake, withReadMake, withSettledMake } from '../src/lib/vehicleRead';
 
 afterEach(() => vi.useRealTimers());
 
@@ -15,7 +15,7 @@ describe('the make from badge text and logo together', () => {
     expect(combineMakes('Toyota', 'Toyota')).toEqual({ make: 'Toyota' });
     expect(combineMakes('Toyota', '')).toEqual({ make: 'Toyota' });
     expect(combineMakes('', 'Toyota')).toEqual({ make: 'Toyota', makeSource: 'logo' });
-    expect(combineMakes('Toyota', 'Mazda')).toEqual({ make: '' });
+    expect(combineMakes('Toyota', 'Mazda')).toEqual({ make: '', makeSource: 'unclear' });
     expect(combineMakes('', '')).toEqual({ make: '' });
   });
   it('is off until switched on', () => {
@@ -63,7 +63,7 @@ describe('logo reads', () => {
     expect(t.asked).toEqual(['a']);
     end(read('Kia'));
     await vi.advanceTimersByTimeAsync(1);
-    expect(t.done).toEqual(['a:Kia:logo', 'b:Ford:', 'c::']);
+    expect(t.done).toEqual(['a:Kia:logo', 'b:Ford:', 'c::unclear']);
   });
   it('wait while the phone is hot, but a make already read from text does not', async () => {
     vi.useFakeTimers();
@@ -98,8 +98,14 @@ describe('a record saved in review before its logo read ends', () => {
     const reads = new LogoReads(async () => read('Mazda'));
     reads.add({ plate: 'AAA111', area: 'a', text: 'Toyota', done: (make, source) => m.end(make, source) });
     expect(m.forRecord('r1', 'AAA111')).toEqual({ make: '' });
-    await vi.waitFor(() => expect(m.forRecord('r2', 'AAA111')).toHaveProperty('source'));
-    expect(m.forRecord('r3', 'AAA111').make).toBe('');
+    await vi.waitFor(() => expect(filled).toEqual(['r1:AAA111::unclear']));
+    // One saved after says so itself.
+    expect(m.forRecord('r2', 'AAA111')).toEqual({ make: '', source: 'unclear' });
+  });
+  it('is not filled when nothing was read', () => {
+    const { filled, m } = start();
+    m.forRecord('r1', 'AAA111');
+    m.end('');
     expect(filled).toEqual([]);
   });
   it('is filled when the read ends, every record of the capture, and later ones at once', () => {
@@ -179,7 +185,7 @@ describe('a make shown on patrol', () => {
     const saved = { plate: 'QVN358', vehicleRead: { make: 'Mazda', makeSource: 'logo' as const } };
     expect(logoOnRecord(saved, 'QVN358', undefined, '/a.jpg')).toBe('Mazda');
     // Then text naming another make still clears it.
-    expect(combineMakes('Ford', logoOnRecord(saved, 'QVN358', undefined, '/a.jpg')!)).toEqual({ make: '' });
+    expect(combineMakes('Ford', logoOnRecord(saved, 'QVN358', undefined, '/a.jpg')!)).toEqual({ make: '', makeSource: 'unclear' });
     // The timing's first sighting gave Mazda; this one's own logo read gave Ford, or has not ended.
     const live = new LiveLogo('/a.jpg');
     expect(logoOnRecord(saved, 'QVN358', live, '/a.jpg')).toBe('Mazda');
@@ -323,5 +329,31 @@ describe('text and logo that disagreed (review of PR #201)', () => {
     await settleTimingMake('u2', 'UNC111', '');
     await setTimingMake('u2', 'UNC111', 'Ford');
     expect((await getScan('u2'))?.vehicleRead).toEqual({ colour: 'White', make: 'Ford', makeSource: 'officer' });
+  });
+  it('go with a capture that had no record before Check, but not to another car', () => {
+    const both = { make: '', source: 'unclear' as const };
+    expect(readForPlate(both, 'QVN358', 'QVN358')).toEqual(both);
+    expect(readForPlate(both, 'QVN358', 'ABC123')).toEqual({ make: '' });
+    expect(readForPlate({ make: 'Mazda', source: 'logo' }, 'QVN358', 'ABC123')).toEqual({ make: '' });
+    expect(vehicleRead('', 'White', '', undefined, 'unclear')).toEqual(unclear);
+  });
+  it('keep both sightings blank when a later one reads the logo after Check', async () => {
+    for (const when of ['before', 'after']) {
+      const at = (id: string, read?: ScanRecord['vehicleRead'], more: Partial<ScanRecord> = {}) => ({ ...scan(id, read), observationId: `o-${when}`, ...more });
+      await saveScan(at(`${when}1`, when === 'before' ? unclear : { colour: 'White' }));
+      if (when === 'after') await fillTimingMake('after1', 'UNC111', '', 'unclear');
+      const first = (await getScan(`${when}1`))!.vehicleRead;
+      expect(first).toEqual(unclear);
+      await saveScan(at(`${when}2`, inheritVehicle(first, { colour: 'Red' }), { vehicleSource: 'inherited' }));
+      expect(await fillTimingMake(`${when}2`, 'UNC111', 'Mazda', 'logo')).toBe(0);
+      for (const n of [1, 2]) expect((await getScan(`${when}${n}`))?.vehicleRead).toEqual(unclear);
+    }
+  });
+  it('on a later sighting only: noted there, and a make already known stays', () => {
+    expect(inheritVehicle({ colour: 'White' }, { makeSource: 'unclear' })).toEqual(unclear);
+    expect(inheritVehicle(logo, { makeSource: 'unclear' })).toEqual(logo);
+    const known = { vehicleRead: logo };
+    expect(withReadMake(known, '', 'unclear')).toBe(known);
+    expect(withReadMake({ vehicleRead: { colour: 'White' } }, '', 'unclear').vehicleRead).toEqual(unclear);
   });
 });

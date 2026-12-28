@@ -260,6 +260,11 @@ export function makeForPlate(make: string, readPlate: string, plate: string): st
   return !a || a === b || isPlateVariant(a, b) || isSameCarPlate(a, b) ? make : '';
 }
 
+/** `makeForPlate` with where the make came from: why there is none goes with the car too. */
+export function readForPlate(read: { make: string; source?: MakeSource }, readPlate: string, plate: string): { make: string; source?: MakeSource } {
+  return makeForPlate('same car', readPlate, plate) ? read : { make: '' };
+}
+
 /** makeNearPlate with the reason. */
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
@@ -308,11 +313,12 @@ export function vehicleRead(make: string, colour: string, registrationState = ''
 /**
  * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
  * only: never over a make already there, nor on a sighting whose vehicle the officer set, nor where
- * badge text and logo differed.
+ * badge text and logo differed: that is itself noted where there is no make ('' with `unclear`).
  */
 export function withReadMake<T extends Sighted>(scan: T, make: string, makeSource?: MakeSource): T {
-  if (!make || scan.vehicleRead?.make || officerMake(scan) || scan.vehicleRead?.makeSource === 'unclear') return scan;
-  return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
+  if (!make && makeSource !== 'unclear') return scan;
+  if (scan.vehicleRead?.make || officerMake(scan) || scan.vehicleRead?.makeSource === 'unclear') return scan;
+  return { ...scan, vehicleRead: { ...scan.vehicleRead, ...(make ? { make } : {}), ...(makeSource ? { makeSource } : {}) } };
 }
 
 export type Sighted = { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' };
@@ -369,12 +375,14 @@ export function mergeReads(earlier: VehicleRead | undefined, later: VehicleRead 
  * sighting (5 of 9 automatic colours changed between passes; make was blank on 6 of 9). The
  * automatic read of the re-sighting never overwrites them, and only ever pre-fills a first
  * sighting. The state is merged as before (a state read on the plate beats an inferred one).
+ * Badge text and logo that differ on this photo are noted when there is no make to take.
  */
 export function inheritVehicle(first: VehicleRead | undefined, auto: VehicleRead | undefined): VehicleRead | undefined {
   const merged = mergeReads(first, auto);
   delete merged.make;
   delete merged.colour;
-  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource, first?.makeSource);
+  const source = first?.makeSource ?? (!first?.make && auto?.makeSource === 'unclear' ? 'unclear' : undefined);
+  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource, source);
 }
 
 /**

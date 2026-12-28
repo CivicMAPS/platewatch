@@ -2976,6 +2976,7 @@ async function main() {
           const badgeText = sessionStorage.getItem('smokeText'), logo = sessionStorage.getItem('smokeLogo') ?? 'Mazda';
           if (method === 'readText' && badgeText) return { lines: [{ text: badgeText, x: 540, y: 200, width: 200, height: 50 }], width: 1280, height: 720, durationMs: 20 };
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          if (method === 'readLogo') await new Promise((r) => { setTimeout(r, Number(sessionStorage.getItem('smokeLogoMs') ?? 0)); });
           if (method === 'readLogo' && logo === 'fail') throw new Error('the logo reader failed');
           if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
@@ -3027,21 +3028,21 @@ async function main() {
     // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
     // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
     let jitter = 0;
-    const sight = async (plate, accuracy = GPS.accuracy, manual = false) => {
+    const sight = async (plate, accuracy = GPS.accuracy, manual = false, captureMode = 'multi') => {
       jitter += 1e-7;
       await p2.setGeolocation({ ...GPS, accuracy, latitude: GPS.latitude + jitter });
       await sleep(150);
-      return sightNow(plate, manual);
+      return sightNow(plate, manual, captureMode);
     };
-    const sightNow = (plate, manual = false) => p2.evaluate((plate, manual) => {
+    const sightNow = (plate, manual = false, captureMode = 'multi') => p2.evaluate((plate, manual, captureMode) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');
       g.fillStyle = '#556'; g.fillRect(0, 0, 1280, 720);
       g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
-      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode: 'multi', manual, zoom: 1 });
-    }, plate, manual);
+      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1 });
+    }, plate, manual, captureMode);
 
     const waitConfirm = (plate) => p2.waitForFunction((p) => window.__patrol.calls.some((c) => c.method === 'showConfirm' && c.options.plate === p), { timeout: 20000 }, plate);
     // PR #186 review: a shutter capture replaces the queue entry of a timing saved on a ±15 m fix. Its own
@@ -3294,6 +3295,39 @@ async function main() {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === 'KRT415')?.listId); };
     }));
     if (recordedOn !== other.id) throw new Error(`capture after the restored review recorded on ${recordedOn}, not the run's list ${other.id}`);
+    // Review of #201: a Single capture has no record until Check, so what review found goes with it. Text
+    // and logo differ on the first; on the second only the logo is read, after Record anyway.
+    const single = async (reads) => {
+      await p2.evaluate((r) => { sessionStorage.clear(); for (const [k, v] of Object.entries(r)) sessionStorage.setItem(k, v); }, reads);
+      await p2.goto(timedUrl.replace('#/list/', '#/scan/'));
+      await p2.reload();
+      await p2.waitForSelector('[aria-label="Start walking patrol"]', { visible: true, timeout: 20000 });
+      await p2.click('[aria-label="Start walking patrol"]');
+      await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
+      await sight('QVS358', undefined, false, 'single');
+      await p2.evaluate(() => window.__patrol.emit('finished', {}));
+      await waitPlate('QVS358');
+      await waitCalls('readLogo', 1);
+    };
+    const singleMakes = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'QVS358').map((x) => `${x.vehicleRead?.make ?? ''}:${x.vehicleRead?.makeSource ?? ''}`).join()); };
+    }));
+    await single({ smokeText: 'FORD' });
+    await p2.waitForFunction(() => !document.querySelector('[data-testid=review-make]'), { timeout: 10000 });
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=proceed-timing], [data-testid=next-scan]', { visible: true, timeout: 20000 });
+    // Only where no payment is needed.
+    if (await p2.$('[data-testid=proceed-timing]')) await p2.click('[data-testid=proceed-timing]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    if (await singleMakes() !== ':unclear') throw new Error(`a Single record whose text and logo differed holds ${await singleMakes()}`);
+    await single({ smokeLogoMs: '6000' });
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=too-early-record]', { visible: true, timeout: 20000 });
+    await p2.click('[data-testid=too-early-record]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    await sleep(8000); // the logo read ends, and would have been saved
+    if (await singleMakes() !== ':unclear,:unclear') throw new Error(`after a later logo read the two Single records hold ${await singleMakes()}`);
+    await p2.evaluate(() => sessionStorage.clear());
     await p2.evaluate((old) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
         const tx = e.target.result.transaction('kv', 'readwrite');

@@ -21,9 +21,9 @@ export interface LogoRead {
   durationMs: number;
 }
 
-/** Text and logo agree, or only one gives a make: that make. They disagree: none. */
-export function combineMakes(text: string, logo: string): { make: string; makeSource?: 'logo' } {
-  if (text && logo && text !== logo) return { make: '' };
+/** Text and logo agree, or only one gives a make: that make. They disagree: none, and `unclear` says so. */
+export function combineMakes(text: string, logo: string): { make: string; makeSource?: 'logo' | 'unclear' } {
+  if (text && logo && text !== logo) return { make: '', makeSource: 'unclear' };
   return text || !logo ? { make: text } : { make: logo, makeSource: 'logo' };
 }
 
@@ -98,7 +98,7 @@ export interface LogoJob {
   /** The make badge text gave, or ''. */
   text: string;
   /** `logo`: what the logo itself gave, '' for nothing; null when it was not read (hot, or the reader failed). */
-  done(make: string, makeSource: 'logo' | undefined, logo: string | null): void;
+  done(make: string, makeSource: 'logo' | 'unclear' | undefined, logo: string | null): void;
 }
 
 export class LogoReads {
@@ -150,7 +150,7 @@ export class LogoReads {
 /**
  * The make of a capture open in review while its logo is read. The officer never waits: a record
  * saved first gets no make, not even the one from text, as the logo may disagree with it (Codex P2
- * on PR #178). Every such record is filled when the read ends.
+ * on PR #178). Every such record is filled when the read ends, or notes that the two differ.
  */
 export class ReviewMake {
   private readonly saved: { id: string; plate: string }[] = [];
@@ -170,7 +170,7 @@ export class ReviewMake {
 
   end(make: string, source?: MakeSource): void {
     this.result = { make, source };
-    if (make) for (const r of this.saved) void this.late(r.id, r.plate, make, source);
+    if (make || source === 'unclear') for (const r of this.saved) void this.late(r.id, r.plate, make, source);
   }
 
   private async late(id: string, plate: string, make: string, source?: MakeSource): Promise<void> {

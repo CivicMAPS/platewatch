@@ -86,7 +86,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, readForPlate, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -546,7 +546,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     logoReads.add({ plate: item.s.plate, area, text: badge, done: (make, source, logo) => {
       live.end(logo);
       // A badge read on patrol is on the record already: its logo is read for the log only.
-      if (!badge && !live.handedOver) void saveLateMake(item, make, source ?? 'photo');
+      if (!badge && !live.handedOver) void saveLateMake(item, make, source === 'logo' ? 'logo' : 'photo');
     } });
   };
   /** Text and logo read for a record saved at the read: `make` is what they give together, '' when they disagree. */
@@ -580,17 +580,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     const area = known === null && hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
     if (known === null && !area) return;
     const mine = new ReviewMake(async (id, plate, make, source) => {
-      const own = makeForPlate(make, item.s.plate, plate);
-      if (!own) return;
-      await fillTimingMake(id, plate, own, source);
+      const own = readForPlate({ make, source }, item.s.plate, plate);
+      if (!own.make && !own.source) return;
+      await fillTimingMake(id, plate, own.make, own.source);
       // The result on screen holds its own copy of the record.
       if (!disposed && result?.saved?.id === id) {
-        result = withSaved(result, withReadMake(result.saved, own, source), undefined);
+        result = withSaved(result, withReadMake(result.saved, own.make, own.source), undefined);
         app.update();
       }
     });
     logoRead = mine;
-    const end = async (make: string, source?: 'logo') => {
+    const end = async (make: string, source?: 'logo' | 'unclear') => {
       mine.end(make, source);
       if (text) await settleMakeAtRead(item, make);
       // Not while the capture is still opening: it draws itself, and there may be no result to draw yet.
@@ -605,10 +605,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: MakeSource } => {
-    const read = logoRead ? logoRead.forRecord(id, plate) : { make: ocr?.make ?? '', source: undefined };
-    const make = makeForPlate(read.make, ocr?.plate ?? '', plate);
-    // Without the make its source goes too: "the officer chose none" was for the other car.
-    return { make, source: make ? read.source : undefined };
+    return readForPlate(logoRead ? logoRead.forRecord(id, plate) : { make: ocr?.make ?? '' }, ocr?.plate ?? '', plate);
   };
   /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */
   const MAKE_WAIT_MS = 3_000;
@@ -630,8 +627,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // A badge read on patrol is on the record already: its logo is read for the log only.
       if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => {
         if (badge) return;
-        // No make although there is text: the logo differs, which is noted on the record.
-        void (text && !make ? settleMakeAtRead(item, '') : saveLateMake(item, make, source ?? 'photo'));
+        void (source === 'unclear' ? settleMakeAtRead(item, '') : saveLateMake(item, make, source ?? 'photo'));
       } });
       else await saveLateMake(item, text, 'photo');
     },
@@ -1010,7 +1006,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hot.some((h) => h.entries.some((e) => comparePlates(plate, e.plate) !== 'none'))) return false;
     // Saved at the read, before its photo was read for a make: fill a blank one now.
     const read = reviewMake(auto.scanId, plate);
-    if (read.make) await fillTimingMake(auto.scanId, plate, read.make, read.source).catch(() => undefined);
+    if (read.make || read.source === 'unclear') await fillTimingMake(auto.scanId, plate, read.make, read.source).catch(() => undefined);
     const [saved, observation] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
     if (!saved || !observation || observation.status !== 'active') return false;
     await reviewed(auto.scanId).catch(() => undefined);

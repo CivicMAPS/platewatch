@@ -3,14 +3,15 @@ import { captureToRow, pinsToSection, type FieldCapture } from '../src/lib/field
 import { parseImportFile, planImport } from '../src/lib/importer';
 import { endsToPlace, kerbView, parsePoint, readSection } from '../src/lib/kerbSection';
 import { buildKerbList, draftFromList, readKerbDraft } from '../src/lib/kerbForm';
-import { evaluate, newObservation } from '../src/lib/engine';
+import { BACKUP_SCHEMA, parseBackup } from '../src/lib/backup';
+import { evaluate, findPermits, newObservation } from '../src/lib/engine';
 import { keepSignExtent } from '../src/lib/untimedSigns';
 import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { validateRelease } from '../src/lib/kerbsideRelease';
 import { permitZoneInForce, restrictionInForce, sectionKey } from '../src/lib/restriction';
 import { offenceFor } from '../src/lib/offence';
 import { normalisePayment } from '../src/lib/payment';
-import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
+import type { AllowList, PermitZoneList, PlateFlag, TimedList, UntimedControl } from '../src/lib/types';
 
 /* Made-up kerb: Sample Street runs east from 144.98 at latitude -37.87. One metre of longitude there is about 0.00001138 degrees. */
 const LAT = -37.87, LNG = 144.98, M = 1 / (111_320 * Math.cos((LAT * Math.PI) / 180));
@@ -150,6 +151,37 @@ describe('importing pins onto a kerb', () => {
     it('takes the area the pins give when the kerb has another or none', () => {
       expect(areas(after({}, ...bus('RPA-1')))).toEqual(['1', undefined]);
       expect(areas(after({ rpa: '7', acceptedAreas: ['1B', '7B'] }, ...bus('RPA-1')))).toEqual(['1', ['1B', '7B']]);
+    });
+
+    it('keeps the council written on the kerb\'s own area, so a border permit of another council still does not count', () => {
+      const own = after({ rpa: 'copp-rpa1', acceptedAreas: ['7B'] }, ...bus('RPA-1'));
+      expect(areas(own)).toEqual(['copp-rpa1', ['7B']]);
+      expect(areas(after({ rpa: 'copp-rpa7', acceptedAreas: ['1', '7B'] }, ...bus('RPA-1')))).toEqual(['copp-rpa7', ['1', '7B']]);
+      expect(areas(after({ rpa: 'copp-rpa7', acceptedAreas: ['7B'] }, ...bus('RPA-1')))).toEqual(['copp-rpa1', ['7B']]);
+
+      const monday10 = new Date(2026, 11, 14, 10, 0).getTime();
+      const far = { latitude: LAT, longitude: LNG + 150 * M, accuracy: 3, timestamp: monday10 } as never;
+      for (const [council, scope, kind] of [['copp', 'applies', 'timed_flag_exempt'], ['com', 'other_area', 'timed_new']] as const) {
+        const tag = { key: 'BRD023', plate: 'BRD023', kind: 'permit', where: { council, rpa: '7B' }, createdAt: monday10, sourceScanId: 's', confirmedDay: '2026-12-14' } as PlateFlag;
+        const held = { id: 'a', type: 'allow', name: 'Permits', notes: '', createdAt: 0, updatedAt: 0, entries: [{ id: 'e', key: 'BRD023', plate: 'BRD023', addedAt: 0, council: { code: council }, permitTypes: ['RPA'], rpa: '7B', validFrom: '2026-01-01', validTo: '2026-12-31' }] } as unknown as AllowList;
+        expect(findPermits('BRD023', own, [held], monday10)[0]).toMatchObject({ scope });
+        expect(evaluate({ at: monday10, plate: 'BRD023', list: own, hotLists: [], allowLists: [], observations: [], flags: [tag], position: { fix: far } }).decision.kind).toBe(kind);
+      }
+    });
+
+    it('takes a kerb restored from a backup that has no notes', () => {
+      const { notes: _none, ...bare } = kerb();
+      const [restored] = parseBackup(JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists: [bare], observations: [], scans: [] })).lists;
+      expect((plan([restored as TimedList], ...bus()).run().updated[0] as TimedList).notes).toMatch(/^Field capture/);
+    });
+
+    it('notes a placemark once when the pins come in another order or are repeated', () => {
+      const [a, b] = bus() as [string, string];
+      const once = after({}, a, b, b);
+      expect(once.notes.match(/Field capture/g)).toHaveLength(2);
+      expect(once.notes).toMatch(/Days or hours not recorded/);
+      expect((plan([once], b, a, b).run().updated[0] as TimedList).notes).toBe(once.notes);
+      expect((plan([], a, b, b).run().created[0] as TimedList).notes.match(/Field capture/g)).toHaveLength(2);
     });
 
     it('adds the captures to the kerb\'s notes, once each however often the file is read', () => {

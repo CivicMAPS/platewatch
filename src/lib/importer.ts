@@ -46,7 +46,7 @@ import { captureKey, captureRoads, captureToRow, capturesFromCsvRows, capturesFr
 import { compareSections, fillEnd, pointText, sameEnds, sectionAccuracy, sectionLength, sectionPlaceName, sectionSignName } from './kerbSection';
 import { distanceToPoints, segmentNameKey, segmentPoints, type LatLng } from './segmentPosition';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
-import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
+import { areaId, parseArea, parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
 import { manualPermitError, type ManualPermitInput } from './permitList';
 import { localDateString } from './time';
 import { parseCsv } from './csv';
@@ -58,8 +58,11 @@ export { defaultListName, describeSegment, formatBays, normName, parseBays, segm
 
 type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
 
-/** One sign (or meter) recorded on site: where its pins are, and its section when it covers part of the kerb. */
-interface CapturedRow { line: number; row: Row; pins?: KerbSection; section?: KerbSection }
+/**
+ * One sign (or meter) recorded on site: where its pins are, and its section when it covers part of the
+ * kerb. `sources` is each placemark it was read from, as written in the row's notes.
+ */
+interface CapturedRow { line: number; row: Row; sources?: string[]; pins?: KerbSection; section?: KerbSection }
 
 export interface TimedDraft {
   /** A blank provider column clears sign assignments. An omitted column leaves them alone. */
@@ -444,23 +447,26 @@ function fieldCaptures(file: string, captures: FieldCapture[], out: ImportResult
     else out.issues.push({ file, row: c.line, message: problem! });
   }
   const roads = captureRoads(read.map((r) => r.row));
-  const signs = new Map<string, { line: number; row: Row; road: string; captures: FieldCapture[] }>();
+  const signs = new Map<string, { line: number; row: Row; road: string; captures: FieldCapture[]; sources: string[] }>();
   read.forEach(({ c, row, source }, i) => {
     const key = `${roads[i]}::${captureKey(row)}`;
     const earlier = signs.get(key);
     if (!earlier) {
-      signs.set(key, { line: c.line, row, road: roads[i]!, captures: [c] });
+      signs.set(key, { line: c.line, row, road: roads[i]!, captures: [c], sources: [source] });
       return;
     }
     // The same sign again (the other end of the zone): one row, with both captures noted.
-    earlier.row.notes = `${earlier.row.notes} ${source}`;
+    if (!earlier.sources.includes(source)) {
+      earlier.row.notes = `${earlier.row.notes} ${source}`;
+      earlier.sources.push(source);
+    }
     for (const k of ['road_segment_id', 'suburb']) earlier.row[k] ||= row[k] ?? '';
     earlier.captures.push(c);
   });
   const byRoad = new Map<string, CapturedRow[]>();
-  for (const { line, row, road, captures: on } of signs.values()) {
+  for (const { line, row, road, captures: on, sources } of signs.values()) {
     const pins = pinsToSection(on);
-    byRoad.set(road, [...(byRoad.get(road) ?? []), { line, row, ...(pins ? { pins, ...(row.control && row.control !== 'permit_zone' ? { section: pins } : {}) } : {}) }]);
+    byRoad.set(road, [...(byRoad.get(road) ?? []), { line, row, sources, ...(pins ? { pins, ...(row.control && row.control !== 'permit_zone' ? { section: pins } : {}) } : {}) }]);
   }
   for (const [road, rows] of byRoad) timedFromRows(file, rows, out, road);
 }
@@ -1741,10 +1747,32 @@ function joinPayment(was: PaymentAreas | undefined, given: PaymentAreas | undefi
   });
 }
 
-/** Each capture is added to the kerb's notes once, however often its file is read. */
-function joinNotes(was: string, given: string): string {
-  const captures = given.split(/(?=Field capture ")/).map((x) => x.trim());
-  return [was.trim(), ...captures.filter((x) => x && !was.includes(x))].filter(Boolean).join(' ');
+/**
+ * Each placemark is added to the kerb's notes once, however often its file is read and in any order.
+ * What is said of its sign goes with it, and is not said again for placemarks already noted.
+ */
+function joinNotes(was: unknown, rows: readonly CapturedRow[]): string {
+  // A kerb restored from a backup can have no notes.
+  let notes = typeof was === 'string' ? was.trim() : '';
+  for (const { row, sources = [] } of rows) {
+    const fresh = sources.filter((x) => !notes.includes(x));
+    const said = sources.reduce((text, x) => text.replace(x, ''), row.notes ?? '').replace(/\s+/g, ' ').trim();
+    const add = [...fresh, ...(said && (fresh.length || !notes.includes(said)) ? [said] : [])];
+    notes = [notes, ...add].filter(Boolean).join(' ');
+  }
+  return notes;
+}
+
+/**
+ * The kerb's own area after pins that name `given`. A pin has the area code only: the council written on
+ * the kerb's own area stays, as its other areas take theirs from it.
+ */
+function capturedRpa(target: TimedList, given: string | undefined): string | undefined {
+  if (!target.rpa?.trim() || !given) return given || target.rpa;
+  const own = parseArea(target.rpa);
+  const { area } = parseArea(given);
+  if (own.area === area || target.acceptedAreas?.some((a) => parseArea(a).area === area)) return target.rpa;
+  return own.council ? areaId({ code: own.council }, area) : given;
 }
 
 /** A permit zone kerb as a timed list with the PZ sign on it, so that pins can add another sign beside it. */
@@ -1835,8 +1863,8 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
     // permit_area given: its other areas replace the kerb's (one value clears them, WS7). A pin gives the
     // area on one sign, not all that the kerb accepts, so it takes none away.
     const { acceptedAreas: keptAreas, ...base } = target;
-    const rpa = d.captured && target.rpa && l.rpa && keptAreas?.includes(l.rpa) ? target.rpa : l.rpa;
-    const areas = d.captured ? keptAreas?.filter((a) => a !== rpa) : l.rpa ? l.acceptedAreas : keptAreas;
+    const rpa = d.captured ? capturedRpa(target, l.rpa) : l.rpa;
+    const areas = d.captured ? keptAreas?.filter((a) => !rpa || parseArea(a).area !== parseArea(rpa).area) : l.rpa ? l.acceptedAreas : keptAreas;
     const payment = d.captured ? joinPayment(target.payment, l.payment) : mergedPayment(target, d);
     const cols = d.captured ? undefined : d.paymentColumns;
     const signs = d.captured && !d.pending ? withCaptured(target, l) : { restrictions: l.restrictions, untimedControls: keepSignExtent(l.untimedControls ?? [], target.untimedControls ?? []) };
@@ -1859,7 +1887,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       payment,
       segment: { ...target.segment, ...(l.segment.suburb && !(d.captured && target.segment.suburb) ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : keepPaidBy(signs.restrictions, target.restrictions, cols, payment),
-      notes: d.captured ? joinNotes(target.notes, l.notes) : l.notes || target.notes,
+      notes: d.captured ? joinNotes(target.notes, d.captured.rows) : l.notes || target.notes,
       updatedAt: now,
     };
   }

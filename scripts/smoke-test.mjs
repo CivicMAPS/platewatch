@@ -2978,6 +2978,7 @@ async function main() {
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
           if (method === 'readLogo') await new Promise((r) => { setTimeout(r, Number(sessionStorage.getItem('smokeLogoMs') ?? 0)); });
           if (method === 'readLogo' && logo === 'fail') throw new Error('the logo reader failed');
+          if (method === 'readLogo' && logo === 'hot') return { make: '', why: 'hot', guess: '', sure: 0, found: 0, durationMs: 0 };
           if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
           // As PatrolCamera: no make line behind an alert or a result screen.
           if (method === 'showAlert') fake.alert = true;
@@ -3414,6 +3415,15 @@ async function main() {
     await sleep(6000); // the first capture's logo read ends
     const lines = (await calls('showMake')).map((c) => c.text).join();
     if (lines !== 'Toyota (badge)') throw new Error(`badge and logo differ, but the camera showed: ${lines}`);
+    // Review of #202: the phone is hot, so the logo waits; the make in the photo's text does not.
+    await patrolOn(`${ORIGIN}/#/scan/platewatch:no-list`, { smokeLogo: 'hot' });
+    await sight('FQH307');
+    await waitCalls('readLogo', 1);
+    await p2.evaluate(() => sessionStorage.setItem('smokeText', 'FORD'));
+    await p2.evaluate(() => window.__patrol.emit('finished', {}));
+    await waitPlate('FQH307');
+    await p2.waitForFunction(() => /Ford/.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 })
+      .catch(() => { throw new Error('on a hot phone the make from text waits for the logo'); });
     // Saved from the banner's answer while its logo is still being read.
     await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
     // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.

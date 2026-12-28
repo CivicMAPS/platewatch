@@ -54,6 +54,26 @@ describe('logo reads', () => {
     const add = (area: string, text = '') => q.add({ plate: 'AAA111', area, text, done: (make, source) => { done.push(`${area}:${make}:${source ?? ''}`); } });
     return { asked, done, add };
   };
+  it('waiting on a hot phone end at once when the review finds text, also while tried again', async () => {
+    vi.useFakeTimers();
+    const ends: ((r: LogoRead) => void)[] = [], done: string[] = [];
+    const q = new LogoReads(() => new Promise((r) => { ends.push(r); }), { hotWaitMs: 1000 });
+    const job = (area: string) => ({ plate: 'AAA111', area, text: '', done: (make: string, _s: unknown, logo: string | null) => { done.push(`${area}:${make}:${logo}`); } });
+    const a = job('a'), b = job('b'), c = job('c');
+    q.add(a); q.add(b); q.add(c);
+    ends[0]!(blank('hot'));
+    await vi.advanceTimersByTimeAsync(1);
+    q.withText(b, 'Ford');
+    expect(done).toEqual(['b:Ford:null']);
+    await vi.advanceTimersByTimeAsync(1000); // a is tried again
+    q.withText(a, 'Kia');
+    ends[1]!(read('Mazda'));
+    await vi.advanceTimersByTimeAsync(1);
+    ends[2]!(read('Toyota'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toEqual(['b:Ford:null', 'a:Kia:null', 'c:Toyota:Toyota']);
+    expect(ends.length).toBe(3);
+  });
   it('stay one at a time when the end of a failed read adds its retry', async () => {
     const asked: string[] = [], done: string[] = [];
     let reading = 0, most = 0;

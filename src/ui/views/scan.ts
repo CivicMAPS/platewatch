@@ -577,7 +577,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     } catch { /* read at review */ }
     if (!area) return drop();
     const from = Date.now();
-    logoReads.add({ plate: item.s.plate, area, text: makeFromText(item.badge ?? ''), done: (_make, _source, logo) => {
+    logoReads.add(live.job = { plate: item.s.plate, area, text: makeFromText(item.badge ?? ''), done: (_make, _source, logo) => {
       live.end(logo);
       if (!logo || live.handedOver) return;
       const car = queuedCar(item) ?? item;
@@ -596,7 +596,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const area = hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
     if (!area) return;
     const live = item.rt!.logo = new LiveLogo(item.s.path);
-    logoReads.add({ plate: item.s.plate, area, text: badge, done: (make, source, logo) => {
+    logoReads.add(live.job = { plate: item.s.plate, area, text: badge, done: (make, source, logo) => {
       live.end(logo);
       // A badge read on patrol is on the record already: its logo is read for the log only.
       if (!badge && !live.handedOver) void saveLateMake(item, make, source === 'logo' ? 'logo' : 'photo');
@@ -659,6 +659,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     live?.handOver();
     // Still being read since the patrol: its answer is used, not a second read.
     if (!live?.whenRead(item.s.path, (logo) => { if (logo === null) readNow(); else void withLogo(logo); })) readNow();
+    // A hot phone holds back a read without text: with it, the make is there at once.
+    else if (live.job) logoReads.withText(live.job, text);
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: MakeSource } => {

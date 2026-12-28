@@ -58,6 +58,8 @@ export const makeLine = (plate: string, make: string, source: string | undefined
 export class LiveLogo {
   private make: string | null = null;
   private ended = false;
+  /** The read itself, for the review to add the photo's text to. */
+  job: LogoJob | null = null;
   private readonly waiting: ((make: string | null) => void)[] = [];
   /** The review, or the reads after the patrol, took this photo before its read ended: they fill the record. */
   handedOver = false;
@@ -136,6 +138,14 @@ export class LogoReads {
     if (!this.running) void this.run();
   }
 
+  /** Text found since the job was added: with it the job is not held back by a hot phone. */
+  withText(job: LogoJob, text: string): void {
+    job.text = text;
+    if (!text || !this.hot || !this.jobs.includes(job)) return;
+    this.jobs = this.jobs.filter((j) => j !== job);
+    this.end(job, blank('hot'));
+  }
+
   private async run(): Promise<void> {
     this.running = true;
     for (let job = this.jobs[0]; job; job = this.jobs[0]) {
@@ -149,7 +159,9 @@ export class LogoReads {
         if (this.jobs.length) await new Promise((next) => { setTimeout(next, this.hotWaitMs); });
         continue;
       }
-      this.jobs.shift();
+      // Ended by `withText` while it was tried again.
+      if (!this.jobs.includes(job)) continue;
+      this.jobs = this.jobs.filter((j) => j !== job);
       this.end(job, r);
     }
     // With nothing awaited since the last look at the jobs, so none is missed.

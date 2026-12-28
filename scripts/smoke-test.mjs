@@ -3367,7 +3367,16 @@ async function main() {
     const after = await singleMakes(['TWB641', 'XYZ789']);
     if (after !== 'Toyota:officer,:unclear') throw new Error(`after the second plate was corrected the two records hold ${after}`);
     // Owner 28/12/2026: the make shows for every car, also where nothing is saved until review.
+    // An earlier patrol's plate still to review would open over the new patrol.
+    const forgetReviews = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('kv', 'readwrite');
+        tx.objectStore('kv').delete(IDBKeyRange.bound('patrolReview:', 'patrolReview:\uffff'));
+        tx.oncomplete = () => { e.target.result.close(); res(); };
+      };
+    }));
     const patrolOn = async (url, reads) => {
+      await forgetReviews();
       await p2.evaluate((r) => { sessionStorage.clear(); for (const [k, v] of Object.entries(r)) sessionStorage.setItem(k, v); }, reads);
       await p2.goto(url);
       await p2.reload();
@@ -3450,6 +3459,39 @@ async function main() {
       for (let i = 0; i < 20 && !/[A-Z]/.test(makes); i++) { await sleep(500); makes = await singleMakes([plate]); }
       if (makes !== 'Mazda:logo') throw new Error(`${plate}: two photos of one car saved as ${makes}`);
     }
+    // Review of #202: the shutter capture that takes a saved car's place reads its plate one character differently. Its
+    // badge shows, a logo that differs from it does not, and neither goes on the wrong plate's record.
+    const timedScan = timedUrl.replace('#/list/', '#/scan/');
+    const makeOnceSaved = async (plate, want) => {
+      let makes = '';
+      for (let i = 0; i < 30 && makes !== want; i++) { await sleep(300); makes = await singleMakes([plate]); }
+      if (makes !== want) throw new Error(`${plate} saved as ${makes}, not ${want}`);
+    };
+    for (const [first, second, reads] of [['HBD526', 'HBD527', { smokeLogo: 'fail' }], ['NQW614', 'NQW615', { smokeLogoMs: '6000' }]]) {
+      await patrolOn(timedScan, reads);
+      await sight(first, 4);
+      await waitConfirm(first);
+      await waitCalls('readLogo', 1);
+      await sleep(2000);
+      await sight(second, 4, true, 'multi', 'TOYOTA');
+      await lineOf(second, 'Toyota (badge)');
+      await makeOnceSaved(first, reads.smokeLogo ? ':' : 'Mazda:logo');
+      await sleep(500);
+      const shown = (await calls('showMake')).map((c) => `${c.plate} ${c.text}`).join();
+      if (shown !== `${second} Toyota (badge)`) throw new Error(`a corrected plate's lines: ${shown}`);
+    }
+    // Review of #202: on a hot phone the logo of a saved car is read long after it passed: saved, not shown.
+    await patrolOn(timedScan, { smokeLogo: 'hot' });
+    await p2.evaluate(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 4000 : ms, ...a); });
+    await sight('DLR305', 4, false, 'single');
+    await waitCalls('readLogo', 1);
+    await sight('YFT938', 4);
+    await waitConfirm('YFT938');
+    await sleep(500);
+    await p2.evaluate(() => { sessionStorage.setItem('smokeLogo', 'Ford'); const now = Date.now.bind(Date); Date.now = () => now() + 30_000; });
+    await makeOnceSaved('YFT938', 'Ford:logo');
+    await sleep(500);
+    if ((await calls('showMake')).length) throw new Error(`a make read 30 s late was shown: ${JSON.stringify(await calls('showMake'))}`);
     // Saved from the banner's answer while its logo is still being read.
     await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
     // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.

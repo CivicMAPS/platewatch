@@ -132,6 +132,9 @@ ZOOM20OM	ZOOM20OM	no
 V1CT0RIA	V1CT0RIA	no
 1CTORA	1CTORA	no
 1CTORIA	1CTORIA	no
+# Tesla's model badge read as a plate, with a timer started (field log 29/12/2026)
+MODEL 3	MODEL3	no
+M0DEL3	M0DEL3	no
 # A real plate of that shape, read with its zero, and a custom V1CTOR stay plates
 1CT0RA	1CT0RA	yes
 1CT0RB	1CT0RB	yes

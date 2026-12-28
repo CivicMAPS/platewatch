@@ -1,7 +1,7 @@
 /**
  * The make from the vehicle's logo, on the Android app (docs/superpowers/specs/2026-12-24-logo-reader-design.md,
  * step 3: a phone test, off unless switched on in Settings). Optional work, after the plate, its
- * alerts and the badge text: one photo at a time, and not while the phone is hot.
+ * alerts and the badge text: one photo at a time, and not while the phone is critically hot.
  */
 import { logDiag } from './diagnostics';
 import { cropCanvas, resizeCanvas } from './image';

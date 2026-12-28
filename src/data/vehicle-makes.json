@@ -9,5 +9,5 @@
     "JAC", "Peugeot", "Leapmotor", "Alfa Romeo", "Jaguar", "Deepal", "GMC", "Lamborghini", "Maserati", "Ferrari",
     "Aston Martin", "Foton", "Bentley", "Lotus", "McLaren", "Rolls-Royce", "Denza"
   ],
-  "notSoldIn2025": ["Citroen", "Daewoo", "Daihatsu", "Dodge", "Holden", "Hino", "Infiniti", "Proton", "Saab", "SsangYong"]
+  "notSoldIn2025": ["Chrysler", "Citroen", "Daewoo", "Daihatsu", "Dodge", "Holden", "Hino", "Infiniti", "Proton", "Saab", "SsangYong"]
 }

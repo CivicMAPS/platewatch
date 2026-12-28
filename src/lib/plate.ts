@@ -107,7 +107,7 @@ const MAX_FORMAT_FIXES = 2;
 export const BADGE_WORDS = [
   'NISSAN', 'TOYOTA', 'HOLDEN', 'MAZDA', 'HONDA', 'SUBARU', 'SUZUKI', 'HYUNDAI', 'ISUZU', 'MITSUBISHI',
   'LEXUS', 'VOLVO', 'SKODA', 'TESLA', 'HAVAL', 'PEUGEOT', 'RENAULT', 'CITROEN', 'PORSCHE', 'JAGUAR',
-  'CHERY', 'DODGE', 'INFINITI', 'GENESIS', 'CUPRA', 'POLESTAR', 'VOLKSWAGEN', 'MERCEDES', 'CHEVROLET',
+  'CHERY', 'DODGE', 'INFINITI', 'GENESIS', 'CUPRA', 'POLESTAR', 'VOLKSWAGEN', 'MERCEDES', 'CHEVROLET', 'CHRYSLER',
   'COROLLA', 'CAMRY', 'HILUX', 'PRADO', 'YARIS', 'KLUGER', 'LANDCRUISER', 'RANGER', 'EVEREST',
   'NAVARA', 'XTRAIL', 'PATROL', 'QASHQAI', 'OUTLANDER', 'TRITON', 'PAJERO', 'FORESTER', 'OUTBACK',
   'IMPREZA', 'COMMODORE', 'COLORADO', 'TUCSON', 'SPORTAGE', 'CERATO', 'SORENTO',
@@ -173,6 +173,12 @@ export function plateTokens(line: string): string[] {
   return kept.length && kept.length < all.length && /^\d+$/.test(kept.join('')) ? all : kept;
 }
 
+/**
+ * Tesla's boot badge (MODEL 3), which has no make in it: read as a plate on patrol, with a timer started
+ * (field log 29/12/2026). Whole readings only, look-alikes too. Mirrored in PlateRules.TESLA_MODEL.
+ */
+const TESLA_MODEL = new Set(['MODEL', 'MODEL3', 'MODELY', 'MODELS', 'MODELX'].map(looseKey));
+
 const ZOOM_SLOGAN = looseKey('ZOOMZOOM');
 const VICTORIA_LOOSE = looseKey('VICTORIA');
 /** VICTORIA with its V lost, and perhaps its second I (1CTORA). */
@@ -205,7 +211,7 @@ function isClippedSignText(input: string): boolean {
 export function isBadgeWord(input: string): boolean {
   const p = normalisePlate(input);
   const loose = looseKey(p);
-  return isSignText(p) || BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
+  return isSignText(p) || TESLA_MODEL.has(loose) || BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
 }
 
 function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {

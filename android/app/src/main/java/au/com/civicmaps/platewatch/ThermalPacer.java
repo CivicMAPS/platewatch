@@ -68,6 +68,14 @@ final class ThermalPacer {
     /** The phone is hot enough that reads are slowed: the officer sees a heat indicator. */
     boolean hot() { return level()>=1; }
 
+    /**
+     * Android thermal status from which logos are not read. Outdoors in summer the phone is at 1 to 3 all
+     * shift (field log 29/12/2026: not one logo read in a morning), and a logo is one short read a car.
+     */
+    static final int LOGOS_PAUSED_FROM = 4;
+
+    static boolean logosPaused(int status) { return status>=LOGOS_PAUSED_FROM; }
+
     long gapMs() { int l = level(); return l>=2 ? GAP_MODERATE_MS : l==1 ? GAP_LIGHT_MS : 0; }
 
     /** Whether an automatic read may start at `now` (ms, monotonic); records it when it may. */

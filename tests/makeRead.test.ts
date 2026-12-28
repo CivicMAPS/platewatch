@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { extractPlateCandidates } from '../src/lib/plate';
 import { makeFromText, makeNearPlate, readMakeNear, withReadMake } from '../src/lib/vehicleRead';
 import { VEHICLE_MAKES } from '../src/lib/vehicle';
 
@@ -19,6 +20,36 @@ describe('badge words name every make in the picker', () => {
   it('short names count only as whole words', () => {
     expect(makeFromText('MG123')).toBe('');
     expect(makeFromText('PROGRAM')).toBe('');
+  });
+});
+
+describe('a line naming several makes', () => {
+  // Field log 29/12/2026: a dealer's plate frame gave its car the last make it named.
+  it('says nothing of the car', () => {
+    expect(makeFromText('BRIGHTON CHRYSLER JEEP DODGE')).toBe('');
+    expect(makeFromText('DRIGHTOW CHRYSLER EEP DODGE')).toBe('');
+    expect(makeFromText('CHRYSLERDODGE')).toBe('');
+  });
+  it('a make and its own model still agree', () => {
+    expect(makeFromText('TOYOTA HILUX')).toBe('Toyota');
+    expect(makeFromText('ALFA ROMEO')).toBe('Alfa Romeo');
+    expect(makeFromText('GWM HAVAL')).toBe('GWM');
+  });
+  it('leaves the badge on the car to decide', () => {
+    const frame = line('BRIGHTON CHRYSLER JEEP DODGE', 1090);
+    expect(readMakeNear([frame], plate, '1AB2CD')).toMatchObject({ make: '', why: 'conflict' });
+    expect(readMakeNear([frame, line('JEEP', 800)], plate, '1AB2CD')).toMatchObject({ make: 'Jeep', why: 'read' });
+  });
+});
+
+describe('a Tesla model badge', () => {
+  it('names the make', () => {
+    for (const text of ['MODEL 3', 'MODEL3', 'M0DEL 3', 'MODEL Y', 'MODEL S', 'MODEL X']) expect([text, makeFromText(text)]).toEqual([text, 'Tesla']);
+    expect(makeFromText('ALL MODELS')).toBe('');
+  });
+  it('is never offered as the plate', () => {
+    expect(extractPlateCandidates('MODEL 3')).toEqual([]);
+    expect(extractPlateCandidates('1QR 6QX\nMODEL 3')[0]).toBe('1QR6QX');
   });
 });
 

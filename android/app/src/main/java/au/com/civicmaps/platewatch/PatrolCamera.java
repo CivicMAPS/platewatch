@@ -1863,10 +1863,11 @@ public class PatrolCamera extends Plugin {
         });
     }
 
-    /** The make now on a car's record: one line under the top bar, replacing the last, never over an alert. */
+    /** The make read for a car: one line under the top bar, replacing the last, never over an alert. Says whether it showed. */
     @PluginMethod public void showMake(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (makeStrip!=null && alertCard==null && !panelHidden) {
+            boolean shown = makeStrip!=null && alertCard==null && !panelHidden;
+            if (shown) {
                 String line = call.getString("plate","")+" · "+call.getString("text","");
                 makeStrip.setText(line);
                 makeStrip.setVisibility(View.VISIBLE);
@@ -1874,7 +1875,9 @@ public class PatrolCamera extends Plugin {
                 later.removeCallbacks(makeTimeout);
                 later.postDelayed(makeTimeout,4000);
             }
-            call.resolve();
+            JSObject result = new JSObject();
+            result.put("shown", shown);
+            call.resolve(result);
         });
     }
 

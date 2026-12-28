@@ -537,10 +537,14 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** One line on the camera, for a car of this patrol only (a hot phone can end an earlier one's read late). */
   const showMakeOnPatrol = (item: Queued, make: string, source?: 'logo') => {
     const car = queue.find((q) => q === item || (!!q.rt && (q.rt === item.rt || (!!q.rt.logo && q.rt.logo === item.rt?.logo))));
-    if (!nativeActive || !car || car.rt?.makeShown === make) return;
-    if (car.rt) car.rt.makeShown = make;
-    void logDiag('make_shown', { plate: car.s.plate, make, source: source ?? 'badge' });
-    void patrol.showMake(makeLine(car.s.plate, make, source)).catch(() => undefined);
+    const rt = car?.rt;
+    if (!nativeActive || !car || rt?.makeShown === make) return;
+    if (rt) rt.makeShown = make;
+    void patrol.showMake(makeLine(car.s.plate, make, source)).catch(() => ({ shown: false })).then(({ shown }) => {
+      if (shown) void logDiag('make_shown', { plate: car.s.plate, make, source: source ?? 'badge' });
+      // Behind an alert or a result screen: not seen, so it may still show later.
+      else if (rt?.makeShown === make) delete rt.makeShown;
+    });
   };
   /** A car with no record yet: what its badge and logo give so far, nothing when they differ. Saved at review. */
   const showUnsavedMake = (item: Queued) => {

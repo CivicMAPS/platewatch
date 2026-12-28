@@ -204,8 +204,8 @@ interface PatrolPlugin {
   closeAlert():Promise<void>;
   /** A brief confirmation card (valid permit tick, exempt, disability time); visual only. */
   showConfirm(options:ConfirmSpec):Promise<void>;
-  /** One line at the top of the camera: the make read for a car. Replaces the last; not while an alert is open. */
-  showMake(options:{plate:string; text:string}):Promise<void>;
+  /** One line at the top of the camera: the make read for a car. Replaces the last; `shown` is false while an alert or a result screen is open. */
+  showMake(options:{plate:string; text:string}):Promise<{shown:boolean}>;
   /** Hide the camera screen for a result screen; the camera stays bound and stops reading. */
   hidePanel():Promise<void>;
   /** Back to the camera after a result screen: shown again and reading. */

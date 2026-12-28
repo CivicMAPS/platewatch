@@ -2979,6 +2979,11 @@ async function main() {
           if (method === 'readLogo') await new Promise((r) => { setTimeout(r, Number(sessionStorage.getItem('smokeLogoMs') ?? 0)); });
           if (method === 'readLogo' && logo === 'fail') throw new Error('the logo reader failed');
           if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
+          // As PatrolCamera: no make line behind an alert or a result screen.
+          if (method === 'showAlert') fake.alert = true;
+          if (method === 'closeAlert') fake.alert = false;
+          if (method === 'hidePanel' || method === 'showPanel') fake.hidden = method === 'hidePanel';
+          if (method === 'showMake') return { shown: !fake.alert && !fake.hidden };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
           return undefined;
         },
@@ -3398,11 +3403,27 @@ async function main() {
     const again = (await calls('readLogo')).length;
     if (again !== 4) throw new Error(`${again} logo reads: only the failed one is tried again`);
     // Saved from the banner's answer while its logo is still being read.
-    await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), { smokeLogoMs: '3000' });
-    await sight('VSP914');
+    await patrolOn(permitZoneUrl.replace('#/list/', '#/scan/'), {});
+    // Review of #202: a line hidden by the open alert is not logged as shown, and may show later.
+    const makesLogged = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch-diagnostics').onsuccess = (e) => { e.target.result.transaction('events').objectStore('events').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.kind === 'make_shown' && x.plate === 'TGN508').length); };
+    }));
+    await sight('TGN508');
     await waitCalls('showAlert', 1);
-    await waitCalls('readLogo', 1);
-    const [zoneBanner] = await calls('showAlert');
+    await waitCalls('showMake', 1);
+    await sleep(500);
+    if (await makesLogged() !== 0) throw new Error('a make hidden by an alert is logged as shown');
+    await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'dismiss_no_permit' }), (await calls('showAlert'))[0].id);
+    await waitCalls('closeAlert', 1);
+    await p2.evaluate(() => window.__patrol.emit('badge', { plate: 'TGN508', badge: 'MAZDA' }));
+    await waitCalls('showMake', 2);
+    await sleep(500);
+    if (await makesLogged() !== 1) throw new Error(`the make shown after the alert is logged ${await makesLogged()} times`);
+    await p2.evaluate(() => sessionStorage.setItem('smokeLogoMs', '3000'));
+    await sight('VSP914');
+    await waitCalls('showAlert', 2);
+    await waitCalls('readLogo', 2);
+    const zoneBanner = (await calls('showAlert'))[1];
     await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'visitor_permit' }), zoneBanner.id);
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.some((x) => x.plate === 'VSP914' && x.vehicleRead?.make === 'Mazda' && x.vehicleRead.makeSource === 'logo')); };

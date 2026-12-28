@@ -18,7 +18,7 @@ import { uid } from './db';
 import { systemSource } from './listPolicy';
 import { RELEASE_SCHEMA, validateRelease, type KerbsideRelease } from './kerbsideRelease';
 import { areaDatasetToRelease, isAreaDataset, releaseToDrafts } from './releaseAdapters';
-import { normalisePlate, plateKey } from './plate';
+import { normalisePlate, PLATE_MAX, plateKey } from './plate';
 import { minutesFromCode, spaceTypeOf, spaceTypeOfRule } from './restriction';
 import {
   RISK_LEVEL_LABELS,
@@ -141,6 +141,8 @@ export interface ImportResult {
   issues: ImportIssue[];
   /** Sides and stretches left out on purpose (nothing to time), for the report. */
   skipped: string[];
+  /** CSV columns this kind of file has no use for, as written: the file imports without them. */
+  unusedColumns?: string[];
   /** Disability and PX2 permits (permits CSV): tags for the permit list, not lists. */
   permits?: ManualPermitInput[];
 }
@@ -406,11 +408,11 @@ const COLUMN_ALIASES: Record<string, string> = {
   meter_id: 'meter_ids',
 };
 
+const columnName = (h: string) => h.trim().toLowerCase().replace(/[\s-]+/g, '_');
+const canonical = (name: string) => COLUMN_ALIASES[name] ?? name;
+
 function rowsWithHeader(table: string[][]): { header: string[]; rows: { line: number; row: Row }[] } {
-  const header = (table[0] ?? []).map((h) => {
-    const name = h.trim().toLowerCase().replace(/[\s-]+/g, '_');
-    return COLUMN_ALIASES[name] ?? name;
-  });
+  const header = (table[0] ?? []).map((h) => canonical(columnName(h)));
   const rows = table.slice(1).map((cells, i) => {
     const row: Row = {};
     header.forEach((h, j) => (row[h] = (cells[j] ?? '').trim()));
@@ -751,6 +753,11 @@ function baysFromCsv(file: string, table: string[][], out: ImportResult): void {
 
 /* ───────────────────────────── Allow and hot CSV ───────────────────────────── */
 
+/** Why a plate cannot be one: a longer plate would be kept and never match (owner 28/12/2026). */
+function plateProblem(plate: string): string | undefined {
+  return plate.length > PLATE_MAX ? `plate "${plate}" has ${plate.length} letters and digits; a number plate has up to ${PLATE_MAX}.` : undefined;
+}
+
 /** "2026-07-01" or Australian "01/07/2026" → "2026-07-01"; null when unreadable. */
 function isoDate(input: string): string | null {
   const s = input.trim();
@@ -793,10 +800,21 @@ function allowFromCsv(file: string, table: string[][], out: ImportResult): void 
       out.issues.push({ file, row: line, message: 'list_name and plate are required.' });
       continue;
     }
+    const badPlate = plateProblem(plate);
+    if (badPlate) {
+      out.issues.push({ file, row: line, message: badPlate });
+      continue;
+    }
     const validFrom = isoDate(row.valid_from ?? '');
     const validTo = isoDate(row.valid_to ?? '');
-    if (validFrom === null || validTo === null || (validFrom && validTo && validFrom > validTo)) {
+    if (validFrom === null || validTo === null) {
       out.issues.push({ file, row: line, message: 'valid_from / valid_to must be YYYY-MM-DD or DD/MM/YYYY.' });
+      continue;
+    }
+    // A date such as 2027-02-31 has the right form and never applies (owner 28/12/2026).
+    const unreal = ([['valid_from', validFrom], ['valid_to', validTo]] as const).find(([, d]) => d && !validPermitDate(d));
+    if (unreal || (validFrom && validTo && validFrom > validTo)) {
+      out.issues.push({ file, row: line, message: unreal ? `${unreal[0]} "${row[unreal[0]]}" is not a real date.` : 'valid_from is after valid_to.' });
       continue;
     }
     const { vehicle, problems } = vehicleColumns(row);
@@ -845,6 +863,11 @@ function hotFromCsv(file: string, table: string[][], out: ImportResult): void {
     const plate = normalisePlate(row.plate ?? '');
     if (!row.list_name || !plate) {
       out.issues.push({ file, row: line, message: 'list_name and plate are required.' });
+      continue;
+    }
+    const badPlate = plateProblem(plate);
+    if (badPlate) {
+      out.issues.push({ file, row: line, message: badPlate });
       continue;
     }
     const level = LEVEL_BY_LABEL.get((row.risk_level || 'caution').toLowerCase());
@@ -1287,6 +1310,63 @@ function permitsFromCsv(file: string, table: string[][], now: number, out: Impor
   if (!out.permits.length && !out.issues.length) out.issues.push({ file, message: 'The file has no permit rows.' });
 }
 
+/* ───────────────────────────── Column names ───────────────────────────── */
+
+/** Columns read besides those in the template: older names, and ones only some files have. */
+const EXTRA_COLUMNS: Record<keyof typeof CSV_TEMPLATES, readonly string[]> = {
+  timed: ['bays'],
+  bays: ['suburb'],
+  allow: ['rpa', 'streets', 'vehicle', 'body_type', 'color'],
+  hot: ['vehicle', 'body_type', 'color', 'model'],
+  permits: PERMIT_COLUMNS,
+};
+
+/** Letters to change, add, drop or swap with the next to turn one name into the other. */
+function nameDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i && j ? 0 : i + j)));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  return d[a.length]![b.length]!;
+}
+
+/**
+ * The header's columns against those this kind of file is read by (owner 28/12/2026: a misspelt name
+ * was ignored in silence). False: nothing is imported, as a column is a near miss for one the file
+ * lacks, and what is blank has a meaning (no days is every day). Any other unknown column is listed.
+ */
+function checkColumns(kind: keyof typeof CSV_TEMPLATES, file: string, table: string[][], out: ImportResult): boolean {
+  const given = (table[0] ?? []).map(columnName).filter(Boolean);
+  const has = new Set(given.map(canonical));
+  const template = CSV_TEMPLATES[kind].header.split(',');
+  const known = new Set([...template, ...EXTRA_COLUMNS[kind]].map(canonical));
+  // The names that would have made it another kind of file: a hot list must not be read as permits.
+  const deciding = kind === 'allow' ? ['risk_level'] : kind === 'permits' ? ['list_name', 'risk_level'] : [];
+  const names = [...new Set([...template, ...EXTRA_COLUMNS[kind], ...Object.keys(COLUMN_ALIASES).filter((n) => known.has(canonical(n))), ...deciding])];
+  const unused: string[] = [];
+  const misspelt: string[] = [];
+  for (const name of given) {
+    if (known.has(canonical(name))) continue;
+    const near = names
+      .filter((n) => !has.has(canonical(n)))
+      .map((n) => ({ n, d: nameDistance(name.replace(/_/g, ''), n.replace(/_/g, '')) }))
+      .filter(({ n, d }) => d <= (Math.min(n.length, name.length) < 6 ? 1 : 2))
+      .sort((a, b) => a.d - b.d)[0];
+    if (near) misspelt.push(`Column "${name}" is not recognised: did you mean "${near.n}"? Nothing in this file was imported.`);
+    else unused.push(name);
+  }
+  if (!misspelt.length && kind === 'allow' && ['risks', 'alert_message', 'owner_description'].some((c) => has.has(c)))
+    misspelt.push('This looks like a hot list, but it has no risk_level column. Nothing in this file was imported.');
+  if (misspelt.length) {
+    out.issues.push(...misspelt.map((message) => ({ file, row: 1, message })));
+    return false;
+  }
+  if (unused.length) out.unusedColumns = [...new Set(unused)];
+  return true;
+}
+
 export function parseImportFile(text: string, file: string, now = Date.now()): ImportResult {
   const out: ImportResult = { file, kind: 'unknown', drafts: [], issues: [], skipped: [] };
   const trimmed = text.replace(/^﻿/, '').trim();
@@ -1374,19 +1454,19 @@ export function parseImportFile(text: string, file: string, now = Date.now()): I
     fieldCaptures(file, capturesFromCsvRows(rows), out);
   } else if (header.includes('bay') && header.includes('street')) {
     out.kind = 'bays-csv';
-    baysFromCsv(file, table, out);
+    if (checkColumns('bays', file, table, out)) baysFromCsv(file, table, out);
   } else if (header.includes('street') && header.includes('from_street')) {
     out.kind = 'timed-csv';
-    timedFromCsv(file, table, out);
+    if (checkColumns('timed', file, table, out)) timedFromCsv(file, table, out);
   } else if (header.includes('plate') && header.includes('risk_level')) {
     out.kind = 'hot-csv';
-    hotFromCsv(file, table, out);
+    if (checkColumns('hot', file, table, out)) hotFromCsv(file, table, out);
   } else if (header.includes('plate') && header.includes('list_name')) {
     out.kind = 'allow-csv';
-    allowFromCsv(file, table, out);
+    if (checkColumns('allow', file, table, out)) allowFromCsv(file, table, out);
   } else if (isPermitsHeader(header)) {
     out.kind = 'permits-csv';
-    permitsFromCsv(file, table, now, out);
+    if (checkColumns('permits', file, table, out)) permitsFromCsv(file, table, now, out);
   } else if (/\.(csv|txt)$/i.test(file)) {
     out.issues.push({ file, row: 1, message: 'CSV header not recognised: start from one of the PlateWatch templates (timed segments, allow list, hot list or disability & PX2 permits).' });
   } else {

@@ -19,6 +19,13 @@ enter segments, one row per sign, using the release's identifiers. The Import sc
 | CivicMAPS-preview kerbside, road-segment, field-survey and parking-area-zone JSON | See [KERBSIDE-RELEASE.md](KERBSIDE-RELEASE.md#civicmaps-preview-data). |
 | Field captures: a mapping app's CSV, KML or KMZ export (Avenza PDF Maps) | See [Field captures](#field-captures-csv-kml-kmz). |
 
+Building a file? The rules, formats and tested examples for every data type are in
+**[Data governance](data/README.md)**.
+
+A CSV's column names are checked: a near-miss such as `permitarea` stops the file and names the column it expected, and
+any other unknown column is listed under *Columns not used*. Rows with a date that does not exist, or a plate over 10
+characters, are not imported.
+
 To import:
 
 1. Choose one or more files; kinds can be mixed.

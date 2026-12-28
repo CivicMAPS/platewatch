@@ -587,7 +587,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const end = async (make: string, source?: 'logo') => {
       mine.end(make, source);
       if (text) await settleMakeAtRead(item, make);
-      if (!disposed && logoRead === mine) app.update();
+      // Not while the capture is still opening: it draws itself, and there may be no result to draw yet.
+      if (!disposed && logoRead === mine && phase === 'confirm' && reviewing === item) app.update();
     };
     if (known !== null) {
       const both = combineMakes(text, known);

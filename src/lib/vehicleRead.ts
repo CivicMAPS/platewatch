@@ -292,11 +292,12 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
  */
 export type StateSource = 'ocr' | 'inferred' | 'officer';
 
-/** `makeSource`: only when the logo alone gave the make; otherwise it came from badge text or, by `vehicleSource`, the officer. */
-export type VehicleRead = { make?: string; makeSource?: 'logo'; colour?: string; registrationState?: string; stateSource?: StateSource };
+/** `logo`: the logo alone gave the make. `officer`: set on the saved record. Absent: badge text or, by `vehicleSource`, the officer. */
+export type MakeSource = 'logo' | 'officer';
+export type VehicleRead = { make?: string; makeSource?: MakeSource; colour?: string; registrationState?: string; stateSource?: StateSource };
 
 /** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
-export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: 'logo'): VehicleRead | undefined {
+export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: MakeSource): VehicleRead | undefined {
   const out = { ...(make ? { make, ...(makeSource ? { makeSource } : {}) } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
@@ -305,9 +306,29 @@ export function vehicleRead(make: string, colour: string, registrationState = ''
  * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
  * only: never over a make already there, nor on a sighting whose vehicle the officer set.
  */
-export function withReadMake<T extends { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' }>(scan: T, make: string, makeSource?: 'logo'): T {
-  if (!make || scan.vehicleRead?.make || scan.vehicleSource === 'officer') return scan;
+export function withReadMake<T extends Sighted>(scan: T, make: string, makeSource?: MakeSource): T {
+  if (!make || scan.vehicleRead?.make || officerMake(scan)) return scan;
   return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
+}
+
+type Sighted = { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' };
+/** The officer chose this make, or that there is none. */
+const officerMake = (scan: Sighted) => scan.vehicleSource === 'officer' || scan.vehicleRead?.makeSource === 'officer';
+
+/**
+ * A record once badge text has been read as well: `make` is what text and logo together give, '' when
+ * they disagree. It replaces a make from the logo alone; otherwise as `withReadMake`.
+ */
+export function withSettledMake<T extends Sighted>(scan: T, make: string): T {
+  if (officerMake(scan) || scan.vehicleRead?.makeSource !== 'logo') return withReadMake(scan, make);
+  const { make: _logo, makeSource: _source, ...rest } = scan.vehicleRead;
+  return { ...scan, vehicleRead: { ...rest, ...(make ? { make } : {}) } };
+}
+
+/** The officer's make on a saved sighting; '' for none. The colour and state stay as they are. */
+export function withOfficerMake(read: VehicleRead | undefined, make: string): VehicleRead {
+  const { make: _old, ...rest } = read ?? {};
+  return { ...rest, ...(make ? { make } : {}), makeSource: 'officer' };
 }
 
 /**
@@ -359,8 +380,20 @@ export function sightingVehicle(
   first?: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' },
 ): VehicleRead {
   const state = mergeReads(first?.vehicleRead, scan.vehicleRead);
-  const own = scan.vehicleSource || !first ? scan.vehicleRead : first.vehicleRead;
-  return { ...state, make: own?.make ?? '', colour: own?.colour ?? '' };
+  const own = ownVehicle(scan, first).vehicleRead;
+  delete state.makeSource;
+  return { ...state, make: own?.make ?? '', ...(own?.makeSource ? { makeSource: own.makeSource } : {}), colour: own?.colour ?? '' };
+}
+
+/** The sighting whose make and colour are shown for `scan`. */
+const ownVehicle = (scan: Sighted, first?: Sighted): Sighted => (scan.vehicleSource || !first ? scan : first);
+
+/** Where the make shown for a sighting came from. */
+export function makeSourceLabel(scan: Sighted, first?: Sighted): string {
+  const own = ownVehicle(scan, first);
+  if (officerMake(own)) return 'Set by officer';
+  if (!own.vehicleRead?.make) return 'Not read';
+  return own.vehicleRead.makeSource === 'logo' ? 'Read from the logo' : 'Read from the badge';
 }
 
 /**

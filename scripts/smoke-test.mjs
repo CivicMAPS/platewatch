@@ -2210,6 +2210,14 @@ async function main() {
   await page.reload();
   await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW');
   await checkContrast('[data-testid=record-state]', 'record-state');
+  // The make on the record can be set there, and is marked as the officer's.
+  await page.click('[data-testid=record-make-edit]');
+  await type('[data-testid=record-make-input]', 'toyota');
+  await page.click('[data-testid=record-make-save]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=record-make-value]')?.textContent.trim() === 'Toyota'
+    && /Set by officer/.test(document.querySelector('[data-testid=record-make-source]')?.textContent));
+  await checkContrast('[data-testid=record-make]', 'record-make');
+  await shot('record-make');
   // Owner review 13/12/2026: a host that declares 1.0 only refuses the 1.1 hand-off before its wizard.
   await page.evaluate(() => {
     window.__wizardOpened = 0;
@@ -2942,7 +2950,7 @@ async function main() {
     p2.on('pageerror', (e) => problems.push(`patrol page: ${e.message}`));
     p2.on('console', (m) => { if (m.type() === 'error') problems.push(`patrol page: ${m.text()}`); });
     await p2.evaluateOnNewDocument(() => {
-      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'readLogo', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
+      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'readLogo', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'showMake', 'hidePanel', 'showPanel', 'removeListener'];
       const fake = { calls: [], cbs: {}, n: 0 };
       fake.emit = (event, data) => { for (const c of Object.values(fake.cbs)) if (c.event === event) c.callback(data); };
       window.__patrol = fake;
@@ -3097,6 +3105,10 @@ async function main() {
     await sight('LKT308', 8, true);
     await sleep(1500);
     if ((await calls('showAlert')).length !== 2) throw new Error('a banner opened for a plate needing no action');
+    // Logo reader (test setting on): the make shows on the camera while the patrol is still running, once for each car.
+    await p2.waitForFunction(() => ['QVN358', 'LKT308', 'RES001'].every((plate) => window.__patrol.calls.some((c) => c.method === 'showMake' && c.options.plate === plate && c.options.text === 'Mazda (logo)')), { timeout: 20000 });
+    const makesShown = (await calls('showMake')).map((c) => c.plate), logosRead = (await calls('readLogo')).length;
+    if (new Set(makesShown).size !== makesShown.length) throw new Error(`a make shown twice: ${makesShown}`);
     // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
     // from its banner has left the queue.
     await p2.evaluate(() => window.__patrol.emit('finished', {}));
@@ -3108,6 +3120,8 @@ async function main() {
     if (poorFix !== '15:false') throw new Error(`timing saved on a ±15 m fix: ${poorFix}`);
     await p2.click('[data-testid=dismiss]');
     await waitPlate('QVN358');
+    await p2.waitForFunction(() => /Mazda.*Read from the logo/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 });
+    await p2.screenshot({ path: join(shots, 'patrol-review-make.png') });
     await p2.click('[data-testid=check]');
     await p2.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
     await p2.click('[data-testid=advance-stay]');
@@ -3117,6 +3131,7 @@ async function main() {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(['LKT308', 'QVN358'].every((plate) => ev.target.result.some((x) => x.plate === plate && x.vehicleRead?.make === 'Mazda' && x.vehicleRead.makeSource === 'logo'))); };
     }), { timeout: 20000, polling: 500 });
     if (!(await calls('readLogo')).every((c) => c.image?.startsWith('data:image/jpeg'))) throw new Error('the logo reader was not given a picture');
+    if ((await calls('readLogo')).length !== logosRead) throw new Error('a logo read on patrol was read again');
     await sleep(3000);
     await p2.click('[data-testid=next-scan]');
     await waitPlate('HTD453');

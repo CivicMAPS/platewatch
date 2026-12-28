@@ -36,12 +36,30 @@ export function logoArea(frame: HTMLCanvasElement, plate: Box): string | null {
   return area && resizeCanvas(cropCanvas(frame, area), MAX_EDGE).toDataURL('image/jpeg', 0.92);
 }
 
+/** The line on the patrol camera once a make is on the record: "Mazda (logo)". */
+export const makeLine = (plate: string, make: string, source: string | undefined): { plate: string; text: string } => ({ plate, text: `${make} (${source === 'logo' ? 'logo' : 'badge'})` });
+
+/** The logo read made while the patrol is still running, for a record saved at the read. */
+export class LiveLogo {
+  private make: string | null = null;
+  /** The review, or the reads after the patrol, took this photo before its read ended: they fill the record. */
+  handedOver = false;
+  constructor(private readonly path: string) {}
+
+  /** null: not read, so it is read again after the patrol. */
+  end(make: string | null): void { this.make = make; }
+  handOver(): void { this.handedOver ||= this.make === null; }
+  /** What the logo gave, '' for nothing; null when the photo at `path` still has to be read. */
+  known(path: string): string | null { return this.make || (path === this.path ? this.make : null); }
+}
+
 export interface LogoJob {
   plate: string;
   area: string;
   /** The make badge text gave, or ''. */
   text: string;
-  done(make: string, makeSource?: 'logo'): void;
+  /** `logo`: what the logo itself gave, '' for nothing; null when it was not read (hot, or the reader failed). */
+  done(make: string, makeSource: 'logo' | undefined, logo: string | null): void;
 }
 
 export class LogoReads {
@@ -86,7 +104,7 @@ export class LogoReads {
   private end(job: LogoJob, r: LogoRead): void {
     const { make, makeSource } = combineMakes(job.text, r.make);
     void logDiag('logo_read', { plate: job.plate, text: job.text, logo: r.make, make, why: r.why, guess: r.guess, sure: r.sure, found: r.found, durationMs: r.durationMs });
-    job.done(make, makeSource);
+    job.done(make, makeSource, r.why === 'hot' || r.why === 'failed' ? null : r.make);
   }
 }
 
@@ -101,6 +119,9 @@ export class ReviewMake {
 
   /** `fill` rejects when the record is not there yet: it is asked again, `tries` times in all. */
   constructor(private readonly fill: (id: string, plate: string, make: string, source?: 'logo') => Promise<unknown>, private readonly tries = 5, private readonly waitMs = 1_000) {}
+
+  /** What was read, or null until the read ends. */
+  get read(): { make: string; source?: 'logo' } | null { return this.result; }
 
   /** The make for a record about to be saved. */
   forRecord(id: string, plate: string): { make: string; source?: 'logo' } {

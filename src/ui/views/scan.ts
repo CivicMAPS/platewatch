@@ -36,7 +36,7 @@ import {
   putHotEvent,
   getList,
   getScan,
-  fillTimingMake,
+  fillTimingMake, settleTimingMake,
   markScanReviewed,
   getScansForObservation,
   putObservation,
@@ -67,7 +67,7 @@ import { sectionMap } from '../sectionMap';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatCountdown, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { logoArea, logoReads, ReviewMake } from '../../lib/logoMake';
+import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, ReviewMake } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -86,7 +86,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeForPlate, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeForPlate, makeSourceLabel, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -455,6 +455,8 @@ export function scanView(params: Record<string, string>, app: App): View {
      * `byAddress`: recorded because the position matched the permit's registered address.
      */
     permit?: SavedFix & { scanId: string };
+    /** The logo read made on patrol for that record. */
+    logo?: LiveLogo;
     /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
@@ -521,15 +523,56 @@ export function scanView(params: Record<string, string>, app: App): View {
     const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
     if (!scanId || !make) return;
     try {
-      if (await fillTimingMake(scanId, item.s.plate, make, source === 'logo' ? 'logo' : undefined)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
+      const saved = source === 'logo' ? await fillTimingMake(scanId, item.s.plate, make, 'logo') : await settleTimingMake(scanId, item.s.plate, make);
+      if (!saved) return;
+      void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
+      showMakeOnPatrol(item, make, source === 'logo' ? 'logo' : undefined);
+    } catch { /* the officer can still choose the make */ }
+  };
+  /** One line on the camera, for a car of this patrol only (a hot phone can end an earlier one's read late). */
+  const showMakeOnPatrol = (item: Queued, make: string, source?: 'logo') => {
+    if (nativeActive && queue.some((q) => q === item || (!!q.rt && q.rt === item.rt))) void patrol.showMake(makeLine(item.s.plate, make, source)).catch(() => undefined);
+  };
+  /**
+   * A record saved at the read: its make goes on the camera, and with the logo reader on its logo is
+   * read now, on the reader's own background thread (owner 28/12/2026: seen while still on patrol).
+   */
+  const readLogoOnPatrol = (item: Queued, frame: HTMLCanvasElement) => {
+    const badge = makeFromText(item.badge ?? '');
+    if (badge) showMakeOnPatrol(item, badge);
+    const area = hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
+    if (!area) return;
+    const live = item.rt!.logo = new LiveLogo(item.s.path);
+    logoReads.add({ plate: item.s.plate, area, text: badge, done: (make, source, logo) => {
+      live.end(logo);
+      // A badge read on patrol is on the record already: its logo is read for the log only.
+      if (!badge && !live.handedOver) void saveLateMake(item, make, source ?? 'photo');
+    } });
+  };
+  /** Text and logo read for a record saved at the read: `make` is what they give together, '' when they disagree. */
+  const settleMakeAtRead = async (item: Queued, make: string) => {
+    const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
+    if (!scanId) return;
+    try {
+      if (!await settleTimingMake(scanId, item.s.plate, make)) return;
+      void logDiag('late_make', { plate: item.s.plate, scanId, make, source: 'photo' });
+      // The result on screen holds its own copy of the record.
+      const fresh = result?.saved?.id === scanId ? await getScan(scanId) : undefined;
+      if (fresh && !disposed && result?.saved?.id === scanId) {
+        result = withSaved(result, fresh, undefined);
+        app.update();
+      }
     } catch { /* the officer can still choose the make */ }
   };
   /** The logo read of the capture open in review, or null when its logo is not read. */
   let logoRead: ReviewMake | null = null;
-  const readLogoInReview = (item: Queued, frame: HTMLCanvasElement, text: string) => {
+  const readLogoInReview = async (item: Queued, frame: HTMLCanvasElement, text: string) => {
     logoRead = null;
-    const area = hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
-    if (!area) return;
+    if (!hasNativeOcr() || !settings().logoReader) return;
+    // Read on patrol already: not read twice.
+    const known = item.rt?.logo?.known(item.s.path) ?? null;
+    const area = known === null ? logoArea(frame, item.s) : null;
+    if (known === null && !area) return;
     const mine = new ReviewMake(async (id, plate, make, source) => {
       const own = makeForPlate(make, item.s.plate, plate);
       if (!own) return;
@@ -541,7 +584,17 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
     });
     logoRead = mine;
-    logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => mine.end(make, source) });
+    const end = async (make: string, source?: 'logo') => {
+      mine.end(make, source);
+      if (text) await settleMakeAtRead(item, make);
+      if (!disposed && logoRead === mine) app.update();
+    };
+    if (known !== null) {
+      const both = combineMakes(text, known);
+      return end(both.make, both.makeSource);
+    }
+    item.rt?.logo?.handOver();
+    logoReads.add({ plate: item.s.plate, area: area!, text, done: (make, source) => void end(make, source) });
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: 'logo' } => {
@@ -557,12 +610,16 @@ export function scanView(params: Record<string, string>, app: App): View {
   const readMakeThenRelease = (item: Queued) => patrolPhotos.add({
     read: async () => {
       const badge = makeFromText(item.badge ?? ''), logo = settings().logoReader;
-      if (!hasNativeOcr() || (badge && !logo)) return;
+      const known = item.rt?.logo?.known(item.s.path) ?? null;
+      if (!hasNativeOcr() || (badge && (!logo || known !== null))) return;
       const response = await fetch(frameUrlFor(item.s));
       if (!response.ok) return;
       const frame = await fileToCanvas(await response.blob());
       const text = badge || await readFrameMake(frame, item.s);
+      // Its logo was read on patrol: only the text is new.
+      if (known !== null) return void (text && await settleMakeAtRead(item, combineMakes(text, known).make));
       const area = logo ? logoArea(frame, item.s) : null;
+      if (area) item.rt?.logo?.handOver();
       // A badge read on patrol is on the record already: its logo is read for the log only.
       if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => { if (!badge) void saveLateMake(item, make, source ?? 'photo'); } });
       else await saveLateMake(item, text, 'photo');
@@ -659,7 +716,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     alerts.forget((q) => q.rt === d);
     if (d.hot?.length) kept.rt.hot = [...(kept.rt.hot ?? []), ...d.hot];
-    if (d.permit && !kept.rt.permit) kept.rt.permit = d.permit;
+    if (d.permit && !kept.rt.permit) { kept.rt.permit = d.permit; kept.rt.logo ??= d.logo; }
     else if (d.permit && d.permit.scanId !== kept.rt.permit?.scanId) {
       void retirePermitAtRead(dropped.s.plate, d).catch(() => { /* durable entry remains for review */ });
     }
@@ -825,6 +882,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Shown only while this car is still the latest read: a slow evidence build must not put plate A's
     // card over the car the officer is now looking at.
     if (card && nativeActive && queue[queue.length - 1] === item) void alerts.confirm(timingStartedSpec(plate, obs.restrictionCode, obs.redSign ? obs.limitMinutes : undefined));
+    readLogoOnPatrol(item, frame);
   };
 
   /**
@@ -865,6 +923,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
     void logDiag('permit_at_read', { plate, listId: l.id, scanId: scan.id, permitNo: hit.entry.permitNo, basis: hit.basis ?? null, permitList: hit.list.id });
+    readLogoOnPatrol(item, frame);
     return true;
   };
 
@@ -1157,7 +1216,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (!make && hasNativeOcr()) {
         make = await within(readFrameMake(frame, item.s), MAKE_WAIT_MS, '');
       }
-      readLogoInReview(item, frame, make);
+      await readLogoInReview(item, frame, make);
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies
       // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
@@ -2700,6 +2759,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     </label>`;
   };
 
+  /** The make read for a patrol capture, with where it came from; nothing when there is none. */
+  const makeNote = (): TemplateResult | typeof nothing => {
+    if (!fromPatrol) return nothing;
+    if (logoRead && !logoRead.read) return html`<p class="mt-3 text-sm text-neutral-600" data-testid="review-make">Reading make…</p>`;
+    const read: { make: string; source?: 'logo' } = logoRead?.read ?? { make: ocr?.make ?? '' };
+    const make = makeForPlate(read.make, ocr?.plate ?? '', normalisePlate(plateInput));
+    if (!make) return nothing;
+    const from = makeSourceLabel({ vehicleRead: { make, ...(read.source ? { makeSource: read.source } : {}) } });
+    return html`<p class="mt-3 text-sm text-neutral-600" data-testid="review-make">Make <span class="font-semibold text-neutral-900">${make}</span> · ${from}</p>`;
+  };
+
   /** GPS accuracy: colour + icon + text. Poor or missing GPS is amber (act: move to open sky), never red. */
   const geoBadge = (onCamera = true): TemplateResult => {
     const warn = settings().accuracyWarnMetres;
@@ -3054,6 +3124,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                 : nothing}`
           : html`<p class="mt-2 text-xs text-neutral-600">${ocrError || 'Manual entry'}</p>`}
         ${stateField()}
+        ${makeNote()}
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
         ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
         <div class="mt-4 grid ${fromPatrol || manualEntry ? 'grid-cols-2' : 'grid-cols-3'} gap-3">

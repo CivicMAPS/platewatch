@@ -47,7 +47,7 @@ export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (Lo
   const addState = (plate: string, state: unknown) => {
     if (state) states.set(plateKey(plate), (states.get(plateKey(plate)) ?? new Set()).add(String(state)));
   };
-  for (const s of scans) if (s.vehicleSource === 'officer') add(s.plate, s.vehicleRead?.make, 'officer');
+  for (const s of scans) if (s.vehicleSource === 'officer' || s.vehicleRead?.makeSource === 'officer') add(s.plate, s.vehicleRead?.make, 'officer');
   const plates = new Map(scans.map((s) => [s.id, s.plate]));
   const issued = notices.filter((n) => !n.record?.test);
   const replaced = new Set(issued.map((n) => n.record?.reissueOf));

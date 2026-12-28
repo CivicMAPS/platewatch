@@ -3,7 +3,7 @@ import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
 import { timingWindowEnd } from './time';
-import { withReadMake } from './vehicleRead';
+import { withOfficerMake, withReadMake, withSettledMake } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -548,8 +548,11 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
  * Not over a vehicle the officer set, nor from another plate.
  */
 async function withStoredMake(scans: { get(id: string): Promise<ScanRecord | undefined> }, scan: ScanRecord): Promise<ScanRecord> {
-  if (scan.vehicleRead?.make) return scan;
   const now = await scans.get(scan.id);
+  // A make the officer has since set on the record, over whatever this copy holds.
+  if (now?.key === scan.key && now.vehicleRead?.makeSource === 'officer' && scan.vehicleSource !== 'officer' && scan.vehicleRead?.makeSource !== 'officer')
+    return { ...scan, vehicleRead: withOfficerMake(scan.vehicleRead, now.vehicleRead.make ?? '') };
+  if (scan.vehicleRead?.make) return scan;
   return now?.key === scan.key ? withReadMake(scan, now.vehicleRead?.make ?? '', now.vehicleRead?.makeSource) : scan;
 }
 
@@ -634,6 +637,16 @@ export async function savePermitOnScan<T extends { scan: ScanRecord; flag: Plate
  */
 export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: 'logo'): Promise<number> {
   return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make, makeSource), true);
+}
+
+/** Badge text read after the logo: `make` is what the two give together, over a make from the logo alone (withSettledMake). */
+export async function settleTimingMake(scanId: string, plate: string, make: string): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => withSettledMake(row, make), true);
+}
+
+/** The officer's make, on every sighting of this car in the timing except issued evidence. '' for none. */
+export async function setTimingMake(scanId: string, plate: string, make: string): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => ({ ...row, vehicleRead: withOfficerMake(row.vehicleRead, make) }));
 }
 
 /**

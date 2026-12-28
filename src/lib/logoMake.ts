@@ -78,6 +78,18 @@ export async function textThenLogo(live: LiveLogo | undefined, path: string, rea
   return { text, known };
 }
 
+/**
+ * What the logo of a capture opened in review gave, null when it still has to be read. A make from a
+ * logo already on its record comes first: a second read could name another, which would be shown but
+ * not saved (after a restart, or on a car whose first sighting gave the make).
+ */
+export function logoOnRecord(saved: (Sighted & { plate: string }) | undefined, plate: string, live: LiveLogo | undefined, path: string): string | null {
+  const make = saved?.plate === plate && saved.vehicleRead?.makeSource === 'logo' ? saved.vehicleRead.make : '';
+  if (!make) return live?.known(path) ?? null;
+  live?.handOver();
+  return make;
+}
+
 export interface LogoJob {
   plate: string;
   area: string;

@@ -67,7 +67,7 @@ import { sectionMap } from '../sectionMap';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatCountdown, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, makeOnRecord, ReviewMake, textThenLogo } from '../../lib/logoMake';
+import { combineMakes, LiveLogo, logoArea, logoReads, makeLine, logoOnRecord, makeOnRecord, ReviewMake, textThenLogo } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -569,15 +569,15 @@ export function scanView(params: Record<string, string>, app: App): View {
   const readLogoInReview = async (item: Queued, frame: HTMLCanvasElement, text: string) => {
     logoRead = null;
     const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
-    const kept = makeOnRecord(scanId ? await getScan(scanId).catch(() => undefined) : undefined, makeFromText(item.badge ?? ''));
+    const saved = scanId ? await getScan(scanId).catch(() => undefined) : undefined;
+    const kept = makeOnRecord(saved, makeFromText(item.badge ?? ''));
     if (kept) {
       logoRead = new ReviewMake(async () => undefined);
       return logoRead.end(kept.make, kept.source);
     }
-    if (!hasNativeOcr() || !settings().logoReader) return;
     // Read on patrol already: not read twice.
-    const known = item.rt?.logo?.known(item.s.path) ?? null;
-    const area = known === null ? logoArea(frame, item.s) : null;
+    const known = logoOnRecord(saved, item.s.plate, item.rt?.logo, item.s.path);
+    const area = known === null && hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
     if (known === null && !area) return;
     const mine = new ReviewMake(async (id, plate, make, source) => {
       const own = makeForPlate(make, item.s.plate, plate);

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { confirmSeenElsewhere, dismissOverstay, fillTimingMake, getScan, saveScan, setTimingMake, settleTimingMake } from '../src/lib/db';
-import { combineMakes, LiveLogo, LogoReads, makeLine, makeOnRecord, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
+import { combineMakes, LiveLogo, LogoReads, makeLine, logoOnRecord, makeOnRecord, textThenLogo, ReviewMake, type LogoRead } from '../src/lib/logoMake';
 import { DEFAULT_SETTINGS, type Observation, type ScanRecord } from '../src/lib/types';
 import { inheritVehicle, makeSourceLabel, mergeReads, sightingVehicle, vehicleRead, withOfficerMake, withReadMake, withSettledMake } from '../src/lib/vehicleRead';
 
@@ -174,6 +174,22 @@ describe('a make shown on patrol', () => {
     expect(makeOnRecord({ vehicleRead: { make: 'Mazda', makeSource: 'logo' } }, '')).toBeNull();
     expect(makeOnRecord({}, '')).toBeNull();
     expect(makeOnRecord(undefined, 'Toyota')).toBeNull();
+  });
+  it('is the one on its record, after a restart or on a car already timed, not what another read gives', () => {
+    const saved = { plate: 'QVN358', vehicleRead: { make: 'Mazda', makeSource: 'logo' as const } };
+    expect(logoOnRecord(saved, 'QVN358', undefined, '/a.jpg')).toBe('Mazda');
+    // Then text naming another make still clears it.
+    expect(combineMakes('Ford', logoOnRecord(saved, 'QVN358', undefined, '/a.jpg')!)).toEqual({ make: '' });
+    // The timing's first sighting gave Mazda; this one's own logo read gave Ford, or has not ended.
+    const live = new LiveLogo('/a.jpg');
+    expect(logoOnRecord(saved, 'QVN358', live, '/a.jpg')).toBe('Mazda');
+    expect(live.handedOver).toBe(true);
+    live.end('Ford');
+    expect(logoOnRecord(saved, 'QVN358', live, '/a.jpg')).toBe('Mazda');
+    // Nothing on the record from a logo, or another car's: this patrol's read, null when there is none.
+    expect(logoOnRecord({ plate: 'QVN358' }, 'QVN358', live, '/a.jpg')).toBe('Ford');
+    expect(logoOnRecord({ ...saved, plate: 'ABC123' }, 'QVN358', undefined, '/a.jpg')).toBeNull();
+    expect(logoOnRecord(undefined, 'QVN358', undefined, '/a.jpg')).toBeNull();
   });
   it('that ends while the photo text is read is used, so text naming another make can clear it', async () => {
     const live = new LiveLogo('/a.jpg');

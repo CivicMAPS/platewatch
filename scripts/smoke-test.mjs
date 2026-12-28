@@ -2973,8 +2973,10 @@ async function main() {
           fake.calls.push({ method, options: JSON.parse(JSON.stringify(options ?? {})) });
           if (method === 'removeListener') { delete fake.cbs[options.callbackId]; return undefined; }
           if (method === 'deviceStatus') return { battery: 0.9, charging: false, batteryTemperature: 30, thermal: 0 };
+          const badgeText = sessionStorage.getItem('smokeText'), logo = sessionStorage.getItem('smokeLogo') ?? 'Mazda';
+          if (method === 'readText' && badgeText) return { lines: [{ text: badgeText, x: 540, y: 200, width: 200, height: 50 }], width: 1280, height: 720, durationMs: 20 };
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
-          if (method === 'readLogo') return { make: 'Mazda', why: 'read', guess: 'Mazda', sure: 0.97, found: 0.9, durationMs: 60 };
+          if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
           return undefined;
         },
@@ -3183,6 +3185,11 @@ async function main() {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('kv').objectStore('kv').getAllKeys().onsuccess = (ev) => res(ev.target.result.filter((k) => String(k).startsWith('patrolReview:'))); };
     }));
     if ((await kvKeys()).length !== 2) throw new Error(`patrol plates noted for review: ${JSON.stringify(await kvKeys())}`);
+    // Review of #201: a second logo read would now give another make than the one saved on patrol.
+    await p2.evaluate(() => sessionStorage.setItem('smokeLogo', 'Ford'));
+    const makeOf = (plate) => p2.evaluate((p) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === p && x.recordedAtRead)?.vehicleRead?.make ?? ''); };
+    }), plate);
     await p2.goto(`${ORIGIN}/#/`);
     await p2.reload({ waitUntil: 'networkidle0' });
     await p2.waitForSelector('[data-testid=patrol-review-waiting]', { visible: true, timeout: 15000 });
@@ -3192,6 +3199,10 @@ async function main() {
     await p2.click('[data-testid=patrol-review-open]');
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
     await waitPlate('HBC327');
+    await p2.waitForFunction(() => /Mazda.*Read from the logo/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 })
+      .catch(() => { throw new Error('a restored review does not show the logo make on its record'); });
+    if ((await calls('readLogo')).length) throw new Error('a restored review read a saved logo again');
+    if (await makeOf('HBC327') !== 'Mazda') throw new Error(`the restored record holds ${await makeOf('HBC327')}`);
     // PR 159 review: the last plate is reviewed from a run on another list, which gets the next capture.
     const other = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
@@ -3205,11 +3216,16 @@ async function main() {
         };
       };
     }));
+    // Restored again, and now the photo has badge text naming another make: none on the record or at review.
+    await p2.evaluate(() => sessionStorage.setItem('smokeText', 'FORD'));
     await p2.goto(`${ORIGIN}/#/scan/${other.id}`);
     await p2.reload({ waitUntil: 'networkidle0' });
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
     // Dismissed straight from Confirm plate: the record and its photo name the list the plate was captured on.
     await waitPlate('HBC327');
+    if (await makeOf('HBC327') || await p2.$('[data-testid=review-make]')) throw new Error('text that disagrees with the saved logo did not clear the make');
+    if ((await calls('readLogo')).length) throw new Error('a restored review read a saved logo again');
+    await p2.evaluate(() => sessionStorage.clear());
     if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate to dismiss is not shown under its own list');
     await p2.click('[data-testid=dismiss]');
     await waitPlate('MWD552');

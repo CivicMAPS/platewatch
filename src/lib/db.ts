@@ -552,6 +552,11 @@ async function withStoredMake(scans: { get(id: string): Promise<ScanRecord | und
   // A make the officer has since set on the record, over whatever this copy holds.
   if (now?.key === scan.key && now.vehicleRead?.makeSource === 'officer' && scan.vehicleSource !== 'officer' && scan.vehicleRead?.makeSource !== 'officer')
     return { ...scan, vehicleRead: withOfficerMake(scan.vehicleRead, now.vehicleRead.make ?? '') };
+  // Badge text and logo differed: a make this copy holds from either is not brought back.
+  if (now?.key === scan.key && now.vehicleRead?.makeSource === 'unclear' && scan.vehicleSource !== 'officer' && scan.vehicleRead?.makeSource !== 'officer') {
+    const { make: _make, ...rest } = scan.vehicleRead ?? {};
+    return { ...scan, vehicleRead: { ...rest, makeSource: 'unclear' } };
+  }
   if (scan.vehicleRead?.make) return scan;
   return now?.key === scan.key ? withReadMake(scan, now.vehicleRead?.make ?? '', now.vehicleRead?.makeSource) : scan;
 }

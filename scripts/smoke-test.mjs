@@ -2976,6 +2976,7 @@ async function main() {
           const badgeText = sessionStorage.getItem('smokeText'), logo = sessionStorage.getItem('smokeLogo') ?? 'Mazda';
           if (method === 'readText' && badgeText) return { lines: [{ text: badgeText, x: 540, y: 200, width: 200, height: 50 }], width: 1280, height: 720, durationMs: 20 };
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          if (method === 'readLogo' && logo === 'fail') throw new Error('the logo reader failed');
           if (method === 'readLogo') return { make: logo, why: 'read', guess: logo, sure: 0.97, found: 0.9, durationMs: 60 };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
           return undefined;
@@ -3244,8 +3245,38 @@ async function main() {
     const restoredNote = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     if (restoredPlate !== 'MWD552' || restoredNote !== 'On patrol: Not reviewed before the app closed') throw new Error(`restored review: ${restoredPlate} · ${restoredNote}`);
     await p2.screenshot({ path: join(shots, 'patrol-review-restored.png') });
+    // Review of #201: the app closes after text and logo differed, before Check. As a patrol without a
+    // badge leaves it: Mazda from the logo. FORD in the photo clears it; the next start has no logo result.
+    const reviewKey = (await kvKeys())[0];
+    await p2.evaluate((key) => new Promise((res, rej) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction(['scans', 'kv'], 'readwrite');
+        tx.oncomplete = res;
+        tx.onabort = () => rej(new Error('the logo make could not be set up'));
+        const kv = tx.objectStore('kv'), scans = tx.objectStore('scans');
+        kv.get(key).onsuccess = (k) => { const { badge: _badge, ...entry } = k.target.result; kv.put(entry, key); };
+        scans.get(key.slice('patrolReview:'.length)).onsuccess = (s) => {
+          const scan = s.target.result;
+          scans.put({ ...scan, vehicleRead: { ...scan.vehicleRead, make: 'Mazda', makeSource: 'logo' } });
+        };
+      };
+    }).then(() => sessionStorage.setItem('smokeText', 'FORD')), reviewKey);
+    const makeOfReviewed = () => p2.evaluate((id) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').get(id).onsuccess = (ev) => res(ev.target.result.vehicleRead?.make ?? ''); };
+    }), reviewKey.slice('patrolReview:'.length));
+    for (const start of ['the disagreement', 'a restart after the disagreement']) {
+      await p2.reload({ waitUntil: 'networkidle0' });
+      await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+      await waitPlate('MWD552');
+      const shown = await p2.$eval('[data-testid=review-make]', (e) => e.textContent).catch(() => '');
+      if (shown || await makeOfReviewed()) throw new Error(`${start}: review shows "${shown}", the record holds "${await makeOfReviewed()}"`);
+      if ((await calls('readLogo')).length) throw new Error(`${start}: the logo was read again`);
+      await p2.evaluate(() => sessionStorage.setItem('smokeLogo', 'fail'));
+    }
     await p2.click('[data-testid=check]');
     await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    if (await makeOfReviewed()) throw new Error(`Check saved ${await makeOfReviewed()}, which text and logo did not agree on`);
+    await p2.evaluate(() => sessionStorage.clear());
     if ((await kvKeys()).length) throw new Error('a reviewed patrol plate is still waiting for review');
     const kept = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.filter((o) => o.plate === 'MWD552' && o.status === 'active').length); };

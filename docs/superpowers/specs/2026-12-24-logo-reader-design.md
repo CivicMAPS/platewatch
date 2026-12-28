@@ -17,7 +17,7 @@ The owner: logo recognition is a must. Most vehicles carry an emblem in the cent
 1. The logo reader runs on the phone. No photo is sent anywhere to be read, and it works without signal.
 2. Plate reading, timing and alerts come first. Logos are read from the saved photo, one at a time, and wait while the phone is hot.
 3. It looks only in the area centred above this plate, so the next car's emblem is not used.
-4. Text and logo agree, or only one gives a make: fill it. They disagree: leave it blank.
+4. Text and logo agree, or only one gives a make: fill it. They disagree: leave it blank, noted on the record (`unclear`) so no later read fills it; only the officer can.
 5. It never replaces a make already there or one the officer set, and never touches an issued record.
 6. It never affects the plate, permits, timing or whether an offence is raised.
 

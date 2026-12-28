@@ -292,22 +292,26 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
  */
 export type StateSource = 'ocr' | 'inferred' | 'officer';
 
-/** `logo`: the logo alone gave the make. `officer`: set on the saved record. Absent: badge text or, by `vehicleSource`, the officer. */
-export type MakeSource = 'logo' | 'officer';
+/**
+ * `logo`: the logo alone gave the make. `officer`: set on the saved record. `unclear`: badge text and
+ * logo differ, so there is no make until the officer sets one. Absent: badge text or, by `vehicleSource`, the officer.
+ */
+export type MakeSource = 'logo' | 'officer' | 'unclear';
 export type VehicleRead = { make?: string; makeSource?: MakeSource; colour?: string; registrationState?: string; stateSource?: StateSource };
 
-/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out, but not that the officer chose no make). */
+/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out, but not why there is no make). */
 export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: MakeSource): VehicleRead | undefined {
-  const out = { ...(make ? { make } : {}), ...(makeSource && (make || makeSource === 'officer') ? { makeSource } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
+  const out = { ...(make ? { make } : {}), ...(makeSource && (make || makeSource !== 'logo') ? { makeSource } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
 /**
  * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
- * only: never over a make already there, nor on a sighting whose vehicle the officer set.
+ * only: never over a make already there, nor on a sighting whose vehicle the officer set, nor where
+ * badge text and logo differed.
  */
 export function withReadMake<T extends Sighted>(scan: T, make: string, makeSource?: MakeSource): T {
-  if (!make || scan.vehicleRead?.make || officerMake(scan)) return scan;
+  if (!make || scan.vehicleRead?.make || officerMake(scan) || scan.vehicleRead?.makeSource === 'unclear') return scan;
   return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
 }
 
@@ -317,12 +321,15 @@ const officerMake = (scan: Sighted) => scan.vehicleSource === 'officer' || scan.
 
 /**
  * A record once badge text has been read as well: `make` is what text and logo together give, '' when
- * they disagree. It replaces a make from the logo alone; otherwise as `withReadMake`.
+ * they disagree. It replaces a make from the logo alone; otherwise as `withReadMake`. A disagreement
+ * is noted (`unclear`), so a later read, also after a restart, does not bring a rejected make back.
  */
 export function withSettledMake<T extends Sighted>(scan: T, make: string): T {
-  if (officerMake(scan) || scan.vehicleRead?.makeSource !== 'logo') return withReadMake(scan, make);
-  const { make: _logo, makeSource: _source, ...rest } = scan.vehicleRead;
-  return { ...scan, vehicleRead: { ...rest, ...(make ? { make } : {}) } };
+  const source = scan.vehicleRead?.makeSource;
+  if (officerMake(scan) || source === 'unclear') return scan;
+  if (source !== 'logo' && (make || scan.vehicleRead?.make)) return withReadMake(scan, make);
+  const { make: _logo, makeSource: _source, ...rest } = scan.vehicleRead ?? {};
+  return { ...scan, vehicleRead: { ...rest, ...(make ? { make } : { makeSource: 'unclear' }) } };
 }
 
 /** The officer's make on a saved sighting; '' for none. The colour and state stay as they are. */
@@ -392,6 +399,7 @@ const ownVehicle = (scan: Sighted, first?: Sighted): Sighted => (scan.vehicleSou
 export function makeSourceLabel(scan: Sighted, first?: Sighted): string {
   const own = ownVehicle(scan, first);
   if (officerMake(own)) return 'Set by officer';
+  if (own.vehicleRead?.makeSource === 'unclear') return 'Badge and logo differ';
   if (!own.vehicleRead?.make) return 'Not read';
   return own.vehicleRead.makeSource === 'logo' ? 'Read from the logo' : 'Read from the badge';
 }

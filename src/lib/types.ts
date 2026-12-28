@@ -818,7 +818,7 @@ export interface ScanRecord {
    * Make (from badge or model text), paint colour and state of registration (from the state
    * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; makeSource?: 'logo' | 'officer'; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
+  vehicleRead?: { make?: string; makeSource?: 'logo' | 'officer' | 'unclear'; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
   /**
    * Field test 2026-12-08 item 3: where `vehicleRead`'s make and colour came from. `inherited`: a
    * re-sighting takes them from the first sighting; `officer`: set or confirmed in the pickers.

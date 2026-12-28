@@ -628,7 +628,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (known !== null) return void (text && !badge && await settleMakeAtRead(item, combineMakes(text, known).make));
       const area = logo ? logoArea(frame, item.s) : null;
       // A badge read on patrol is on the record already: its logo is read for the log only.
-      if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => { if (!badge) void saveLateMake(item, make, source ?? 'photo'); } });
+      if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => {
+        if (badge) return;
+        // No make although there is text: the logo differs, which is noted on the record.
+        void (text && !make ? settleMakeAtRead(item, '') : saveLateMake(item, make, source ?? 'photo'));
+      } });
       else await saveLateMake(item, text, 'photo');
     },
     release: () => void patrol.release({path:item.s.path}),

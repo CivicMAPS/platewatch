@@ -29,13 +29,15 @@ export function combineMakes(text: string, logo: string): { make: string; makeSo
 
 /**
  * The make a record saved at the read already has for good, shown as it is when the capture is
- * reviewed: the officer's, or a badge read on patrol, which the logo does not undo. null: none, or
- * from the logo alone, so the photo's text and the logo decide. `badge`: its own save may not have ended.
+ * reviewed: the officer's, none when badge text and logo differed, or a badge read on patrol, which
+ * the logo does not undo. null: none, or from the logo alone, so the photo's text and the logo
+ * decide. `badge`: its own save may not have ended.
  */
 export function makeOnRecord(saved: Sighted | undefined, badge: string): { make: string; source?: MakeSource } | null {
   if (!saved) return null;
   const { make = '', makeSource } = saved.vehicleRead ?? {};
   if (makeSource === 'officer' || (make && saved.vehicleSource === 'officer')) return { make, source: 'officer' };
+  if (makeSource === 'unclear') return { make: '', source: 'unclear' };
   if (make && !makeSource) return { make };
   return badge ? { make: badge } : null;
 }

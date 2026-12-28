@@ -215,22 +215,19 @@ describe('a make shown on patrol', () => {
 
 describe('text read after a make from the logo alone', () => {
   const logo = { vehicleRead: { colour: 'White', make: 'Mazda', makeSource: 'logo' as const } };
-  it('settles it: the same make is no longer the logo alone, a disagreement leaves none', () => {
+  it('settles it: the make from the text replaces it, no longer from the logo alone', () => {
     expect(withSettledMake(logo, 'Mazda').vehicleRead).toEqual({ colour: 'White', make: 'Mazda' });
     expect(withSettledMake(logo, 'Ford').vehicleRead).toEqual({ colour: 'White', make: 'Ford' });
-    expect(withSettledMake(logo, '').vehicleRead).toEqual({ colour: 'White' });
   });
   it('fills a blank, and never touches a make from text or the officer', () => {
     expect(withSettledMake({ vehicleRead: {} }, 'Ford').vehicleRead).toEqual({ make: 'Ford' });
     for (const row of [{ vehicleRead: { make: 'Kia' } }, { vehicleRead: { make: 'Kia', makeSource: 'officer' as const } }, { ...logo, vehicleSource: 'officer' as const }])
       expect(withSettledMake(row, 'Ford')).toBe(row);
-    const blankRow = { vehicleRead: {} };
-    expect(withSettledMake(blankRow, '')).toBe(blankRow);
   });
   it('is saved', async () => {
     await saveScan({ id: 's1', listId: 'l', observationId: null, plate: 'SET111', key: 'SET111', outcome: 'recorded', createdAt: 1, meta: {}, image: new Blob(), thumb: new Blob(), vehicleRead: { make: 'Mazda', makeSource: 'logo' } } as unknown as ScanRecord);
     await settleTimingMake('s1', 'SET111', '');
-    expect((await getScan('s1'))?.vehicleRead).toEqual({});
+    expect((await getScan('s1'))?.vehicleRead).toEqual({ makeSource: 'unclear' });
   });
 });
 
@@ -280,5 +277,51 @@ describe("the officer's make on a saved record", () => {
     const first = { vehicleRead: { make: 'Mazda', makeSource: 'logo' as const } };
     expect(makeSourceLabel({ vehicleRead: { make: 'Ford' } }, first)).toBe('Read from the logo');
     expect(sightingVehicle({ vehicleRead: { make: 'Ford' } }, first)).toMatchObject({ make: 'Mazda', makeSource: 'logo' });
+  });
+});
+
+describe('text and logo that disagreed (review of PR #201)', () => {
+  const logo = { colour: 'White', make: 'Mazda', makeSource: 'logo' as const };
+  const unclear = { colour: 'White', makeSource: 'unclear' as const };
+  const scan = (id: string, vehicleRead?: ScanRecord['vehicleRead']) => ({ id, listId: 'l', observationId: 'ou', plate: 'UNC111', key: 'UNC111', outcome: 'recorded', createdAt: 1, meta: {}, image: new Blob(), thumb: new Blob(), ...(vehicleRead ? { vehicleRead } : {}) }) as unknown as ScanRecord;
+
+  it('stay noted on the record, so no later read fills the make', () => {
+    expect(withSettledMake({ vehicleRead: logo }, '').vehicleRead).toEqual(unclear);
+    // Also when the logo had not been saved yet.
+    expect(withSettledMake({ vehicleRead: { colour: 'White' } }, '').vehicleRead).toEqual(unclear);
+    const row = { vehicleRead: unclear };
+    expect(withReadMake(row, 'Ford')).toBe(row);
+    expect(withReadMake(row, 'Mazda', 'logo')).toBe(row);
+    expect(withSettledMake(row, 'Ford')).toBe(row);
+    expect(withSettledMake(row, '')).toBe(row);
+    // Never over a badge read on patrol, or the officer.
+    for (const own of [{ vehicleRead: { make: 'Kia' } }, { vehicleRead: { makeSource: 'officer' as const } }]) expect(withSettledMake(own, '')).toBe(own);
+    expect(withOfficerMake(unclear, 'Ford')).toEqual({ colour: 'White', make: 'Ford', makeSource: 'officer' });
+    expect(makeSourceLabel(row)).toBe('Badge and logo differ');
+  });
+  it('are what review shows after a restart, whatever the photo gives then', () => {
+    expect(makeOnRecord({ vehicleRead: unclear }, '')).toEqual({ make: '', source: 'unclear' });
+    expect(makeOnRecord({ vehicleRead: unclear }, 'Ford')).toEqual({ make: '', source: 'unclear' });
+  });
+  it('are carried to the next sighting of the car', () => {
+    expect(inheritVehicle(unclear, { make: 'Ford' })).toEqual(unclear);
+    expect(sightingVehicle({ vehicleRead: { make: 'Ford' } }, { vehicleRead: unclear })).toMatchObject({ make: '', makeSource: 'unclear' });
+  });
+  it('are kept in storage through a late read and a copy saved at Check, until the officer sets the make', async () => {
+    await saveScan(scan('u1', logo));
+    await settleTimingMake('u1', 'UNC111', '');
+    expect(await fillTimingMake('u1', 'UNC111', 'Ford')).toBe(0);
+    // Copies that review took before, without a make and with the rejected one.
+    for (const copy of [{ colour: 'White' }, logo, { colour: 'White', make: 'Ford' }]) {
+      await saveScan(scan('u1', copy));
+      expect((await getScan('u1'))?.vehicleRead).toEqual(unclear);
+    }
+    // Another plate on that record is another car.
+    await saveScan({ ...scan('u1', { make: 'Kia' }), plate: 'UNC222', key: 'UNC222' });
+    expect((await getScan('u1'))?.vehicleRead).toEqual({ make: 'Kia' });
+    await saveScan(scan('u2', logo));
+    await settleTimingMake('u2', 'UNC111', '');
+    await setTimingMake('u2', 'UNC111', 'Ford');
+    expect((await getScan('u2'))?.vehicleRead).toEqual({ colour: 'White', make: 'Ford', makeSource: 'officer' });
   });
 });

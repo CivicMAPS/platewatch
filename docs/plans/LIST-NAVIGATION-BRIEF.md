@@ -65,4 +65,4 @@ Parts 1, 2, 4 and 5 are web code. Part 3 needs native code (a plugin or a handle
 ## Questions for the owner
 
 1. On the Lists page, should Back also undo the last filter or search? **Suggested:** no. Back closes an open menu, then leaves the page, and clearing a filter keeps its own button.
-2. Does the handset use the three buttons at the bottom, or gesture navigation? The request suggests buttons. It decides how the forward swipe can work.
+2. Answered 29/12/2026 from the owner's screenshots: the handset uses the three-button bar, so the screen edges are free for swipes there. Other phones may use gestures.

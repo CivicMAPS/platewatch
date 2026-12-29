@@ -1,6 +1,6 @@
 # Clickable notifications, tagged vehicles and sign reports: brief for the next session
 
-Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 1.14.0 code; nothing was run and **nothing is built**. Three separate jobs: A is in the handset app (needs an app release), B and C are in the console (server deploy). Agree each design with the owner first.
+Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 1.14.0 code; nothing was run and **nothing is built**. Four separate jobs: A is in the handset app (needs an app release), B and C are in the console (server deploy), and D needs both. Agree each design with the owner first.
 
 ## A. Notifications behind the bell open what they are about
 
@@ -72,8 +72,32 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 **Tests:** the owner's sign type (loading zone, 15 minutes, 8 am–6 pm, Mon–Sat, arrow) fills in correctly; a blurred photo fills in nothing and says so; two panels; nothing is published without the button; linking to a list without the restriction warns. Try a set of real sign photos, kept out of the repository, and report how many fields were right before calling it done.
 
+## D. A tag prompts a check in permit zones too (visitor permits)
+
+**The owner's rule (29/12/2026).** A tag is a prompt to check the vehicle, to avoid an infringement issued in error. It is not proof of a permit. Tags are for:
+
+- vehicles seen with a **disability permit**: it belongs to the person, so it may not be with that vehicle next time;
+- vehicles seen with a **visitor permit**: it belongs to the address, so a scan does not show the vehicle as permitted and, in a permit zone, prompts a 728;
+- **emergency services vehicles**, such as unmarked police cars.
+
+**Today**
+
+- Timed kerbs work this way: a tagged plate brings up "check vehicle" on its first scan each later day (`flagApplies` and the end of `decideTimed`, `src/lib/engine.ts`).
+- **Permit zones never look at tags.** `case 'permit_zone'` in `engine.ts` checks permits only, so a tagged emergency vehicle or disability permit vehicle gives the same 728 alert as any other.
+- **A visitor permit leaves no tag.** "Visitor permit displayed" closes that 728 and is remembered for the day while the app stays open. The next day the vehicle is an ordinary 728 again. This was written as intended on 27/12/2026 (`docs/PERMITS-AND-EXEMPTIONS.md`); the owner's rule above replaces it.
+
+**Suggested work**
+
+1. "Visitor permit displayed" tags the plate as a new kind, visitor permit, with its council and parking area and the scan it came from. It prompts only in that area.
+2. In a permit zone, a tagged plate shows the prompt with the 728 alert, for example "Seen with a visitor permit here on 27/12. Check for one today". The officer confirms the permit or carries on to the 728. **The tag never clears a 728 by itself.**
+3. Decide with the owner what a confirmed disability permit or emergency vehicle means in a permit zone. Do not assume the timed-kerb result.
+4. The new kind reaches the server, every handset and Tagged vehicles (its filter in B too). Older apps and servers must not break on it: follow how `field-permits` was introduced.
+5. Update `docs/PERMITS-AND-EXEMPTIONS.md` and the button's "No tag" wording (`src/lib/dismissal.ts` 36).
+
+**Tests:** tagged one day, prompted the next, in the same area; no prompt in another area or council; no permit shown → the 728 can still be issued; the tag removed when the officer says there was no permit; an old app ignores the new kind safely.
+
 ## Questions for the owner
 
-Answered 29/12/2026: list updates notify every handset (A).
+Answered 29/12/2026: list updates notify every handset (A). A settled report may be set back to Open by those who can publish or close it now, team supervisors and the compliance lead (C).
 
-1. **C:** an officer's missing-restrictions or missing-list report that is already Published or Closed: who may set it back to Open? Suggested: the same people who can publish or close it now (team supervisors and the compliance lead).
+1. **D:** how long should a visitor permit tag last if the vehicle is not seen again?

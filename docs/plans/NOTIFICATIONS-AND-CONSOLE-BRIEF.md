@@ -89,15 +89,18 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 **Suggested work**
 
 1. "Visitor permit displayed" tags the plate as a new kind, visitor permit, with its council and parking area and the scan it came from. It prompts only in that area.
+   - **The tag lasts as long as that visitor permit is valid** (owner, 29/12/2026): a permit may have only 3 months left and never be bought again. `flagApplies` already stops a tag after `permit.expires`, so store the permit's expiry there.
+   - The expiry has to be captured. "Visitor permit displayed" is one tap today and the details are optional. Offer the expiry (and number) as a quick optional step, typed or read from a photo of the permit, without holding up the patrol.
+   - No expiry captured: 12 months from the sighting (the owner called 12 months reasonable; using it as the fallback is our suggestion). Seeing a newer permit replaces the date.
 2. In a permit zone, a tagged plate shows the prompt with the 728 alert, for example "Seen with a visitor permit here on 27/12. Check for one today". The officer confirms the permit or carries on to the 728. **The tag never clears a 728 by itself.**
 3. Decide with the owner what a confirmed disability permit or emergency vehicle means in a permit zone. Do not assume the timed-kerb result.
 4. The new kind reaches the server, every handset and Tagged vehicles (its filter in B too). Older apps and servers must not break on it: follow how `field-permits` was introduced.
 5. Update `docs/PERMITS-AND-EXEMPTIONS.md` and the button's "No tag" wording (`src/lib/dismissal.ts` 36).
 
-**Tests:** tagged one day, prompted the next, in the same area; no prompt in another area or council; no permit shown → the 728 can still be issued; the tag removed when the officer says there was no permit; an old app ignores the new kind safely.
+**Tests:** tagged one day, prompted the next, in the same area; no prompt in another area or council; no permit shown → the 728 can still be issued; the tag stops the day after the permit expires; the fallback date when none was captured; the tag removed when the officer says there was no permit; an old app ignores the new kind safely.
 
 ## Questions for the owner
 
-Answered 29/12/2026: list updates notify every handset (A). A settled report may be set back to Open by those who can publish or close it now, team supervisors and the compliance lead (C).
+Answered 29/12/2026: list updates notify every handset (A). A settled report may be set back to Open by those who can publish or close it now, team supervisors and the compliance lead (C). A visitor permit tag lasts as long as the permit is valid (D).
 
-1. **D:** how long should a visitor permit tag last if the vehicle is not seen again?
+None open, apart from what each section says to agree with the owner.

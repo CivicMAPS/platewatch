@@ -1151,7 +1151,7 @@ native code changed, so 1.14.0 is a **new APK**.
 | P7 | Live checks (00:18 UTC) | `GET /api/health` ok, 1.14.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: the 1.14.0 APK installs over the version on the handset, logos are read on a warm phone, MODEL 3 starts no timer, and the checks still open in §33 | Open |
-| P10 | Tag `v1.14.0` on `35c9068`, by the owner's GitHub release "PlateWatch 1.14.0" | Open |
+| P10 | Tag `v1.14.0` on `35c9068`, by the owner's GitHub release "PlateWatch 1.14.0" | Done 29/12/2026. Tag build (run 52417635415) green. Published for in-app updates 00:40 UTC as an APK: version code 961, signed with the same key as before (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Rollback.** Set the service back to task definition `:36`: that image runs on this schema (R3). Or restore
 `pre-v1140-20261229`, losing later writes.

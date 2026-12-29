@@ -1120,3 +1120,38 @@ version 1.13.0 (#198). Nothing under `deploy/` and no native code changed, so 1.
 
 **Rollback.** Set the service back to task definition `:35`: that image runs on this schema (R3). Or restore
 `pre-v1130-20261227`, losing later writes.
+
+## 34. Deploy log, 29/12/2026: `35c9068` (1.14.0)
+
+Agent-run (Claude Code) on the owner's word (29/12/2026: "Yes apply all updates required now", in answer to adding three
+fixes to #204, merging it and deploying 1.14.0 once CI and Codex were clear). It deploys `main` at
+`35c9068d05f500df7e3ad6e6f4353e76cd048191`.
+
+**What it contains:** the make of every car on the patrol camera (#201, #202); imports that report impossible dates,
+overlong plates and misspelt column names, and the data documents (#203); logos read on a hot phone, MODEL 3 as a badge and
+no make from a frame naming several (#204, with version 1.14.0); #199 and #200. Nothing under `deploy/` changed. The
+native code changed, so 1.14.0 is a **new APK**.
+
+**Migrations:** none.
+
+**How it was run:** as in §33.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `35c9068` (test, backend, infrastructure, apk). #204's head `9d7cf60`: CI green, Codex completed with no findings | Green |
+| P2 | The owner was told that sync may pause and to stay off patrol, then signed in for the deploy | Told before P5; no separate confirmation asked |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:36` (image `b2a886a7…`, rollout `COMPLETED`, 1.13.0); manual snapshot `pre-v1140-20261229` | Available |
+| P4 | `cdk deploy --method=prepare-change-set` (`pw-35c9068-v1140`) to publish the image, a field-by-field template comparison, and `cdk diff PlateWatchApp PlateWatchDns` | `PlateWatchApp`: image `b2a886a7…` → `cd394a469e622bad538c8b72e9e19aa123efde3b6054f6ac5dff4b0ffaef59d9` and CDK's own analytics metadata, nothing else; `cdk diff` counted 1 stack with differences and omitted 3 changes as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1140-20261229` to `platewatch-rehearsal-v1140` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `cd394a46…`, live configuration with `PGHOST` pointed at the copy | `listening`; no migrations to apply, no error lines |
+| R3 | One-off task, previous image `b2a886a7…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:36` and the synthesised template holds `cd394a46…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:37`, rollout `COMPLETED`, 1 of 1 running on `cd394a46…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks (00:18 UTC) | `GET /api/health` ok, 1.14.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: the 1.14.0 APK installs over the version on the handset, logos are read on a warm phone, MODEL 3 starts no timer, and the checks still open in §33 | Open |
+| P10 | Tag `v1.14.0` on `35c9068`, by the owner's GitHub release "PlateWatch 1.14.0" | Done 29/12/2026. Tag build (run 52417635415) green. Published for in-app updates 00:40 UTC as an APK: version code 961, signed with the same key as before (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
+
+**Rollback.** Set the service back to task definition `:36`: that image runs on this schema (R3). Or restore
+`pre-v1140-20261229`, losing later writes.

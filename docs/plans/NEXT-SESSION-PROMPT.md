@@ -7,7 +7,7 @@ Paste the text below as the first message of a new Claude Code session on `civic
 Continue PlateWatch from the handoff of 29/12/2026, on branch `workstream/patrol-test-1.14.0`. You may push to that branch.
 
 1. Start:
-   - `git fetch origin` and check out `workstream/patrol-test-1.14.0`. Read `AGENTS.md`, then `docs/plans/HANDOFF-2026-12-29.md`.
+   - `git fetch origin` and check out `workstream/patrol-test-1.14.0`. Read `AGENTS.md`, then `docs/plans/HANDOFF-2026-12-29.md`. If the branch is gone, its PR has merged: read them on `main` and restart the branch from there.
    - Query Empirical memory with the tag `platewatch` (also `handoff` and `scar-tissue`), and read this repository's Claude Code memory notes.
    - If `main` has moved on, merge it into the branch. Do not rebase or force-push.
 2. Check the live state against the handoff, and tell me what has changed:

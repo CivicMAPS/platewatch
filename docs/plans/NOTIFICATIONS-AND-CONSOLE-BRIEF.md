@@ -24,7 +24,7 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
    - Import finished (`importView.ts` 131) → `/list/<id>` for one list; for several, Lists showing only those. `save()` already has the lists in `p.created` and `p.updated`. A permits-only import → `/tags`.
    - Also fit: permits imported in Settings, list saved, restrictions reported (its list), offline and sync messages (their Settings page), "plates from your last patrol to review". Go through every `app.toast` call and decide each one.
 3. **Lists needs a "just these lists" filter,** which it does not have. Owner, 29/12/2026: it is a **system filter**. Only tapping a notification applies it; it is never offered in the Filter, PEA or RPA menus or anywhere else the officer could choose it. While it is on, Lists says so ("Showing 27 imported lists") with one way out, "Show all lists", so the officer never mistakes the short list for every list. It is not saved: a fresh visit to Lists shows everything. Opening a list and pressing Back returns to the filtered lists (see `LIST-NAVIGATION-BRIEF.md`).
-4. **Two of the examples have no notification yet.** No bell message was found for a list that arrives or changes by sync from the console, or for an overstay alert. They must be added first: one message per sync, not one per list. An alert opens `/record/<id>`, which is only useful once `RECORD-ISSUE-BRIEF.md` is built.
+4. **Two of the examples have no notification yet.** No bell message was found for a list that arrives or changes by sync from the console, or for an overstay alert. They must be added first: one message per sync, not one per list. List updates go to **every handset** (owner, 29/12/2026): they wait behind the bell to be read at any time and never interrupt the screen in use. An alert opens `/record/<id>`, which is only useful once `RECORD-ISSUE-BRIEF.md` is built.
 5. If the target has gone (list deleted, record removed), say so and stay put.
 
 **Tests:** each target opens the right page; one list against several; a deleted target; a row without a target is not a button; the pop-up amber messages still behave as before; leaving an open scan by a notification does not lose an alert.
@@ -41,7 +41,7 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 **Suggested work**
 
-1. **Plate.** A tag stores the scan it came from (`sourceScanId`, already sent to the page). Open the existing `SightingDrawer` with it. Tags added by hand or from a permit import have no scan, and an old scan may have been removed: then offer that plate's sightings. The Sightings page has no plate filter today, so that part needs one on the server too (`server/sightings.ts`).
+1. **Plate.** A tag stores the scan it came from (`sourceScanId`, already sent to the page). Open the existing `SightingDrawer` with it. Tags added by hand or from a permit import have no scan, and an old scan may have been removed: then show the tag's permit details and how it was added, say there is no sighting behind it, and list any other sightings of that plate (suggested; the owner has not confirmed this). The Sightings page has no plate filter today, so that part needs one on the server too (`server/sightings.ts`).
 2. **Tag type.** Filter by `kind` (Disability permit, PX2, Resident permit, Emergency services), with a visible chip to clear it, kept with the search and Show choice.
 3. **Date.** Open Sightings with `from` and `to` set to that day. The filter exists and lives in the address. Use the council's day, not UTC.
 4. Browser Back returns to Tagged vehicles with its search and filters kept.
@@ -74,6 +74,6 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 ## Questions for the owner
 
-1. **A:** should a list changed from the console make one notification per sync on every handset, or only for lists the officer is using?
-2. **B:** when a tag has no scan behind it (added by hand or imported), is a list of that plate's sightings the right thing to open?
-3. **C:** may a settled report be reopened by any manager, or only the compliance lead?
+Answered 29/12/2026: list updates notify every handset (A).
+
+1. **C:** an officer's missing-restrictions or missing-list report that is already Published or Closed: who may set it back to Open? Suggested: the same people who can publish or close it now (team supervisors and the compliance lead).

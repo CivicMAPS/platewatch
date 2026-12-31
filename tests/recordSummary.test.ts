@@ -278,9 +278,9 @@ describe('a tag that reaches the handset after a recorded overstay (review on #2
   });
 
   it('keeps a permit seen displayed for this sighting whatever tag is stored since, and still checks that tag', () => {
-    const scan = seenAt(241); const offer = recordedOffer(scan, timing, [scan])!;
+    const scan: ScanRecord = { ...seenAt(241), flagCheck: { kind: 'px2', result: 'confirmed' } }; const offer = recordedOffer(scan, timing, [scan])!;
     const tag = (kind: PlateFlag['kind'], patch: Partial<PlateFlag> = {}): PlateFlag => ({ key: 'TAG207', plate: 'TAG207', kind, createdAt: start, sourceScanId: 'x', confirmedDay: '2026-11-29', ...patch });
-    const now = (...flags: PlateFlag[]) => recordedTagCheck({ scan, timing, list, offer, sightings: [scan], flags, displayed: tag('px2', { confirmedDay: '2026-11-30' }) });
+    const now = (...flags: PlateFlag[]) => recordedTagCheck({ scan, timing, list, offer, sightings: [scan], flags });
     const longer = { limitMinutes: 240, concession: { kind: 'disability' } };
     for (const flags of [[], [tag('permit', { where: { street: 'Other Road' } })], [tag('disability')]]) {
       expect(now(...flags).timing).toMatchObject(longer);
@@ -288,6 +288,8 @@ describe('a tag that reaches the handset after a recorded overstay (review on #2
     }
     expect(now(tag('emergency'))).toMatchObject({ timing: longer, ask: { flag: { kind: 'emergency' }, stands: false } });
     expect(now(tag('emergency', { confirmedDay: '2026-11-30' }))).toMatchObject({ stop: { kind: 'emergency' } });
+    // A tag the officer turned down gives nothing.
+    expect(recordedTagCheck({ scan: { ...scan, flagCheck: { kind: 'px2', result: 'removed' } }, timing, list, offer, sightings: [scan], flags: [] }).timing.limitMinutes).toBe(120);
   });
 
   it('keeps the longer time on the timing once issued', () => {

@@ -2262,7 +2262,17 @@ async function main() {
   await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
   await putTag({ ...px2Tag, confirmedDay: '2026-01-02' });
   // The tag removed or replaced elsewhere, with the question up or just before Start: the answer holds for
-  // this sighting and the stored tag is left as it is. Each round starts on the record opened afresh.
+  // this sighting and the stored tag is left as it is, also when the hand-off is cancelled and the record
+  // is left and opened again. Each round starts with the answer taken off the sighting.
+  const forgetAnswer = () => page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('scans', 'readwrite');
+      const store = tx.objectStore('scans');
+      store.get(id).onsuccess = (ev) => { const { flagCheck: _, ...scan } = ev.target.result; store.put(scan); };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }), second.id);
   const reopenRecord = async () => {
     const hash = await page.evaluate(() => location.hash);
     await page.evaluate(() => { location.hash = '#/lists'; });
@@ -2277,6 +2287,7 @@ async function main() {
     ['replaced before Start', null, () => putTag(elsewhereTag)],
   ]) {
     await putTag({ ...px2Tag, confirmedDay: '2026-01-03' });
+    await forgetAnswer();
     await reopenRecord();
     await page.click('[data-testid=record-issue-701]');
     await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
@@ -2292,8 +2303,18 @@ async function main() {
     const left = await tagOf('ELS001');
     if (what.startsWith('removed') ? left : left?.kind !== 'permit') throw new Error(`permit displayed, tag ${what}: stored ${JSON.stringify(left)}`);
     await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+    await reopenRecord();
+    await page.evaluate(() => { delete window.__cancelledHandoff; });
+    await page.click('[data-testid=record-issue-701]');
+    await fillHandoff();
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+    const again = await page.evaluate(() => window.__cancelledHandoff.offence);
+    if (JSON.stringify(again) !== JSON.stringify(held)) throw new Error(`permit displayed, tag ${what}, cancelled and reopened: ${JSON.stringify(again)}`);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
   }
   await putTag({ ...px2Tag, confirmedDay: '2026-01-04' });
+  await forgetAnswer();
   await reopenRecord();
   await page.evaluate(() => { window.__issueNow = true; });
   await page.click('[data-testid=record-issue-701]');

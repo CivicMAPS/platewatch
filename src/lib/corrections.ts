@@ -96,6 +96,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};
+  // A permit or vehicle confirmed against its tag was the original plate's.
+  delete amended.flagCheck;
   // A permit check: on a permit zone, or a timed kerb that was a permit zone at the time. Outside a
   // permit zone's signed hours there was no restriction: the outcome stands.
   if (decision.kind === 'zone_permits' || decision.kind === 'permit_unconfirmed') {

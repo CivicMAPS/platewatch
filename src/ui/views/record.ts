@@ -190,7 +190,7 @@ export function recordView(params: Record<string, string>, app: App): View {
   const urls = new UrlBag();
   const viewer = evidenceViewer(() => app.update());
   const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
-  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[]; checkedAt: number } | null = null;
+  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[]; checkedAt: number; limitMinutes?: number } | null = null;
   let issuing = false;
   /** The overstay waiting for "Same position?" before its hand-off. */
   let positionAsk: OffenceOffer | null = null;
@@ -695,7 +695,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (!recorded) return;
     const first = sightings.find((row) => row.id === stored.firstScanId);
     const { timing, offer, ...tag } = kerb?.type !== 'timed' ? { timing: stored, offer: recorded }
-      : recordedTagCheck({ scan: sighting, timing: stored, list: kerb, flags, offer: recorded, sightings, ...(displayedTag ? { displayed: displayedTag } : {}), ...(first ? { first } : {}) });
+      : recordedTagCheck({ scan: sighting, timing: stored, list: kerb, flags, offer: recorded, sightings, ...(first ? { first } : {}) });
     // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
     if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
     const permits = kerb?.type !== 'timed' ? { ask: [] } : recordedPermitCheck({
@@ -732,8 +732,6 @@ export function recordView(params: Record<string, string>, app: App): View {
   const permitsDeclined = new Set<string>();
   /** Tags the officer has checked the vehicle for, as they read then. */
   const tagsAnswered = new Set<string>();
-  /** The tag whose permit the officer saw displayed: it counts for this sighting even if the tag is removed or replaced since. */
-  let displayedTag: PlateFlag | undefined;
   const tagKey = (f: PlateFlag) => JSON.stringify([f.kind, f.createdAt, f.confirmedDay]);
 
   const openHandoff = async () => {
@@ -756,10 +754,8 @@ export function recordView(params: Record<string, string>, app: App): View {
         });
         if (!answer || disposed) return;
         if (answer === 'other') {
-          // As on the scan screen the tag is confirmed for the day, and the offence worked out again on the longer time.
-          displayedTag = confirmFlag(ask.flag, current.sighting.meta.capturedAt);
-          await putConfirmedFlag(displayedTag);
-          return openHandoff();
+          await answerDisplayed(ask.flag, current.sighting.plate, current.offer.code);
+          return;
         }
         tagsAnswered.add(tagKey(ask.flag));
       }
@@ -796,9 +792,30 @@ export function recordView(params: Record<string, string>, app: App): View {
     // As on the scan screen (owner 09/12/2026): an exact entry wins, the sighting's read make,
     // colour and state fill the gaps, a blank registration type starts as Private.
     const start = handoffVehicleFrom(exact as Partial<VehicleDetails> | undefined, sightingVehicle(current.sighting, current.kind === 'timing' ? current.first : undefined));
-    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan, checkedAt };
+    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan, checkedAt, ...(current.kind === 'timing' ? { limitMinutes: current.timing.limitMinutes } : {}) };
     void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.kind === 'timing' ? current.timing.id : undefined, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
     app.update();
+  };
+
+  /**
+   * The tag's permit is displayed: as on the scan screen the answer is kept on the sighting and the tag
+   * confirmed for the day, then the offence is worked out again on the longer time.
+   */
+  const answerDisplayed = async (flag: PlateFlag, plate: string, code: string) => {
+    try {
+      const saved = await serialPayment(async () => {
+        const current = await currentSighting();
+        if (current?.kind !== 'timing' || current.offer.code !== code || current.sighting.plate !== plate) return false;
+        await saveScan({ ...current.sighting, flagCheck: { kind: flag.kind, result: 'confirmed' } });
+        await putConfirmedFlag(confirmFlag(flag, current.sighting.meta.capturedAt));
+        return true;
+      });
+      await load();
+      if (saved) await openHandoff();
+      else app.toast('Sighting changed · review card.', 'warn');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
   };
 
   /** The answer is kept on the overstay record (evidence and hand-off), as on the scan screen. */
@@ -843,6 +860,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       const current = await serialPayment(currentSighting);
       if (!current || current.sighting.plate !== entry.plate || current.offer.code !== entry.offer.code || current.offer.timeFrom !== entry.offer.timeFrom
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
+        || (current.kind === 'timing' && current.timing.limitMinutes !== entry.limitMinutes)
         || !current.evidence) {
         void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
         app.toast('Sighting changed · review card.', 'warn');

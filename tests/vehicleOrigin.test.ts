@@ -94,6 +94,12 @@ describe('a corrected plate', () => {
     const { makes } = confirmedMakes([await get(id('a')), b], []);
     expect([makes.get('QVN358')?.make, makes.get('XYZ789')]).toEqual(['Toyota', undefined]);
   });
+  it('leaves the answer to the old plate\'s tag behind: it sets the time allowed (review on #207)', async () => {
+    await two();
+    await saveScan({ ...(await get(id('b'))), flagCheck: { kind: 'px2', result: 'confirmed' } });
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect(await get(id('b'))).not.toHaveProperty('flagCheck');
+  });
   it('keeps a make the officer set on that record itself, and takes it off the others', async () => {
     await two({ make: 'Ford' });
     await setTimingMake(id('b'), 'QVN358', 'Toyota');

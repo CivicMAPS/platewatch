@@ -114,17 +114,22 @@ function permitSign(scan: ScanRecord, timing: Observation, list: TimedList, firs
  * the offence no longer stands, else `timing` and `offer` carry the longer time. Not yet confirmed
  * that day it is the officer's to `ask` at the vehicle; `stands` says the offence holds either way, and
  * `longer` that the permit would still move its time, so which it was has to be answered. A permit the
- * officer saw `displayed` holds for the sighting whatever tag is stored since; that tag is still checked.
+ * officer saw displayed (kept on the scan as `flagCheck`) holds for the sighting whatever tag is stored
+ * since; that tag is still checked.
  */
 export function recordedTagCheck(args: {
   scan: ScanRecord; timing: Observation; first?: ScanRecord; list: TimedList; flags: readonly PlateFlag[];
-  offer: RecordedPaymentOffer; sightings: readonly ScanRecord[]; displayed?: PlateFlag;
+  offer: RecordedPaymentOffer; sightings: readonly ScanRecord[];
 }): { timing: Observation; offer: RecordedPaymentOffer; stop?: PlateFlag; ask?: { flag: PlateFlag; stands: boolean; longer: boolean } } {
-  const { displayed, ...rest } = args;
-  if (displayed) {
-    const seen = recordedTagCheck({ ...rest, flags: [displayed] });
-    return seen.stop ? seen : recordedTagCheck({ ...rest, timing: seen.timing, offer: seen.offer });
-  }
+  const { scan } = args;
+  const check = scan.flagCheck;
+  if (check?.result !== 'confirmed' || !doublesAllowance(check.kind)) return tagOnRecord(args);
+  const displayed: PlateFlag = { key: scan.key, plate: scan.plate, kind: check.kind, createdAt: scan.meta.capturedAt, sourceScanId: scan.id, confirmedDay: localDateString(scan.meta.capturedAt) };
+  const seen = tagOnRecord({ ...args, flags: [displayed] });
+  return seen.stop ? seen : tagOnRecord({ ...args, timing: seen.timing, offer: seen.offer });
+}
+
+function tagOnRecord(args: Parameters<typeof recordedTagCheck>[0]): ReturnType<typeof recordedTagCheck> {
   const { scan, timing, offer } = args;
   const at = scan.meta.capturedAt;
   const asIs = { timing, offer };

@@ -14,7 +14,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
@@ -29,6 +29,7 @@ import { getService, isConfigured, onBackendChange, paymentSessions, reissue, re
 import { getBundle } from '../../lib/signer';
 import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
+import { notices } from '../notices';
 import { banner, header, icon, nearMatchSheet, page, plateBadge, statusPill, UrlBag } from '../components';
 import { outcomeChip } from './listDetail';
 import { sightingExpired } from '../../lib/timingLife';
@@ -417,6 +418,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     // A corrected plate can join another car's timing: a make or state being typed was not for that one (review of #201).
     if (scan && (scan.plate !== s.plate || (scan.observationId ?? null) !== (s.observationId ?? null))) makeDraft = stateDraft = null;
     scan = s;
+    if (alertDealtWith(s)) notices.drop(`alert:${s.id}`);
     list = currentList;
     observation = timing;
     timeline = sightings;

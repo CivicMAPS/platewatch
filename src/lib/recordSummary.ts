@@ -63,6 +63,12 @@ export function recordedOffer(scan: ScanRecord, timing: Observation, sightings: 
   return offer?.code === '701' || offer?.code === '621' ? offer : null;
 }
 
+/** The officer has answered this sighting's alert: issued, warned, dismissed, or the vehicle had moved. */
+export function alertDealtWith(scan: ScanRecord): boolean {
+  return (!!scan.infringement && scan.infringement.status !== 'cancelled') || !!scan.warning || !!scan.paymentAlertDismissedAt
+    || !!scan.alertDismissal?.offenceCode || dismissalEndsAlert(scan.alertDismissal?.reason) || scan.positionCheck?.answer === 'moved';
+}
+
 export function hasRecordedPaymentEvidence(scan: ScanRecord, offer: RecordedPaymentOffer, first?: ScanRecord): boolean {
   if (!scan.image.size && !first?.image.size) return false;
   return !missingExpiredTicketPhoto(offer.paymentEvidence?.check, scan.meta.capturedAt);

@@ -128,7 +128,8 @@ export function importView(_p: Record<string, string>, app: App): View {
         ...(kept.length ? [`kept as tagged: ${kept.map((f) => f.plate).join(', ')}`] : []),
         ...(removed.length ? [`not re-added: ${removed.map((f) => f.plate).join(', ')}`] : []),
       ];
-      app.toast(`Imported: ${done.join('; ')}.`, kept.length || removed.length ? 'warn' : 'success');
+      app.toast(`Imported: ${done.join('; ')}.`, kept.length || removed.length ? 'warn' : 'success',
+        lists.length ? { lists: lists.map((l) => l.id) } : { to: '/tags' });
       app.navigate('/lists', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };

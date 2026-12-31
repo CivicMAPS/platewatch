@@ -59,6 +59,70 @@ export async function navigationSmoke({ browser, ORIGIN, GPS, pinClock, shots, p
   await see('[data-testid=import-save]:not([disabled])');
   await p.click('[data-testid=import-save]');
   await at('#/lists');
+
+  // Owner 31/12/2026: a notification about several lists opens Lists with just those, and Back keeps it so.
+  const openNotice = async (text) => {
+    await p.tap('[data-testid=notice-bell]');
+    await see('[data-testid=notice-panel]');
+    const row = await p.evaluateHandle((t) => [...document.querySelectorAll('[data-testid=notice-open]')].find((e) => e.textContent.includes(t)), text);
+    if (!row.asElement()) fail(`no notification to open for "${text}": ${await p.$eval('[data-testid=notice-panel]', (e) => e.innerText)}`);
+    await row.asElement().tap();
+  };
+  const onlyFifteen = async (how) => {
+    await see('[data-testid=lists-only]');
+    await p.waitForFunction(() => document.querySelectorAll('[data-testid=timed-row]').length === 15, { timeout: 10000 }).catch(() => fail(`${how}: not the 15 lists`));
+    if (!/^Showing 15 updated lists/.test(await p.$eval('[data-testid=lists-only]', (e) => e.innerText)) || await p.$('[data-testid=list-search]')) fail(`${how}: the filtered page is not as designed`);
+  };
+  await openNotice('15 list(s) new');
+  await onlyFifteen('the notification');
+  if (!/^#\/lists\?only=\d+$/.test(await hash())) fail(`the notification opened ${await hash()}`);
+  await p.screenshot({ path: join(shots, 'just-these-lists.png') });
+  await p.evaluate(() => document.querySelectorAll('[data-testid=timed-row]')[2].querySelector('[data-testid=kerb-open]').click());
+  await see('[data-testid=list-map]');
+  await androidBack();
+  await onlyFifteen('Back from a list');
+  await p.tap('[data-testid=lists-show-all]');
+  await see('[data-testid=list-search]');
+  await at('#/lists');
+  await openNotice('15 list(s) new');
+  await onlyFifteen('the same notification again');
+
+  // One list, a record since removed, and a message with nothing to open; all kept over a restart.
+  const one = await p.$eval('[data-testid=timed-row]', (e) => e.dataset.listId);
+  await p.evaluate((id) => {
+    const n = (i, message, more) => ({ id: Date.now() + i, at: Date.now(), tone: 'info', message, ...more });
+    localStorage.setItem('platewatch.notices.v1', JSON.stringify({ unread: 3, list: [n(3, 'One list updated.', { lists: [id] }), n(2, 'Record gone.', { to: '/record/gone' }), n(1, 'Nothing to open.')] }));
+  }, one);
+  await p.goto(`${ORIGIN}/#/`);
+  await p.reload({ waitUntil: 'networkidle0' });
+  await see('[data-testid=notice-count]');
+  await p.tap('[data-testid=notice-bell]');
+  await see('[data-testid=notice-panel]');
+  if ((await p.$$('[data-testid=notice-open]')).length !== 2 || (await p.$$('[data-testid=notice-item]')).length !== 3) fail('a message with nothing to open is a button');
+  await p.screenshot({ path: join(shots, 'notices-open.png') });
+  await p.tap('[data-testid=notice-bell]');
+  await openNotice('Record gone.');
+  await p.waitForFunction(() => /no longer on this handset/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 10000 });
+  await at('#/');
+  await openNotice('One list updated.');
+  await at(`#/list/${one}`);
+
+  // Opened over an unsaved plate it asks first, as Back does.
+  await p.goto(`${ORIGIN}/#/scan/${one}`);
+  await see('[data-testid=typed-capture]');
+  await p.tap('[data-testid=typed-capture]');
+  await see('[data-testid=plate-input]');
+  await p.type('[data-testid=plate-input]', 'NTC207');
+  await openNotice('One list updated.');
+  await see('#confirm-title');
+  await p.tap('[aria-labelledby=confirm-title] [data-back]');
+  await settle();
+  if ((await p.$eval('[data-testid=plate-input]', (e) => e.value)) !== 'NTC207') fail('keeping the scan lost the plate');
+  await openNotice('One list updated.');
+  await see('[data-testid=confirm-ok]');
+  await p.tap('[data-testid=confirm-ok]');
+  await at(`#/list/${one}`);
+  log('a notification opens its list, just its lists (kept on Back), or its page; says so when it has gone; asks before an unsaved plate');
   await p.goto(`${ORIGIN}/#/`);
   await see('[data-testid=overview-lists]');
   await p.tap('[data-testid=overview-lists]');

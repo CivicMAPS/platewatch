@@ -17,6 +17,7 @@ import { isPlaceholderList } from '../../lib/restrictionReport';
 import type { ListType, Observation, PermitZoneList, PlateList, TimedList } from '../../lib/types';
 import { idBlock, kerbHead, kerbLines, kerbRest, segmentLabel, SHOWN_ON_CARD, statusChip } from '../kerbCard';
 import type { App, View } from '../app';
+import { notices } from '../notices';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { backendState, homeCouncil, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
@@ -48,6 +49,7 @@ interface ListsLeft {
   previewId?: string;
   manualArea?: ManualArea;
   here: LatLng | null;
+  only: string[] | null;
 }
 
 /**
@@ -74,6 +76,20 @@ export function listsView(_p: Record<string, string>, app: App): View {
   const officer = () => host()?.officerNumber ?? app.settings.officerNumber;
   const kept = app.kept<ListsLeft>();
   const left = kept?.officer === officer() ? kept : undefined;
+  /**
+   * Owner 31/12/2026: "just these lists". Only a notification about several lists turns it on
+   * (`?only=<its id>`); it is never offered on the page, and "Show all lists" is the one way out.
+   */
+  const about = /[?&]only=(\d+)/.exec(location.hash)?.[1];
+  const named = left ? left.only : about ? notices.get(Number(about))?.lists : null;
+  let only = named?.length ? new Set(named) : null;
+  const showAll = () => {
+    only = null;
+    // The address no longer names the notification, so tapping it again filters again.
+    history.replaceState(history.state, '', '#/lists');
+    app.update();
+    window.scrollTo(0, 0);
+  };
   let query = left?.query ?? '';
   /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
   const categories = new Set<SearchCategory>(left?.categories);
@@ -410,6 +426,17 @@ export function listsView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
+  const onlyThese = (now: number, ids: ReadonlySet<string>): TemplateResult => {
+    const these = allLists.filter((l) => ids.has(l.id));
+    const timed = these.filter((l): l is TimedList => l.type === 'timed').map((list) => ({ list, matches: [], score: 0 }));
+    return html`<div class="mb-3 flex items-center justify-between gap-3" data-testid="lists-only">
+        <p class="font-semibold">${these.length ? `Showing ${these.length.toLocaleString('en-AU')} updated list${these.length === 1 ? '' : 's'}` : 'These lists are no longer on this handset.'}</p>
+        <button type="button" class="btn-secondary min-h-11 flex-none" data-testid="lists-show-all" @click=${showAll}>Show all lists</button>
+      </div>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${timedSection(now, timed)}${segmentPreview(now, timed)}</div>
+      ${otherSection('permit_zone', these)}${otherSection('hot', these)}${otherSection('allow', these)}`;
+  };
+
   return {
     async mount() {
       let lastAssignment = assignmentKey();
@@ -457,7 +484,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
       void placeUnknownKerbs(allLists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone'), () => app.update());
       timer = window.setInterval(() => app.update(), 30_000);
     },
-    keep: (): ListsLeft => ({ officer: officer(), query, categories: [...categories], showOnly: [...showOnly], picked, previewId, manualArea, here }),
+    keep: (): ListsLeft => ({ officer: officer(), query, categories: [...categories], showOnly: [...showOnly], picked, previewId, manualArea, here, only: only && [...only] }),
     unmount() {
       unsubGeo?.();
       if (geoStarted) { geo.stop(); geoStarted = false; }
@@ -519,7 +546,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
           `,
         })}
-        ${page(html`
+        ${page(only && loaded ? onlyThese(now, only) : html`
           ${loaded ? council.bar : nothing}
           ${loaded && nearKerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {

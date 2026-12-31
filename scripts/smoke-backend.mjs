@@ -679,7 +679,8 @@ async function main() {
     };
   }), buckhurst.id).then((n) => n === renamedAgain), 45000);
   await sleep(1000);
-  const shown = await field2.evaluate(() => document.body.innerText);
+  // Not the line that reads new notifications aloud: that does name the update.
+  const shown = await field2.evaluate(() => document.body.innerText.replace(document.querySelector('p[aria-live=polite]')?.innerText || '\0', ''));
   if (shown.includes(renamedAgain) || !shown.includes(renamed)) throw new Error('A remote change replaced the list of a capture being confirmed');
   await field2.click('[aria-label=Back]');
   // The arrow asks before it drops an unsaved capture (owner 31/12/2026).
@@ -688,6 +689,9 @@ async function main() {
   await onCamera(2);
   log('a list changed in the console reaches the scanner that is open on it, without leaving the camera; a capture being confirmed keeps its list');
   await field2.goto(`${ORIGIN}/#/`);
+  // Owner 31/12/2026: each update from the console waits behind the bell, one message per sync, and never pops up.
+  const told = await field2.$$eval('[data-testid=notice-log] li', (els) => els.map((e) => `${e.dataset.tone}: ${e.textContent}`));
+  for (const name of [renamed, renamedAgain]) if (told.filter((t) => t === `info: ${name} updated.`).length !== 1) throw new Error(`the bell does not say once that ${name} was updated: ${told.slice(0, 6).join(' | ')}`);
 
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.
   const disp = await browser.newPage();

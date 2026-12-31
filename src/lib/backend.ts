@@ -653,6 +653,20 @@ type WireList = { id: string; deleted: boolean; updatedAt: number; list?: PlateL
 
 const LIST_DELETES_WAITING_KEY = serverKey('backendListDeletesWaiting');
 
+/** Lists that arrived or changed in one sync, for the message behind the bell (owner 31/12/2026). */
+export interface ListsArrived { lists: { id: string; name: string }[]; /** This server's first sync: every list it has. */ first: boolean }
+let listsArrived: (a: ListsArrived) => void = () => undefined;
+export function onListsArrived(fn: (a: ListsArrived) => void): void { listsArrived = fn; }
+const arrived = new Map<string, string>();
+let firstPull = false;
+function announceLists(): void {
+  const lists = [...arrived].map(([id, name]) => ({ id, name }));
+  const first = firstPull;
+  arrived.clear();
+  firstPull = false;
+  if (lists.length) listsArrived({ lists, first });
+}
+
 /**
  * Apply a list (or its deletion) from the backend. True when this device changed. A deletion that
  * must wait for this device's sightings on the list to be sent is kept and tried after each send.
@@ -666,8 +680,13 @@ async function applyWireList(w: WireList): Promise<boolean> {
       delete waiting[w.id];
       await putKv(key, waiting);
     }
-    return applyRemoteList(w.list);
+    // This handset's own edit comes back from the server unchanged: that is not news.
+    const held = await getList(w.id);
+    const applied = await applyRemoteList(w.list);
+    if (applied && held?.updatedAt !== w.list.updatedAt) arrived.set(w.id, w.list.name);
+    return applied;
   }
+  arrived.delete(w.id);
   const outcome = await applyRemoteListDeletion(w.id, w.updatedAt);
   if (outcome === 'waiting') waiting[w.id] = w.updatedAt;
   else delete waiting[w.id];
@@ -710,6 +729,7 @@ const bumpRemote = () => setState({ remoteChanges: ++remoteChanges });
 async function pullLists(): Promise<void> {
   const key = LIST_CURSOR_KEY();
   let after = (await getKv<number>(key)) ?? 0;
+  if (!after) firstPull = true;
   let changed = false;
   for (let page = 0; page < 100; page++) {
     const res = await request<{ lists: WireList[]; cursor: number; more: boolean; mode?: ListSyncMode }>('GET', `/api/lists?after=${after}`, { timeoutMs: 60_000 });
@@ -1277,6 +1297,7 @@ export function syncNow(): Promise<void> {
       if (e instanceof BackendError && e.code === 'unknown_device') await putKv(DEVICE_KEY(), null).catch(() => undefined);
       setState({ lastError: (e as Error).message });
     } finally {
+      announceLists();
       await refreshQueueState();
       setState({ syncing: false });
       running = null;

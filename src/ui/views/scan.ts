@@ -7,6 +7,7 @@ import { defaultListName } from '../../lib/segmentText';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentInForce, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
+import { alertDealtWith } from '../../lib/recordSummary';
 import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
@@ -194,21 +195,46 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.back(location.hash.endsWith('?from=map') ? '/map' : noList || location.hash.endsWith('?from=home') ? '/' : `/list/${listId}`);
   };
   /** Owner 31/12/2026: Back never drops an unsaved scan without asking. */
-  const leaveCapture = async () => {
-    const processing = phase === 'processing';
-    // Manual entry with nothing typed yet: there is nothing to lose.
-    if (!processing && !fromPatrol && manualChain && !normalisePlate(plateInput)) return resetToLive();
+  const askDiscard = async (): Promise<boolean> => {
     const was = phase;
-    if (!(await app.confirm({
+    return (await app.confirm({
       title: 'Discard this scan?',
       body: fromPatrol ? 'It moves to Dismissed captures.' : 'It has not been saved.',
       confirmLabel: 'Discard',
       cancelLabel: 'Keep',
       danger: true,
-    })) || disposed || phase !== was) return;
+    })) && !disposed && phase === was;
+  };
+  /** Manual entry with nothing typed yet: there is nothing to lose. */
+  const nothingTyped = () => phase !== 'processing' && !fromPatrol && !!manualChain && !normalisePlate(plateInput);
+  const leaveCapture = async () => {
+    const processing = phase === 'processing';
+    if (nothingTyped()) return resetToLive();
+    if (!(await askDiscard())) return;
     if (processing) leave();
     else if (fromPatrol) await dismiss();
     else resetToLive();
+  };
+  /** A notification opens another page: the same question, and a hot-list alert is answered first. */
+  const mayLeave = async (): Promise<boolean> => {
+    if (phase === 'saving' || (phase === 'result' && result && mustAcknowledge(result))) return false;
+    if ((phase !== 'confirm' && phase !== 'processing') || nothingTyped()) return true;
+    if (!(await askDiscard())) return false;
+    if (!fromPatrol) return true;
+    await dismiss();
+    return !confirmError;
+  };
+  /**
+   * Owner 31/12/2026: an alert left without being issued or dismissed waits behind the bell, and
+   * opens its record. Read again from the store: it may just have been settled.
+   */
+  const noteUndealt = () => {
+    const scan = result?.saved;
+    const offer = scan ? currentOffer() : null;
+    if (!scan || !offer) return;
+    void getScan(scan.id).then((now) => {
+      if (now && !alertDealtWith(now)) app.toast(`${now.plate} · ${offer.code} not issued or dismissed.`, 'info', { to: `/record/${now.id}`, key: `alert:${now.id}` });
+    }).catch(() => undefined);
   };
   const camera = new CameraController();
   const videoRef = createRef<HTMLVideoElement>();
@@ -1596,6 +1622,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** `typedNext`: the next typed entry opens next, so stay off the camera (and the patrol restart). */
   const resetToLive = (typedNext = false) => {
+    noteUndealt();
     cancelAdvance();
     typedStale = false;
     typedRefresh = null;
@@ -4833,8 +4860,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         void showPatrolSign();
       }, 1000);
     },
+    mayLeave,
     async unmount() {
       disposed = true;
+      noteUndealt();
       patrolCameraRunning = false;
       cancelAdvance();
       unsubscribePaymentRetry?.();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, timingState } from '../src/lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, timingState } from '../src/lib/recordSummary';
 import { permitCheckEnd } from '../src/lib/restriction';
 import { issueLockedMs } from '../src/lib/offence';
 import { at, timed } from './fixtures';
@@ -235,5 +235,18 @@ describe('a permit that reaches the handset after a recorded overstay (Codex on 
     expect(check(resident)).toMatchObject({ ask: [{ basis: 'RP' }] });
     expect(check(resident).exempt).toBeUndefined();
     expect(check(resident, { atAddress: () => true }).exempt?.basis).toBe('RP');
+  });
+});
+
+describe('an alert left on the scan screen (owner 31/12/2026)', () => {
+  const scan = (patch: Partial<ScanRecord> = {}) => ({ id: 's', outcome: 'overstay', ...patch }) as ScanRecord;
+  it('still waits until it is issued, warned, dismissed or the vehicle had moved', () => {
+    expect(alertDealtWith(scan())).toBe(false);
+    expect(alertDealtWith(scan({ positionCheck: { answer: 'same', at: 1 } }))).toBe(false);
+    expect(alertDealtWith(scan({ infringement: { status: 'cancelled' } as never }))).toBe(false);
+    for (const patch of [
+      { infringement: { status: 'issued' } }, { warning: { at: 1 } }, { paymentAlertDismissedAt: 1 },
+      { alertDismissal: { reason: 'driver_returned', at: 1, offenceCode: '701' } }, { positionCheck: { answer: 'moved', at: 1 } },
+    ]) expect(alertDealtWith(scan(patch as never))).toBe(true);
   });
 });

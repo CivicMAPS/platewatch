@@ -81,7 +81,7 @@ export function tagsView(_p: Record<string, string>, app: App): View {
         await load();
         return;
       }
-      app.toast(`${plate} added${backendState().configured ? '' : ' · this device only'}.`, 'success');
+      app.toast(`${plate} added${backendState().configured ? '' : ' · this device only'}.`, 'success', { to: '/tags' });
       form = null;
       formError = '';
       await load();

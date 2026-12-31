@@ -1,6 +1,6 @@
 # Clickable notifications, tagged vehicles and sign reports: brief for the next session
 
-Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 1.14.0 code; nothing was run and **nothing is built**. Four separate jobs: A is in the handset app (needs an app release), B and C are in the console (server deploy), and D needs both. Agree each design with the owner first.
+Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 1.14.0 code; nothing was run then. **A and D are built** (31/12/2026); B, C and E are not. Separate jobs: A is in the handset app (needs an app release), B and C are in the console (server deploy), and D needs both. Agree each design with the owner first.
 
 ## A. Notifications behind the bell open what they are about
 
@@ -28,6 +28,14 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 5. If the target has gone (list deleted, record removed), say so and stay put.
 
 **Tests:** each target opens the right page; one list against several; a deleted target; a row without a target is not a button; the pop-up amber messages still behave as before; leaving an open scan by a notification does not lose an alert.
+
+**Built** (31/12/2026, #207; design approved by the owner the same day). `src/ui/notices.ts` holds what a message is about; `openNotice` in `src/ui/app.ts` opens it.
+
+- Tapping opens: app update, its Settings page; list saved, imported, updated or reported, that list; several lists, Lists showing only those; permits imported, `/tags`; connection, sending and offline map messages, their Settings page. Messages about something already on screen or gone (record deleted, state set, a refused read) open nothing and are not buttons.
+- Lists arriving by sync give one message per sync. This handset's own edits coming back do not count. The first sync with a server says how many were received and opens Lists.
+- An alert left without being issued, warned or dismissed (701, 702, 621, 728) waits behind the bell and opens its record. It goes once the record shows it was dealt with. A repeat about the same scan replaces the first.
+- Leaving an unsaved scan this way asks first; an unanswered hot-list alert must be answered first. Forms (editing a list, a report) do not ask, as Back does not.
+- Kept on the handset for 24 hours or until cleared, at most 50.
 
 ## B. Console: Tagged vehicles entries do something
 
@@ -88,6 +96,8 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 **The owner's rule (31/12/2026).** In a school zone, during school zone times, No Parking has no 2 minutes: it carries the same compliance as No Stopping.
 
 **Today.** Neither the lists nor the app hold school zones or their times, so every No Parking sign starts the 2-minute timer.
+
+**Times (owner, 31/12/2026):** 8:00–9:30 am and 2:30–4:00 pm. The owner is looking for a list of school zones. Not yet confirmed: whether it is off on weekends and school holidays, and whether any school differs.
 
 **To agree with the owner first:** where school zones and their times come from (a data set, or marked on the list), whether school holidays and pupil-free days are known, and what the officer can issue there.
 

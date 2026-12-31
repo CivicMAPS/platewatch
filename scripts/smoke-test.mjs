@@ -285,10 +285,14 @@ async function main() {
    * new entry (since the last waitNotice) holding the text; returns its tone.
    */
   let lastNotice = 0;
-  page.on('load', () => { lastNotice = 0; }); // the list starts afresh with each page load
+  // Messages are kept over a page load (owner 31/12/2026): one from before it is not a new one.
+  page.on('load', () => { lastNotice = 0; });
+  await page.evaluateOnNewDocument(() => {
+    try { window.__noticesAtLoad = Math.max(0, ...(JSON.parse(localStorage.getItem('platewatch.notices.v1'))?.list ?? []).map((n) => n.id)); } catch { window.__noticesAtLoad = 0; }
+  });
   const waitNotice = async (text, timeout = 30000) => {
     const handle = await page.waitForFunction((t, after) => [...document.querySelectorAll('[data-testid=notice-log] li')]
-      .find((li) => Number(li.dataset.id) > after && li.textContent.includes(t)), { timeout }, text, lastNotice)
+      .find((li) => Number(li.dataset.id) > Math.max(after, window.__noticesAtLoad ?? 0) && li.textContent.includes(t)), { timeout }, text, lastNotice)
       .catch(async (e) => { throw new Error(`notice "${text}" not found after #${lastNotice}; log: ${await page.$eval('[data-testid=notice-log]', (el) => [...el.children].slice(0, 5).map((li) => `#${li.dataset.id} ${li.textContent}`).join(' | ')).catch(() => 'none')} (${e.message})`); });
     const { id, tone } = await handle.evaluate((li) => ({ id: Number(li.dataset.id), tone: li.dataset.tone }));
     lastNotice = id;
@@ -2100,6 +2104,18 @@ async function main() {
       startInfringement: async (h) => { window.__overstayHandoff = h; return { status: 'issued', number: '04471261121003836393', offenceCode: '701', issuedAt: Date.now() }; },
     };
   });
+  // Owner 31/12/2026: the alert left behind waits at the bell, kept over the restart, and opens its record.
+  await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
+  const undealt = 'ELS001 · 701 not issued or dismissed.';
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel]', { visible: true });
+  await shot('notice-alert');
+  const alertNotice = await page.evaluateHandle((t) => [...document.querySelectorAll('[data-testid=notice-open]')].find((e) => e.textContent.includes(t)), undealt);
+  if (!alertNotice.asElement()) throw new Error(`the alert left is not behind the bell: ${await page.$eval('[data-testid=notice-panel]', (e) => e.innerText)}`);
+  await alertNotice.asElement().click();
+  await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
+  if (!page.url().endsWith(`#/record/${second.id}`)) throw new Error(`the alert opened ${page.url()}`);
+  await page.goBack();
   await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
   await page.click(`[data-testid=alert-row][href="#/record/${second.id}"]`);
   await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
@@ -2168,6 +2184,7 @@ async function main() {
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
   if (await page.$('[data-testid=record-issue-701]')) throw new Error('an issued overstay is still offered on the record');
+  if ((await page.$eval('[data-testid=notice-log]', (e) => e.textContent)).includes(undealt)) throw new Error('an issued alert still waits behind the bell');
   const overstayHandoff = await page.evaluate(() => window.__overstayHandoff);
   if (overstayHandoff?.offence.suggestedCode !== '701' || overstayHandoff.sighting.scanId !== second.id)
     throw new Error(`the 701 from the record is not on the second scan: ${JSON.stringify(overstayHandoff)?.slice(0, 600)}`);

@@ -1,11 +1,11 @@
 import { html, nothing, render, type TemplateResult } from 'lit-html';
-import { getSettings, saveSettings } from '../lib/db';
+import { getList, getScan, getSettings, saveSettings } from '../lib/db';
 import { configureDiagnostics } from '../lib/diagnostics';
 import { NavStack, type NavEntry, type NavState } from '../lib/navStack';
 import type { Settings } from '../lib/types';
 import { DEFAULT_SETTINGS } from '../lib/types';
 import { icon, type IconName } from './components';
-import { needsAction, notices, type NoticeTone } from './notices';
+import { needsAction, noticePath, notices, type Notice, type NoticeAbout, type NoticeTone } from './notices';
 
 export interface View {
   render(): TemplateResult;
@@ -13,6 +13,8 @@ export interface View {
   unmount?(): void | Promise<void>;
   /** What the page needs to open as it was left; it and the scroll position come back with Back (`app.kept`). */
   keep?(): unknown;
+  /** Asked before a notification opens another page: false stays here. A page with nothing to lose has none. */
+  mayLeave?(): Promise<boolean>;
 }
 
 export type ViewFactory = (params: Record<string, string>, app: App) => View;
@@ -81,6 +83,7 @@ export class App {
   private toastTimer: number | undefined;
   private confirmReq: ConfirmRequest | null = null;
   private navToken = 0;
+  private readonly startedAt = Date.now();
   private readonly nav = new NavStack();
   /** The history entry the open view belongs to. */
   private viewEntry: NavEntry | null = null;
@@ -236,7 +239,7 @@ export class App {
               </div>`
             : nothing}
         </div>
-        <p class="sr-only" aria-live="polite">${notices.all().find((n) => !needsAction(n.tone))?.message ?? ''}</p>
+        <p class="sr-only" aria-live="polite">${notices.all().find((n) => !needsAction(n.tone) && n.at >= this.startedAt)?.message ?? ''}</p>
         <ol hidden data-testid="notice-log">${notices.all().map((n) => html`<li data-id=${n.id} data-tone=${n.tone}>${n.message}</li>`)}</ol>
         ${this.confirmReq ? this.renderConfirm(this.confirmReq) : nothing}
       `,
@@ -246,10 +249,12 @@ export class App {
 
   /**
    * A message for the officer. Every one is kept in the bell's list; only those that need the officer
-   * to act (warn, error) are shown on screen, one at a time with a pause between them.
+   * to act (warn, error) are shown on screen, one at a time with a pause between them. `about` is what
+   * tapping it behind the bell opens.
    */
-  toast(message: string, tone: ToastTone = 'info', ms = 4000): void {
-    const n = notices.add(message, tone);
+  toast(message: string, tone: ToastTone = 'info', about: NoticeAbout & { ms?: number } = {}): void {
+    const { ms = 4000, ...rest } = about;
+    const n = notices.add(message, tone, rest);
     if (!needsAction(tone)) return;
     // The same message already on screen or waiting is not shown twice; at most three wait.
     if (this.shown?.message === message || this.waiting.some((t) => t.message === message)) return;
@@ -270,8 +275,32 @@ export class App {
     }, next.ms);
   }
 
+  /** Open what a notification is about (owner 31/12/2026). Gone since: say so and stay. */
+  private async openNotice(n: Notice): Promise<void> {
+    const path = noticePath(n);
+    if (!path) return;
+    notices.close();
+    const view = this.view;
+    const record = /^\/record\/(.+)$/.exec(path)?.[1];
+    const found = record ? !!(await getScan(record))
+      : n.lists?.length ? (await Promise.all(n.lists.map((id) => getList(id)))).some(Boolean) : true;
+    if (this.view !== view) return;
+    if (!found) {
+      this.toast(record ? 'That record is no longer on this handset.' : n.lists?.length === 1 ? 'That list is no longer on this handset.' : 'Those lists are no longer on this handset.', 'warn');
+      return;
+    }
+    if (view?.mayLeave && !(await view.mayLeave())) return;
+    if (this.view === view) this.navigate(path);
+  }
+
   private renderNotices(): TemplateResult {
-    const time = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const time = (at: number) => {
+      const d = new Date(at);
+      const clock = d.toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
+      return d.toDateString() === new Date().toDateString() ? clock : `Yesterday ${clock}`;
+    };
+    const row = (n: Notice, opens: boolean) => html`${icon(TOAST_STYLE[n.tone].icon, 'mt-0.5 h-4 w-4 shrink-0')}<span class="min-w-0 flex-1 text-neutral-900">${n.message}</span>
+      <span class="shrink-0 text-xs text-neutral-600">${time(n.at)}</span>${opens ? html`<span class="shrink-0 text-neutral-500">${icon('chevron', 'h-4 w-4')}</span>` : nothing}`;
     const items = notices.all();
     return html`<div class="fixed inset-0 z-[65]" @click=${() => notices.close()}></div>
       <section class="fixed inset-x-0 top-[calc(var(--safe-top)+3.75rem)] z-[66] mx-auto max-w-md px-3" data-testid="notice-panel" aria-label="Notifications">
@@ -282,9 +311,10 @@ export class App {
           </div>
           ${items.length
             ? html`<ol class="max-h-[60vh] divide-y divide-neutral-200 overflow-y-auto">
-                ${items.map((n) => html`<li class="flex items-start gap-2 border-l-4 border-neutral-200 px-3 py-2 text-sm ${NOTICE_EDGE[n.tone]}" data-testid="notice-item" data-tone=${n.tone}>
-                  ${icon(TOAST_STYLE[n.tone].icon, 'mt-0.5 h-4 w-4 shrink-0')}<span class="min-w-0 flex-1 text-neutral-900">${n.message}</span>
-                  <span class="shrink-0 text-xs text-neutral-600">${time(n.at)}</span>
+                ${items.map((n) => html`<li class="border-l-4 border-neutral-200 text-sm ${NOTICE_EDGE[n.tone]}" data-testid="notice-item" data-tone=${n.tone}>
+                  ${noticePath(n)
+                    ? html`<button type="button" class="flex min-h-11 w-full items-start gap-2 px-3 py-3 text-left hover:bg-neutral-100 focus-visible:bg-neutral-100" data-testid="notice-open" @click=${() => void this.openNotice(n)}>${row(n, true)}</button>`
+                    : html`<div class="flex items-start gap-2 px-3 py-3">${row(n, false)}</div>`}
                 </li>`)}
               </ol>`
             : html`<p class="px-4 py-3 text-sm text-neutral-600">No notifications.</p>`}

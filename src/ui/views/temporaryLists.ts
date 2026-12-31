@@ -15,7 +15,7 @@ import { emptyState, header, icon, LIST_TYPE_META, page } from '../components';
 export async function useListToday(app: App, list: PlateList): Promise<void> {
   const copy = reuseOfficerList(list, uid());
   await putList(copy);
-  app.toast(`${copy.name} ready for today`, 'info');
+  app.toast(`${copy.name} ready for today`, 'info', { lists: [copy.id] });
   app.navigate(`/list/${copy.id}`, true);
 }
 

@@ -44,7 +44,7 @@ export function reportRestrictionsView(params: Record<string, string>, app: App)
     try {
       await saveRestrictionReport(built);
       requestSync(100);
-      app.toast('Missing restrictions reported', 'info');
+      app.toast('Missing restrictions reported', 'info', { lists: [list.id] });
       app.navigate(`/list/${list.id}`, true);
     } catch (e) {
       error = `Not saved: ${(e as Error).message}`;

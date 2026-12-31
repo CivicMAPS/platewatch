@@ -735,12 +735,12 @@ export function recordView(params: Record<string, string>, app: App): View {
     let checkedAt = 0;
     if (current.kind === 'timing') {
       if (current.permits.exempt) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
-      const ask = current.permits.ask.filter((h) => !permitsDeclined.has(permitKey(h)));
-      if (ask.length) {
-        const h = ask[0]!;
+      // Each one is put to the officer: turning one down says nothing about the next.
+      for (const h of current.permits.ask) {
+        if (permitsDeclined.has(permitKey(h))) continue;
         const what = [h.basis, h.entry.permitNo].filter(Boolean).join(' ') || 'Permit';
         if (!await app.confirm({ title: 'Permit on record', body: `${what} · ${h.list.name}. Check whether it covers this vehicle here.`, confirmLabel: 'Not exempt here' })) return;
-        for (const x of ask) permitsDeclined.add(permitKey(x));
+        permitsDeclined.add(permitKey(h));
         if (disposed) return;
       }
     }

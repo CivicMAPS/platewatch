@@ -2089,7 +2089,7 @@ async function main() {
       tx.objectStore('scans').get(id).onsuccess = (ev) => {
         const streets = [ev.target.result.meta.segment.street];
         if (entry) lists.put({ id: `arrived-${type}`, type, name: `Arrived ${type}`, notes: '', createdAt: Date.now(), updatedAt: Date.now(),
-          entries: [{ id: `arrived-${type}-1`, plate: 'ELS001', key: 'ELS001', addedAt: Date.now(), ...(type === 'allow' ? { streets } : {}), ...entry }] });
+          entries: [entry].flat().map((x, i) => ({ id: `arrived-${type}-${i}`, plate: 'ELS001', key: 'ELS001', addedAt: Date.now(), ...(type === 'allow' ? { streets } : {}), ...x })) });
         else lists.delete(`arrived-${type}`);
       };
       tx.oncomplete = () => resolve();
@@ -2100,6 +2100,17 @@ async function main() {
   await page.click('[data-testid=record-issue-701]');
   await page.waitForFunction(() => /valid permit is now held/.test(document.body.innerText), { timeout: 10000 });
   if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on although a permit is now held');
+  // Two resident permits the lists cannot settle: each is asked about, and stopping at the second stops the issue.
+  await arrive('allow', ['PermitA', 'PermitB'].map((label) => ({ permitNo: label, permitTypes: ['RP'], label: '', validFrom: '2026-01-01', validTo: '2099-12-31' })));
+  await page.click('[data-testid=record-issue-701]');
+  const permitAsked = (no) => page.waitForFunction((n) => document.querySelector('[data-testid=confirm-ok]') && document.querySelector('[aria-labelledby=confirm-title]')?.textContent.includes(n), { timeout: 10000 }, no);
+  await permitAsked('PermitA');
+  await page.click('[data-testid=confirm-ok]');
+  await permitAsked('PermitB');
+  await shot('record-permit-asked');
+  await page.click('[aria-labelledby=confirm-title] [data-back]');
+  await page.waitForSelector('[data-testid=confirm-ok]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on past a permit the officer had not turned down');
   await arrive('allow', null);
   await arrive('hot', { risks: ['weapon_sighted'], riskLevel: 'extreme', registrationType: '', make: 'Toyota', bodyType: '', colour: '', notes: '', alertMessage: 'Do not approach' });
   await page.click('[data-testid=record-issue-701]');

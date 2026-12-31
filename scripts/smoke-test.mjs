@@ -2244,7 +2244,7 @@ async function main() {
     const issue = window.EnforcementMAPS.startInfringement;
     window.EnforcementMAPS.startInfringement = async (h) => {
       if (window.__issueNow) return issue(h);
-      window.__notDisplayed = h;
+      window.__cancelledHandoff = h;
       return { status: 'cancelled' };
     };
   }), second.id);
@@ -2256,11 +2256,25 @@ async function main() {
   await page.click('[data-testid=confirm-ok]');
   await fillHandoff();
   await page.click('[data-testid=handoff-start]');
-  await page.waitForFunction(() => !!window.__notDisplayed, { timeout: 20000 });
-  const notDisplayed = await page.evaluate(() => window.__notDisplayed.offence);
+  await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+  const notDisplayed = await page.evaluate(() => window.__cancelledHandoff.offence);
   if (notDisplayed.limitMinutes !== 120 || notDisplayed.concession) throw new Error(`permit not displayed: ${JSON.stringify(notDisplayed)}`);
   await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
   await putTag({ ...px2Tag, confirmedDay: '2026-01-02' });
+  // The tag removed elsewhere while the question is up: the answer holds for this sighting, the tag stays gone.
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+  await dropTag('ELS001');
+  await page.evaluate(() => { delete window.__cancelledHandoff; });
+  await page.click('[data-testid=confirm-other]');
+  await fillHandoff();
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+  const seenThenRemoved = await page.evaluate(() => window.__cancelledHandoff.offence);
+  if (seenThenRemoved.limitMinutes !== 240) throw new Error(`permit displayed, tag removed since: ${JSON.stringify(seenThenRemoved)}`);
+  if (await tagOf('ELS001')) throw new Error('confirming a removed tag put it back');
+  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await putTag({ ...px2Tag, confirmedDay: '2026-01-03' });
   await page.evaluate(() => { window.__issueNow = true; });
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });

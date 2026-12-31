@@ -44,6 +44,22 @@ describe('known-vehicle tag sync (WS3 4.3)', () => {
     expect(await applyRemoteFlag({ ...newer, createdAt: 300 })).toBe(true);
   });
 
+  it('a tag removed while it was shown is not put back by confirming it (review on #207)', async () => {
+    const shown = { ...flag(100), key: 'TAG12', plate: 'TAG12', kind: 'emergency' as const };
+    await putFlag(shown);
+    expect(await dropFlagIf('TAG12', () => true)).toBe(true);
+    const before = await getOutbox();
+    await putConfirmedFlag({ ...shown, confirmedDay: '2026-11-30' });
+    expect(await getFlag('TAG12')).toBeUndefined();
+    expect(await getOutbox()).toEqual(before);
+    // Still held: confirmed, and a later day confirmed elsewhere meanwhile stays.
+    await putFlag(shown);
+    await putConfirmedFlag({ ...shown, confirmedDay: '2026-11-30' });
+    expect(await getFlag('TAG12')).toMatchObject({ confirmedDay: '2026-11-30' });
+    await putConfirmedFlag(shown);
+    expect(await getFlag('TAG12')).toMatchObject({ confirmedDay: '2026-11-30' });
+  });
+
   it('a pulled removal drops only a tag made before it', async () => {
     const f = { ...flag(200), key: 'TAG10', plate: 'TAG10' };
     await putFlag(f);

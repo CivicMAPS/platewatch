@@ -996,11 +996,14 @@ export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'r
   return true;
 }
 
-/** A tag confirmed at the vehicle, unless a newer one has taken its place since it was shown. */
+/**
+ * A tag confirmed at the vehicle. Only the tag that was shown is updated: one removed or replaced since
+ * then (a sync) is left as it is, and the answer counts for that sighting alone.
+ */
 export async function putConfirmedFlag(f: PlateFlag): Promise<void> {
   const tx = (await db()).transaction(['flags', 'outbox'], 'readwrite');
   const held = await tx.objectStore('flags').get(f.key);
-  if (held && held.createdAt > f.createdAt) return tx.done;
+  if (held?.kind !== f.kind || held.createdAt !== f.createdAt || (held.confirmedDay ?? '') >= (f.confirmedDay ?? '')) return tx.done;
   await tx.objectStore('flags').put(f);
   await queue(tx.objectStore('outbox'), 'flag', f.key);
   await tx.done;

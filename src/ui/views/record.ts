@@ -695,7 +695,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (!recorded) return;
     const first = sightings.find((row) => row.id === stored.firstScanId);
     const { timing, offer, ...tag } = kerb?.type !== 'timed' ? { timing: stored, offer: recorded }
-      : recordedTagCheck({ scan: sighting, timing: stored, list: kerb, flags, offer: recorded, sightings, ...(first ? { first } : {}) });
+      : recordedTagCheck({ scan: sighting, timing: stored, list: kerb, flags: displayedTag && !flags.some((f) => f.key === displayedTag!.key) ? [...flags, displayedTag] : flags, offer: recorded, sightings, ...(first ? { first } : {}) });
     // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
     if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
     const permits = kerb?.type !== 'timed' ? { ask: [] } : recordedPermitCheck({
@@ -732,6 +732,8 @@ export function recordView(params: Record<string, string>, app: App): View {
   const permitsDeclined = new Set<string>();
   /** Tags the officer has checked the vehicle for, as they read then. */
   const tagsAnswered = new Set<string>();
+  /** The tag whose permit the officer saw displayed: it counts for this sighting even if the tag is removed since. */
+  let displayedTag: PlateFlag | undefined;
   const tagKey = (f: PlateFlag) => JSON.stringify([f.kind, f.createdAt, f.confirmedDay]);
 
   const openHandoff = async () => {
@@ -755,7 +757,8 @@ export function recordView(params: Record<string, string>, app: App): View {
         if (!answer || disposed) return;
         if (answer === 'other') {
           // As on the scan screen the tag is confirmed for the day, and the offence worked out again on the longer time.
-          await putConfirmedFlag(confirmFlag(ask.flag, current.sighting.meta.capturedAt));
+          displayedTag = confirmFlag(ask.flag, current.sighting.meta.capturedAt);
+          await putConfirmedFlag(displayedTag);
           return openHandoff();
         }
         tagsAnswered.add(tagKey(ask.flag));

@@ -2286,6 +2286,8 @@ async function main() {
     window.EnforcementMAPS = { handoffVersions: ['1.0'], startInfringement: async () => { window.__wizardOpened += 1; return { status: 'cancelled' }; } };
   });
   await page.waitForSelector('[data-testid=record-issue-702]', { visible: true });
+  // Both buttons were white on white (review of #207): read the drawn colours in each theme.
+  await checkContrast('[data-testid=record-sighting-card]', 'record-unpaid-card');
   await page.click('[data-testid=record-issue-702]');
   await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
   await page.select('#handoff-registrationType', 'private');
@@ -2326,6 +2328,7 @@ async function main() {
     throw new Error(`expected a 1.1 record hand-off with decisionRule: ${JSON.stringify({ v: recordedHandoff.schemaVersion, rule: recordedHandoff.offence.decisionRule })}`);
   await page.evaluate(() => { delete window.EnforcementMAPS; });
   await checkCard('CARD03', /OVERDUE[\s\S]*Expired[\s\S]*Re-scan for overstay/i);
+  await checkContrast('[data-testid=record-sighting-card]', 'record-overdue-card');
   await page.click('[data-testid=record-rescan]');
   await page.waitForFunction(() => location.hash.startsWith('#/scan/'));
   await checkCard('CARD04', /METER[\s\S]*OVERDUE[\s\S]*Paid & limit[\s\S]*Vehicle left/i);

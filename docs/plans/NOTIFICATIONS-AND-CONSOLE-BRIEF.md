@@ -69,6 +69,7 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 4. **Always a person's decision.** Mark each filled field as read from the photo, leave unclear ones empty, never guess, and never publish automatically. A wrong restriction leads to wrong infringements.
 5. **Add to the existing kerb list when there is one,** instead of making a second list for the same kerb. Check what Publish list… does now for a report that names a list.
 6. Show on the report what was published, not only the list's name.
+7. **Accept only a kerb list as a report's published list** (found in review of #207, confirmed in the code). `linkCandidates` (`reportLogic.ts`) and the server's link endpoint accept any published list, so a report can be marked Published against a vehicle hot list and leave Open with the restriction still missing. Refuse hot and allow lists in both places and leave the report open. Before opening a linked list to edit, handle a wrong link already saved. `tests/server.test.ts` links to a `type: 'hot'` list as its success case: use a real kerb there, and assert that hot and allow lists are refused.
 
 **Tests:** the owner's sign type (loading zone, 15 minutes, 8 am–6 pm, Mon–Sat, arrow) fills in correctly; a blurred photo fills in nothing and says so; two panels; nothing is published without the button; linking to a list without the restriction warns. Try a set of real sign photos, kept out of the repository, and report how many fields were right before calling it done.
 
@@ -95,6 +96,8 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 2. In a permit zone, a tagged plate shows the prompt with the 728 alert, for example "Seen with a visitor permit here on 27/12. Check for one today". The officer confirms the permit or carries on to the 728. **The tag never clears a 728 by itself.**
 3. Decide with the owner what a confirmed disability permit or emergency vehicle means in a permit zone. Do not assume the timed-kerb result.
 4. The new kind reaches the server, every handset and Tagged vehicles (its filter in B too). Older apps and servers must not break on it: follow how `field-permits` was introduced.
+   - **The server must not send visitor tags to an app that did not ask for them** (found in review of #207, confirmed in the code). App 1.14.0 stores any kind it is sent, `flagApplies` checks the area only for `permit`, and a tag confirmed today counts as an exemption, so an unknown kind would show "undefined · no timer" and start no timing. Use the `kinds` parameter of `GET /api/tags`, as for PX2.
+   - An app that upgrades must still receive visitor tags its cursor passed before the upgrade: a fresh cursor or a backfill. Test an old `kinds=px2` pull, then a later unrelated tag, then the upgrade.
 5. Update `docs/PERMITS-AND-EXEMPTIONS.md` and the button's "No tag" wording (`src/lib/dismissal.ts` 36).
 
 **Tests:** tagged one day, prompted the next, in the same area; no prompt in another area or council; no permit shown → the 728 can still be issued; the tag stops the day after the permit expires; the fallback date when none was captured; the tag removed when the officer says there was no permit; an old app ignores the new kind safely.

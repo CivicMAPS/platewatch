@@ -476,7 +476,7 @@ export async function applyRemoteFlag(f: PlateFlag): Promise<boolean> {
   const tx = (await db()).transaction(['flags', 'kv'], 'readwrite');
   const mine = await tx.objectStore('flags').get(f.key);
   const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
-  const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && removal.at >= f.createdAt)
+  const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && (removal.tagCreatedAt ?? removal.at) >= f.createdAt)
     // One tag per plate: a visitor tag never takes the place of another kind (visitorTag, and the server).
     && !(f.kind === 'visitor' && mine && mine.kind !== 'visitor' && !(mine.permit?.expires && mine.permit.expires < localDateString(f.createdAt)));
   // A newer tag replaces the record whole: details it leaves out (a permit's expiry, where) go.
@@ -900,6 +900,8 @@ export interface FlagRemoval {
   plate: string;
   reason: 'not_confirmed' | 'removed_on_device';
   at: number;
+  /** `createdAt` of the tag removed: one made later, here or on another handset, stays. */
+  tagCreatedAt?: number;
 }
 const FLAG_REMOVAL = 'flagRemoval:';
 /** Tags an officer's permit never replaces in EnforcementMAPS (only CommandMAPS removes them). */
@@ -971,16 +973,36 @@ export async function putPermitFlags(
   return kept;
 }
 
-/** Remove a tag on this device, with the reason, and queue the removal for the backend. */
-export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'removed_on_device'): Promise<void> {
+/**
+ * Remove a tag on this device, with the reason, and queue the removal for the backend. `shown` is the
+ * tag the officer answered: when another has taken its place since (a sync), nothing is removed and
+ * the answer is false.
+ */
+export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'removed_on_device', shown?: PlateFlag): Promise<boolean> {
   const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
   const f = await tx.objectStore('flags').get(key);
+  if (f && shown && (f.kind !== shown.kind || f.createdAt !== shown.createdAt || (f.confirmedDay ?? '') !== (shown.confirmedDay ?? ''))) {
+    await tx.done;
+    return false;
+  }
   await tx.objectStore('flags').delete(key);
   if (f) {
     const at = Math.max(Date.now(), f.createdAt);
-    await tx.objectStore('kv').put({ key, plate: f.plate, reason, at } satisfies FlagRemoval, FLAG_REMOVAL + key);
+    await tx.objectStore('kv').put({ key, plate: f.plate, reason, at, tagCreatedAt: f.createdAt } satisfies FlagRemoval, FLAG_REMOVAL + key);
     await queue(tx.objectStore('outbox'), 'flag', key);
   }
+  await tx.done;
+  queued();
+  return true;
+}
+
+/** A tag confirmed at the vehicle, unless a newer one has taken its place since it was shown. */
+export async function putConfirmedFlag(f: PlateFlag): Promise<void> {
+  const tx = (await db()).transaction(['flags', 'outbox'], 'readwrite');
+  const held = await tx.objectStore('flags').get(f.key);
+  if (held && held.createdAt > f.createdAt) return tx.done;
+  await tx.objectStore('flags').put(f);
+  await queue(tx.objectStore('outbox'), 'flag', f.key);
   await tx.done;
   queued();
 }

@@ -460,6 +460,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
   });
 
+  it('a late removal takes only the tag it names, before or after its replacement arrives (review on #207)', async () => {
+    const visitor = { kind: 'visitor', createdAt: t(8), sourceScanId: 'v' };
+    const emergency = { kind: 'emergency', createdAt: t(9), sourceScanId: 'e' };
+    const removal = { reason: 'not_confirmed', at: t(10), tagCreatedAt: t(8) };
+    const held = async (key: string) => (await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((row: { key: string }) => row.key === key);
+    const cursor = (await call('GET', '/api/tags/removals?after=0')).json.receiptCursor;
+    await call('PUT', '/api/tags/RPL001', { body: visitor });
+    await call('PUT', '/api/tags/RPL001', { body: emergency });
+    await call('POST', '/api/tags/RPL001/remove', { body: removal });
+    expect(await held('RPL001')).toMatchObject({ kind: 'emergency', removedAt: null });
+    await call('PUT', '/api/tags/RPL002', { body: visitor });
+    await call('POST', '/api/tags/RPL002/remove', { body: removal });
+    expect(await held('RPL002')).toMatchObject({ kind: 'visitor', removedAt: t(10) });
+    expect((await call('PUT', '/api/tags/RPL002', { body: visitor })).json.removed).toBe(true);
+    expect((await call('PUT', '/api/tags/RPL002', { body: emergency })).json.removed).toBe(false);
+    expect(await held('RPL002')).toMatchObject({ kind: 'emergency', removedAt: null });
+    // Other handsets drop only the tag it names.
+    expect((await call('GET', `/api/tags/removals?after=${cursor}`)).json.removals).toEqual([{ key: 'RPL001', removedAt: t(8) }, { key: 'RPL002', removedAt: t(8) }]);
+  });
+
   it('retains a removal received before the tag and rejects older uploads', async () => {
     const path = '/api/tags/OFFTAG';
     const before = await call('GET', '/api/tags/removals?after=0');
@@ -2165,7 +2185,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const row = (await db.query('select kind, source_scan_id, removed_at from plate_tags where key = $1', [tag.key])).rows[0];
     expect(row).toEqual({ kind: 'disability', source_scan_id: 'new-scan', removed_at: null });
     const receipts = (await db.query('select removed_at from plate_tag_removal_receipts where key = $1', [tag.key])).rows;
-    expect(receipts).toEqual([{ removed_at: new Date(removal.at) }]);
+    expect(receipts).toEqual([{ removed_at: new Date(tag.createdAt) }]);
     expect(await getFlag(tag.key)).toMatchObject({ kind: 'disability', createdAt: removal.at + 1 });
     expect(await getFlagRemoval(tag.key)).toBeUndefined();
     expect(await getOutbox()).toEqual([]);

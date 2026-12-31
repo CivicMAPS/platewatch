@@ -328,6 +328,18 @@ async function main() {
         res(ev.target.result.filter((x) => x.plate === p).sort((x, y) => y.createdAt - x.createdAt).map((x) => ({ id: x.id, outcome: x.outcome }))[0]);
     };
   }), plate);
+  /** The vehicle tags on this handset, written as a sync from another handset would. */
+  const flagStore = (op, value) => page.evaluate(({ op, value }) => new Promise((res, rej) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('flags', 'readwrite');
+      const req = tx.objectStore('flags')[op](value);
+      tx.oncomplete = () => res(req.result);
+      tx.onerror = () => rej(tx.error);
+    };
+  }), { op, value });
+  const putTag = (tag) => flagStore('put', tag);
+  const tagOf = (key) => flagStore('get', key);
+  const dropTag = (key) => flagStore('delete', key);
   const checkContrast = async (selector, name) => {
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
@@ -809,6 +821,13 @@ async function main() {
   await page.click('[data-testid=check]');
   await page.waitForFunction(() => /Visitor permit seen here .* check for one today/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? ''));
   await shot('visitor-prompt');
+  // Review on #207: another handset's emergency tag takes its place while the prompt is up. The old
+  // answer does not remove it: the new tag is asked about instead.
+  await putTag({ key: 'QQQ333', plate: 'QQQ333', kind: 'emergency', createdAt: Date.now(), sourceScanId: 'other', confirmedDay: '2026-01-01' });
+  await page.click('[data-testid=zone-tag-remove]');
+  await page.waitForFunction(() => /Known police/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? ''), { timeout: 10000 });
+  if ((await tagOf('QQQ333'))?.kind !== 'emergency') throw new Error('a replacement tag was removed by the answer to the old one');
+  await page.waitForSelector('[data-testid=zone-tag-remove]:not([disabled])');
   await page.click('[data-testid=zone-tag-remove]');
   await page.waitForSelector('[data-testid=zone-tag-remove]', { hidden: true });
   await page.waitForFunction(() => /No valid permit on record/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? '') && !!document.querySelector('[data-testid=dismiss-permit-zone]'));
@@ -2154,6 +2173,21 @@ async function main() {
   await page.waitForSelector('[data-testid=confirm-ok]', { hidden: true });
   if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on past a permit the officer had not turned down');
   await arrive('allow', null);
+  // Review on #207: so does a tag. Confirmed that day it stops the issue; from another day it is asked about.
+  const day = await page.evaluate(() => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); });
+  const emergencyTag = { key: 'ELS001', plate: 'ELS001', kind: 'emergency', createdAt: Date.now(), sourceScanId: 'other', confirmedDay: day };
+  await putTag(emergencyTag);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /emergency vehicle · confirmed that day/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 20000 });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on for a confirmed emergency vehicle');
+  await putTag({ ...emergencyTag, confirmedDay: '2026-01-01' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /Tagged: Police/.test(document.querySelector('[aria-labelledby=confirm-title]')?.textContent ?? ''), { timeout: 10000 });
+  await shot('record-tag-asked');
+  await page.click('[aria-labelledby=confirm-title] [data-back]');
+  await page.waitForSelector('[data-testid=confirm-ok]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on past a tag not answered');
+  await dropTag('ELS001');
   await arrive('hot', { risks: ['weapon_sighted'], riskLevel: 'extreme', registrationType: '', make: 'Toyota', bodyType: '', colour: '', notes: '', alertMessage: 'Do not approach' });
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 10000 });
@@ -2174,13 +2208,25 @@ async function main() {
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=position-check]', { visible: true });
   await page.click('[data-testid=position-same]');
-  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
-  await page.select('#handoff-registrationType', 'private');
-  await type('#handoff-make', 'Holden');
-  await page.select('#handoff-bodyType', 'hatchback');
-  await type('#handoff-colour', 'White');
-  await type('[data-testid=handoff-plate-again]', 'ELS001');
-  await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+  const fillHandoff = async () => {
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.select('#handoff-registrationType', 'private');
+    await type('#handoff-make', 'Holden');
+    await page.select('#handoff-bodyType', 'hatchback');
+    await type('#handoff-colour', 'White');
+    await type('[data-testid=handoff-plate-again]', 'ELS001');
+    await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+  };
+  await fillHandoff();
+  // A tag that arrives with the form open is checked again at Start.
+  await putTag(emergencyTag);
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => /confirmed that day\. Check the vehicle again/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 30000 });
+  if (await page.evaluate(() => !!window.__overstayHandoff)) throw new Error('record: the 701 was handed off for a vehicle tagged while the form was open');
+  await dropTag('ELS001');
+  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await page.click('[data-testid=record-issue-701]');
+  await fillHandoff();
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
   if (await page.$('[data-testid=record-issue-701]')) throw new Error('an issued overstay is still offered on the record');

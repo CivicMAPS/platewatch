@@ -73,6 +73,9 @@ export async function navigationSmoke({ browser, ORIGIN, GPS, pinClock, shots, p
     await p.waitForFunction(() => document.querySelectorAll('[data-testid=timed-row]').length === 15, { timeout: 10000 }).catch(() => fail(`${how}: not the 15 lists`));
     if (!/^Showing 15 updated lists/.test(await p.$eval('[data-testid=lists-only]', (e) => e.innerText)) || await p.$('[data-testid=list-search]')) fail(`${how}: the filtered page is not as designed`);
   };
+  await see('[data-testid=list-search]');
+  await p.type('[data-testid=list-search]', 'Swanson');
+  await p.waitForFunction(() => document.querySelectorAll('[data-testid=timed-row]').length === 1, { timeout: 10000 });
   await openNotice('15 list(s) new');
   await onlyFifteen('the notification');
   if (!/^#\/lists\?only=\d+$/.test(await hash())) fail(`the notification opened ${await hash()}`);
@@ -83,9 +86,16 @@ export async function navigationSmoke({ browser, ORIGIN, GPS, pinClock, shots, p
   await onlyFifteen('Back from a list');
   await p.tap('[data-testid=lists-show-all]');
   await see('[data-testid=list-search]');
-  await at('#/lists');
+  // Review on #207: one step back is the Lists page the bell was opened on, its search as it was.
+  await androidBack();
+  await p.waitForFunction(() => document.querySelector('[data-testid=list-search]')?.value === 'Swanson' && document.querySelectorAll('[data-testid=timed-row]').length === 1, { timeout: 10000 })
+    .catch(async () => fail(`Back after "Show all lists" did not return to the search: ${await hash()}`));
   await openNotice('15 list(s) new');
   await onlyFifteen('the same notification again');
+  await p.tap('[data-testid=lists-show-all]');
+  await see('[data-testid=list-search]');
+  await openNotice('15 list(s) new');
+  await onlyFifteen('the same notification after Show all');
 
   // One list, a record since removed, and a message with nothing to open; all kept over a restart.
   const one = await p.$eval('[data-testid=timed-row]', (e) => e.dataset.listId);

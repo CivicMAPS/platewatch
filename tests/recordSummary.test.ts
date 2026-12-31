@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, timingState } from '../src/lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, recordedTagCheck, timingState } from '../src/lib/recordSummary';
 import { permitCheckEnd } from '../src/lib/restriction';
 import { issueLockedMs } from '../src/lib/offence';
 import { at, timed } from './fixtures';
-import type { AllowEntry, AllowList, Observation, PaymentCheck, PermitZoneList, ScanRecord, TimedList } from '../src/lib/types';
+import type { AllowEntry, AllowList, Observation, PaymentCheck, PermitZoneList, PlateFlag, ScanRecord, TimedList } from '../src/lib/types';
 
 describe('describeOcr', () => {
   it('names the engine for ML Kit and patrol readings instead of "Manual entry" (field test 3QF90T)', () => {
@@ -235,6 +235,46 @@ describe('a permit that reaches the handset after a recorded overstay (Codex on 
     expect(check(resident)).toMatchObject({ ask: [{ basis: 'RP' }] });
     expect(check(resident).exempt).toBeUndefined();
     expect(check(resident, { atAddress: () => true }).exempt?.basis).toBe('RP');
+  });
+});
+
+describe('a tag that reaches the handset after a recorded overstay (review on #207)', () => {
+  const start = at(2026, 11, 30, 10);
+  const list = timed({ segment: { street: 'Main Street', fromStreet: 'A St', toStreet: 'B St', side: 'north' } } as Partial<TimedList>);
+  const timing = { status: 'active', startedAt: start, restrictionCode: '2P', limitMinutes: 120, graceMinutes: 0, windowEndsAt: start + 8 * 3_600_000 } as Observation;
+  const check = (kind: PlateFlag['kind'], minutes = 139, patch: Partial<Observation> = {}, tag: Partial<PlateFlag> = {}) => {
+    const scan = { id: 's', plate: 'TAG207', key: 'TAG207', outcome: 'overstay', meta: { capturedAt: start + minutes * 60_000, segment: list.segment } } as unknown as ScanRecord;
+    const obs = { ...timing, ...patch } as Observation;
+    const offer = recordedOffer(scan, obs, [scan])!;
+    return recordedTagCheck({ scan, timing: obs, list, offer, sightings: [scan],
+      flags: [{ key: 'TAG207', plate: 'TAG207', kind, createdAt: start, sourceScanId: 'x', confirmedDay: '2026-11-30', ...tag }] });
+  };
+
+  it('stops the 701 for a vehicle confirmed that day: emergency, or inside twice the time with a PX2 or disability permit', () => {
+    for (const kind of ['emergency', 'px2', 'disability'] as const) expect(check(kind).stop?.kind, kind).toBe(kind);
+  });
+
+  it('issues past twice the time, on the longer allowance', () => {
+    const past = check('px2', 241);
+    expect(past.stop).toBeUndefined();
+    expect(past.timing).toMatchObject({ limitMinutes: 240, concession: { kind: 'disability', baseLimitMinutes: 120 } });
+    expect(past.offer.code).toBe('701');
+  });
+
+  it('asks when the tag was last confirmed on another day, and says when the offence stands either way', () => {
+    const old = { confirmedDay: '2026-11-29' };
+    expect(check('emergency', 139, {}, old).ask).toMatchObject({ flag: { kind: 'emergency' }, stands: false });
+    expect(check('disability', 139, {}, old).ask?.stands).toBe(false);
+    expect(check('disability', 241, {}, old)).toMatchObject({ ask: { stands: true }, timing: { limitMinutes: 120 } });
+  });
+
+  it('takes no tag at a statutory or red sign, from another street, or a permit already seen on the timing', () => {
+    for (const none of [
+      check('emergency', 139, { restrictionCode: 'LZ' }), check('disability', 139, { redSign: 'no_parking' }),
+      check('permit', 139, {}, { where: { street: 'Other Street' } }), check('visitor'),
+      check('disability', 139, { concession: { kind: 'disability', baseLimitMinutes: 60 } }),
+    ]) { expect(none.stop).toBeUndefined(); expect(none.ask).toBeUndefined(); }
+    expect(check('permit', 139, {}, { where: { street: 'Main Street' } }).stop?.kind).toBe('permit');
   });
 });
 

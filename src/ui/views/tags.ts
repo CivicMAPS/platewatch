@@ -46,8 +46,8 @@ export function tagsView(_p: Record<string, string>, app: App): View {
       danger: true,
     });
     if (!ok) return;
-    await deleteFlag(t.key);
-    app.toast(`${t.plate} removed.`, 'success');
+    if (await deleteFlag(t.key, 'removed_on_device', t)) app.toast(`${t.plate} removed.`, 'success');
+    else app.toast('Tag changed · check again.', 'warn');
     await load();
   };
 

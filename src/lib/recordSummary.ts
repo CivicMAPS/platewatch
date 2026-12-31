@@ -1,12 +1,12 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
-import type { AllowList, Observation, ScanRecord, TimedList } from './types';
+import type { AllowList, Observation, PlateFlag, ScanRecord, TimedList } from './types';
 import { dismissalEndsAlert } from './dismissal';
-import { findPermits, isStatutoryRestriction, type PermitHit } from './engine';
+import { disabilityDoubles, doublesAllowance, findPermits, flagApplies, isStatutoryRestriction, withDisabilityConcession, type PermitHit } from './engine';
 import { openPermitSighting } from './infringement';
 import { allowanceEnd, offenceFor, type OffenceOffer } from './offence';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, timingPaymentFromScans, type PaymentEvidence } from './paymentLookup';
 import { periodsEnd } from './restriction';
-import { timingWindowEnd } from './time';
+import { localDateString, timingWindowEnd } from './time';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
 
@@ -100,6 +100,41 @@ export function permitSightingEndsAt(scan: Pick<ScanRecord, 'meta'>): number {
   return timingWindowEnd(at, zone?.schedule?.length ? periodsEnd(zone.schedule, at) ?? at : Infinity);
 }
 
+/** The sign a recorded timing is under, or null where it takes no permit: red signs and other statutory restrictions. */
+function permitSign(scan: ScanRecord, timing: Observation, list: TimedList, first?: ScanRecord): { description: string } | null {
+  const restriction = scan.meta.restriction ?? first?.meta.restriction ?? list.restrictions.find((r) => r.id === timing.restrictionId);
+  const description = restriction?.description ?? '';
+  return timing.redSign || isStatutoryRestriction(timing.restrictionCode) || isStatutoryRestriction(description) ? null : { description };
+}
+
+/**
+ * The plate's tag now, against a recorded 701 or 702, by the scanner's rules (review on #207: a tag
+ * can reach the handset after the scan). Confirmed that day, an emergency vehicle or displayed
+ * resident permit stops the issue, and a disability or PX2 permit doubles the allowance: `stop` when
+ * the offence no longer stands, else `timing` and `offer` carry the longer time. Not yet confirmed
+ * that day it is the officer's to `ask` at the vehicle; `stands` says the offence holds either way.
+ */
+export function recordedTagCheck(args: {
+  scan: ScanRecord; timing: Observation; first?: ScanRecord; list: TimedList; flags: readonly PlateFlag[];
+  offer: RecordedPaymentOffer; sightings: readonly ScanRecord[];
+}): { timing: Observation; offer: RecordedPaymentOffer; stop?: PlateFlag; ask?: { flag: PlateFlag; stands: boolean } } {
+  const { scan, timing, offer } = args;
+  const at = scan.meta.capturedAt;
+  const asIs = { timing, offer };
+  const sign = permitSign(scan, timing, args.list, args.first);
+  const list = { ...args.list, segment: scan.meta.segment ?? args.list.segment };
+  const flag = sign ? args.flags.find((f) => f.key === scan.key && flagApplies(f, list, at)) : undefined;
+  if (!sign || !flag) return asIs;
+  const doubles = doublesAllowance(flag.kind);
+  // The permit was already seen on this timing.
+  if (doubles && timing.concession) return asIs;
+  const longer = doubles && disabilityDoubles(timing.restrictionCode, sign.description) ? withDisabilityConcession(timing) : timing;
+  const after = doubles ? recordedOffer(scan, longer, args.sightings) : null;
+  const stands = after?.code === offer.code;
+  if (flag.confirmedDay !== localDateString(at)) return { ...asIs, ask: { flag, stands } };
+  return after && stands ? { timing: longer, offer: after } : { ...asIs, stop: flag };
+}
+
 /**
  * Permits held for the plate now, against the kerb and time of a recorded 701 or 702 (Codex review on
  * #207: a permit can reach the handset after the scan). As on the scan screen: `exempt` applies here
@@ -112,10 +147,9 @@ export function recordedPermitCheck(args: {
   offence: string; atAddress?: (hit: PermitHit) => boolean;
 }): { exempt?: PermitHit; ask: PermitHit[] } {
   const { scan, timing, list } = args;
-  const restriction = scan.meta.restriction ?? args.first?.meta.restriction ?? list.restrictions.find((r) => r.id === timing.restrictionId);
-  const description = restriction?.description ?? '';
-  if (timing.redSign || isStatutoryRestriction(timing.restrictionCode) || isStatutoryRestriction(description)) return { ask: [] };
-  const hits = findPermits(scan.plate, { ...list, segment: scan.meta.segment ?? list.segment }, args.allowLists, scan.meta.capturedAt, { code: timing.restrictionCode, description })
+  const sign = permitSign(scan, timing, list, args.first);
+  if (!sign) return { ask: [] };
+  const hits = findPermits(scan.plate, { ...list, segment: scan.meta.segment ?? list.segment }, args.allowLists, scan.meta.capturedAt, { code: timing.restrictionCode, description: sign.description })
     .filter((h) => h.validity !== 'expired' && !h.notYetValid);
   const outright = hits.find((h) => h.validity === 'valid' && !h.inGrace && h.scope === 'applies' && (h.basis !== 'RP' || !!args.atAddress?.(h)));
   if (outright) return { exempt: outright, ask: [] };

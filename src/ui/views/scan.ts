@@ -30,6 +30,7 @@ import {
   getFlag,
   getFlags,
   getAllObservations,
+  putConfirmedFlag,
   putFlag,
   getAllowLists,
   getHotLists,
@@ -49,7 +50,7 @@ import {
   putKvsAndQueue,
   WARNING_KV,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, isNoParking, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, findPermits, flagApplies, flagCheck, isDisabilityOnlyRestriction, isNoParking, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, zoneTag, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { dismissalEndsAlert, applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, zoneTagText, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { visitorPermitError, visitorTag } from '../../lib/visitorTag';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
@@ -2600,7 +2601,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     decide(async (r, l, at) => {
       if (r.decision.kind !== 'timed_flag_check') return r;
       const flag = confirmFlag(r.decision.flag, at);
-      await putFlag(flag);
+      await putConfirmedFlag(flag);
       // Emergency: recorded, no timer. Disability: timed against twice the allowance.
       return continueTiming(r, l, at, r.decision.confirmed, { flagCheck: { kind: flag.kind, result: 'confirmed' } });
     });
@@ -2610,7 +2611,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     decide(async (r, l, at) => {
       if (r.decision.kind !== 'timed_flag_check') return r;
       const { flag, then } = r.decision;
-      await deleteFlag(flag.key, 'not_confirmed');
+      if (!await deleteFlag(flag.key, 'not_confirmed', flag)) {
+        // Another tag took its place while this one was shown: that one is still to be checked.
+        const now = (await getFlags()).find((f) => f.key === flag.key && flagApplies(f, l, at));
+        if (now) { app.toast('Tag changed · check again.', 'warn'); return { ...r, decision: flagCheck(now, then, l, at) }; }
+      }
       return continueTiming(r, l, at, holdFirst(then), { flagCheck: { kind: flag.kind, result: 'removed' } });
     });
 
@@ -4190,17 +4195,21 @@ export function scanView(params: Record<string, string>, app: App): View {
       void logDiag('permit_zone_dismissed', { plate: saved.plate, reason, scanId: saved.id, listId: saved.listId });
       // The patrol camera does not alert for it again today.
       sessionPermitDisplayed.add(saved.listId, saved.plate, saved.meta.capturedAt);
-      if (reason === 'emergency_vehicle') await putFlag(confirmFlag(tag!, saved.meta.capturedAt));
+      if (reason === 'emergency_vehicle') await putConfirmedFlag(confirmFlag(tag!, saved.meta.capturedAt));
       const visitor = reason === 'visitor_permit' ? await tagVisitor(saved, list) : undefined;
       return { ...r, saved, dismissedReason: reason, ...(visitor ? { visitor } : {}) };
     });
 
   /** The tag's permit or vehicle was not there: the tag goes, the 728 stands. */
   const removeZoneTag = () =>
-    saveDecision(async (r) => {
-      if (r.decision.kind !== 'permit_unconfirmed' || !r.decision.tag || r.dismissedReason) return r;
+    saveDecision(async (r, at) => {
+      if (!list || (list.type !== 'timed' && list.type !== 'permit_zone') || r.decision.kind !== 'permit_unconfirmed' || !r.decision.tag || r.dismissedReason) return r;
       const { tag } = r.decision;
-      await deleteFlag(tag.key, 'not_confirmed');
+      if (!await deleteFlag(tag.key, 'not_confirmed', tag)) {
+        const now = zoneTag(await getFlags(), tag.key, list.type === 'timed' ? kerbPermitZone(list) : list, at);
+        if (now) app.toast('Tag changed · check again.', 'warn');
+        return { ...r, decision: { kind: 'permit_unconfirmed', ...(now ? { tag: now } : {}) } };
+      }
       void logDiag('zone_tag_removed', { plate: r.plate, kind: tag.kind, scanId: r.saved?.id ?? null });
       return { ...r, decision: { kind: 'permit_unconfirmed' } };
     });

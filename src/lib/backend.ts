@@ -572,7 +572,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
   if (!change) return false;
   const { flag: f, removal } = change;
   if (removal) {
-    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at, ...(removal.tagCreatedAt !== undefined ? { tagCreatedAt: removal.tagCreatedAt } : {}) } });
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {

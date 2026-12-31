@@ -85,8 +85,9 @@ export function listsView(_p: Record<string, string>, app: App): View {
   let only = named?.length ? new Set(named) : null;
   const showAll = () => {
     only = null;
-    // The address no longer names the notification, so tapping it again filters again.
-    history.replaceState(history.state, '', '#/lists');
+    // The address no longer names the notification, so tapping it again filters again. It stays unlike
+    // the Lists page behind it: stepping back between equal addresses tells the app nothing.
+    history.replaceState(history.state, '', `#/lists?all=${Date.now().toString(36)}`);
     app.update();
     window.scrollTo(0, 0);
   };

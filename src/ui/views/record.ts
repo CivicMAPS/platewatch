@@ -14,7 +14,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, recordedTagCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
@@ -672,7 +672,7 @@ export function recordView(params: Record<string, string>, app: App): View {
    * 621 on its timing, 728 on the permit-zone scan itself.
    */
   type Current = { sighting: ScanRecord; offer: RecordedPaymentOffer; evidence: boolean } & (
-    | { kind: 'timing'; timing: Observation; first?: ScanRecord; permits: ReturnType<typeof recordedPermitCheck> }
+    | { kind: 'timing'; timing: Observation; first?: ScanRecord; permits: ReturnType<typeof recordedPermitCheck>; tag: Pick<ReturnType<typeof recordedTagCheck>, 'stop' | 'ask'> }
     | { kind: 'permit'; tag: PlateFlag | undefined; zone: PermitZoneList; held: ReturnType<typeof findPermits> });
   const currentSighting = async (): Promise<Current | undefined> => {
     const sighting = await getScan(id);
@@ -687,21 +687,23 @@ export function recordView(params: Record<string, string>, app: App): View {
         held: findPermits(sighting.plate, zone, [...allow, ...fieldPermitList(flags)], sighting.meta.capturedAt),
       };
     }
-    const [timing, sightings, kerb, allow, flags] = await Promise.all([
+    const [stored, sightings, kerb, allow, flags] = await Promise.all([
       getObservation(sighting.observationId), getScansForObservation(sighting.observationId), getList(sighting.listId), getAllowLists(), getFlags(),
     ]);
-    if (!timing || !canActOnSighting(sighting, timing, now)) return;
-    const offer = recordedOffer(sighting, timing, sightings);
-    if (!offer) return;
+    if (!stored || !canActOnSighting(sighting, stored, now)) return;
+    const recorded = recordedOffer(sighting, stored, sightings);
+    if (!recorded) return;
+    const first = sightings.find((row) => row.id === stored.firstScanId);
+    const { timing, offer, ...tag } = kerb?.type !== 'timed' ? { timing: stored, offer: recorded }
+      : recordedTagCheck({ scan: sighting, timing: stored, list: kerb, flags, offer: recorded, sightings, ...(first ? { first } : {}) });
     // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
     if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
-    const first = sightings.find((row) => row.id === timing.firstScanId);
     const permits = kerb?.type !== 'timed' ? { ask: [] } : recordedPermitCheck({
       scan: sighting, timing, list: kerb, allowLists: [...allow, ...fieldPermitList(flags)], offence: offer.code, ...(first ? { first } : {}),
       // Without the street directory an address with no point of its own is the officer's to check.
       atAddress: (h) => resolvePermitAddress({ address: h.entry.address, council: h.entry.council?.code, list: kerb, directory: null, fix: sighting.meta.location, ageMs: sighting.meta.locationAgeMs }).status === 'at_address',
     });
-    return { kind: 'timing', sighting, timing, permits, offer, evidence: hasRecordedPaymentEvidence(sighting, offer, first), ...(first ? { first } : {}) };
+    return { kind: 'timing', sighting, timing, permits, tag, offer, evidence: hasRecordedPaymentEvidence(sighting, offer, first), ...(first ? { first } : {}) };
   };
 
   /** Hot-list entries, as they read then, answered on this page: should the log not have been written. */
@@ -728,6 +730,9 @@ export function recordView(params: Record<string, string>, app: App): View {
   const permitKey = (h: ReturnType<typeof findPermits>[number]) => JSON.stringify([h.list.id, h.entry]);
   /** Permits the officer has said do not exempt this sighting. */
   const permitsDeclined = new Set<string>();
+  /** Tags the officer has checked the vehicle for, as they read then. */
+  const tagsAnswered = new Set<string>();
+  const tagKey = (f: PlateFlag) => JSON.stringify([f.kind, f.createdAt, f.confirmedDay]);
 
   const openHandoff = async () => {
     if (issuing || handoff || positionAsk || !canIssueInfringement()) return;
@@ -736,6 +741,18 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (disposed || await hotWarning(current.sighting) || disposed) return;
     let checkedAt = 0;
     if (current.kind === 'timing') {
+      const { stop, ask } = current.tag;
+      if (stop) { app.toast(`${FLAG_LABEL[stop.kind]} · confirmed that day. Check the vehicle.`, 'warn'); return; }
+      if (ask && !tagsAnswered.has(tagKey(ask.flag))) {
+        const emergency = ask.flag.kind === 'emergency';
+        if (!await app.confirm({
+          title: `Tagged: ${FLAG_LABEL[ask.flag.kind]}`,
+          body: ask.stands ? 'The offence stands even with the permit displayed.' : emergency ? 'Check whether it is one.' : 'Check the vehicle for a displayed permit.',
+          confirmLabel: ask.stands ? 'Continue' : emergency ? 'Not an emergency vehicle' : 'No permit displayed',
+        })) return;
+        tagsAnswered.add(tagKey(ask.flag));
+        if (disposed) return;
+      }
       if (current.permits.exempt) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
       // Each one is put to the officer: turning one down says nothing about the next.
       for (const h of current.permits.ask) {
@@ -752,6 +769,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       // Away from the alert, the officer says the vehicle was looked at: the time goes on the hand-off.
       if (!await app.confirm({ title: 'No permit displayed?', body: current.tag ? zoneTagText(current.tag) : 'Check the windscreen for a resident or visitor permit first.', confirmLabel: 'No permit displayed' })) return;
       checkedAt = Date.now();
+      if (current.tag) tagsAnswered.add(tagKey(current.tag));
       if (disposed) return;
     }
     // As on the scan screen: an overstay goes on only after "Same position?" → Yes.
@@ -821,7 +839,11 @@ export function recordView(params: Record<string, string>, app: App): View {
         return;
       }
       if (await hotWarning(current.sighting)) return;
+      // A tag that arrived while the form was open has not been checked at the vehicle.
+      const unchecked = current.kind === 'permit' ? current.tag : current.tag.ask?.flag;
+      if (unchecked && !tagsAnswered.has(tagKey(unchecked))) { app.toast('Vehicle now tagged · review card.', 'warn'); return; }
       if (current.kind === 'timing') {
+        if (current.tag.stop) throw new Error(`${FLAG_LABEL[current.tag.stop.kind]} · confirmed that day. Check the vehicle again.`);
         if (current.permits.exempt) throw new Error('A valid permit is now held for this plate. Check the vehicle again.');
         if (current.permits.ask.some((h) => !permitsDeclined.has(permitKey(h)))) { app.toast('Sighting changed · review card.', 'warn'); return; }
       }

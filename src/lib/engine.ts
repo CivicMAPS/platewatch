@@ -390,11 +390,18 @@ function decideTimed(input: EngineInput, view: KerbView, expireIds: Set<string>)
   // Emergency: recorded without a timer. Disability / PX2: timed against twice the allowance in timed
   // spaces (disability-only spaces: the prescribed time; a PX2 permit gives no access to them); a
   // permit pop-up still follows if the plate holds one.
-  const disabled = applyDisability(rest, list, at);
+  const check = flagCheck(flag, afterFlag, list, at);
+  return flag.confirmedDay === localDateString(at) ? check.confirmed : check;
+}
+
+/** The vehicle check a tag asks for; `then` is the decision without the tag. */
+export function flagCheck(flag: PlateFlag, then: Decision, list: TimedList, at: number): Extract<Decision, { kind: 'timed_flag_check' }> {
+  const permit = then.kind === 'timed_permit' ? then : null;
+  const disabled = applyDisability(permit ? permit.then : then, list, at);
   const confirmed: Decision =
     // Emergency vehicle or displayed resident permit confirmed: recorded, no timer.
-    !doublesAllowance(flag.kind) ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
-  return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
+    !doublesAllowance(flag.kind) ? { kind: 'timed_flag_exempt', flag } : permit ? { ...permit, then: disabled } : disabled;
+  return { kind: 'timed_flag_check', flag, then, confirmed };
 }
 
 /**

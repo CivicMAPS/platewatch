@@ -690,6 +690,7 @@ export function createApp(db: Db, cfg: Config) {
         const seen = str(b.confirmedDay, 10) || new Date(createdAt).toISOString().slice(0, 10);
         if (other && !(other.tag_permit?.expires && other.tag_permit.expires < seen)) { kept = tagOut(other); return false; }
       }
+      // Past the receipts above, a tag newer than the row was never removed: it brings the plate back.
       const row = (await q.query<{ removed: boolean }>(
       `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where, tag_permit, tag_source)
        values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11)
@@ -707,10 +708,10 @@ export function createApp(db: Db, cfg: Config) {
          source_scan_id = case when excluded.created_at > plate_tags.created_at then excluded.source_scan_id else plate_tags.source_scan_id end,
          officer_number = case when excluded.created_at > plate_tags.created_at then excluded.officer_number else plate_tags.officer_number end,
          device_key_id = case when excluded.created_at > plate_tags.created_at then excluded.device_key_id else plate_tags.device_key_id end,
-         removed_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_at end,
-         removed_by = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_by end,
-         removal_reason = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_reason end,
-         removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
+         removed_at = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removed_at end,
+         removed_by = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removed_by end,
+         removal_reason = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removal_reason end,
+         removal_note = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
       [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' || kind === 'visitor' ? tagWhere(b.where) : null,
@@ -723,20 +724,24 @@ export function createApp(db: Db, cfg: Config) {
     return { key, removed, permits: true, fieldPermits: true, ...(kind === 'visitor' ? { visitors: true } : {}), ...(kept ? { kept } : {}) };
   });
 
-  /** A tag removed on a handset (not confirmed at a vehicle check). */
+  /**
+   * A tag removed on a handset (not confirmed at a vehicle check). `tagCreatedAt` is the tag it removed:
+   * one made after that stays, however late the removal arrives. Older handsets send only the time.
+   */
   r.on('POST', '/api/tags/:key/remove', async (c) => {
     await needDevice(c);
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
     if (!key) throw new HttpError(400, 'tag', 'Plate required.');
-    const b = await c.body<{ reason?: string; at?: number }>();
+    const b = await c.body<{ reason?: string; at?: number; tagCreatedAt?: number }>();
     const reason = str(b.reason, 32);
     if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
     const at = num(b.at) ?? cfg.now?.() ?? Date.now();
+    const upTo = Math.min(at, num(b.tagCreatedAt) ?? at);
     await changeTags(async (q) => {
       await q.query(
         `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
-         where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
-        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
+         where key = $1 and removed_at is null and created_at <= to_timestamp($5 / 1000.0)`,
+        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason, upTo],
       );
       await q.query(
         `insert into plate_tag_removal_receipts (key, removed_at)
@@ -744,7 +749,7 @@ export function createApp(db: Db, cfg: Config) {
          where not exists (
            select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0)
          )`,
-        [key, at],
+        [key, upTo],
       );
     });
     return { key, removed: true };

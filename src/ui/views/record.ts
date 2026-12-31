@@ -7,14 +7,14 @@ import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getFlags, getList, getObservation, getScan, getScansForObservation, getScansSince, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
+import { deleteScan, getFlags, getList, getObservation, getScan, getHotEventsForEntry, getLaterSightings, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, permitZoneOffer, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, type RecordedPaymentOffer } from '../../lib/recordSummary';
+import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
@@ -54,7 +54,9 @@ import { addEvidencePhoto } from '../../lib/evidencePhotos';
 import { localDateString } from '../../lib/time';
 import { logDiag } from '../../lib/diagnostics';
 import type { GeoFix, VehicleDetails } from '../../lib/types';
-import { openHotAlert } from '../../lib/safety';
+import { hotWarningAnswered } from '../../lib/hotlist';
+import { resolvePermitAddress } from '../../lib/melbourneAddresses';
+import { currentOfficer, openHotAlert } from '../../lib/safety';
 import { findHotHits } from '../../lib/engine';
 
 const CHOICE_TEXT: Record<LookalikeLink['choice'], string> = {
@@ -409,7 +411,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       s.observationId ? getObservation(s.observationId) : undefined,
       s.observationId ? getScansForObservation(s.observationId) : [],
       getOutbox(),
-      s.outcome === 'permit_unconfirmed' ? getScansSince(s.createdAt) : [],
+      s.outcome === 'permit_unconfirmed' ? getLaterSightings(s) : [],
     ]);
     if (disposed || version !== loadVersion) return;
     // A corrected plate can join another car's timing: a make or state being typed was not for that one (review of #201).
@@ -482,7 +484,7 @@ export function recordView(params: Record<string, string>, app: App): View {
   const hasPermitEvidence = (s: ScanRecord): boolean => s.image.size > 0 && s.captureMethod !== 'typed';
   /** A 728 can still be issued from this record: the zone's list is here and the scan is still current. */
   const permitSightingOpen = (s: ScanRecord): boolean => !s.observationId
-    && (list?.type === 'permit_zone' || list?.type === 'timed') && canActOnPermitSighting(s, since, list, Date.now());
+    && (list?.type === 'permit_zone' || list?.type === 'timed') && canActOnPermitSighting(s, since, Date.now());
 
   /** A permit can be added here: a permit-zone check whose 728 flag is still open. */
   const canAddPermit = (s: ScanRecord): boolean => !!scanPermitZone(s, list) && !permitZoneFlagClosed(s);
@@ -668,23 +670,23 @@ export function recordView(params: Record<string, string>, app: App): View {
    * 621 on its timing, 728 on the permit-zone scan itself.
    */
   type Current = { sighting: ScanRecord; offer: RecordedPaymentOffer; evidence: boolean } & (
-    | { kind: 'timing'; timing: Observation; first?: ScanRecord }
+    | { kind: 'timing'; timing: Observation; first?: ScanRecord; permits: ReturnType<typeof recordedPermitCheck> }
     | { kind: 'permit'; zone: PermitZoneList; held: ReturnType<typeof findPermits> });
   const currentSighting = async (): Promise<Current | undefined> => {
     const sighting = await getScan(id);
     if (!sighting) return;
     const now = Date.now();
     if (!sighting.observationId) {
-      const [kerb, later, allow, flags] = await Promise.all([getList(sighting.listId), getScansSince(sighting.createdAt), getAllowLists(), getFlags()]);
+      const [kerb, later, allow, flags] = await Promise.all([getList(sighting.listId), getLaterSightings(sighting), getAllowLists(), getFlags()]);
       const zone = scanPermitZone(sighting, kerb);
-      if (!zone || !canActOnPermitSighting(sighting, later, kerb, now)) return;
+      if (!zone || !canActOnPermitSighting(sighting, later, now)) return;
       return {
         kind: 'permit', sighting, zone, offer: permitZoneOffer(sighting.meta.capturedAt), evidence: hasPermitEvidence(sighting),
         held: findPermits(sighting.plate, zone, [...allow, ...fieldPermitList(flags)], sighting.meta.capturedAt),
       };
     }
-    const [timing, sightings] = await Promise.all([
-      getObservation(sighting.observationId), getScansForObservation(sighting.observationId),
+    const [timing, sightings, kerb, allow, flags] = await Promise.all([
+      getObservation(sighting.observationId), getScansForObservation(sighting.observationId), getList(sighting.listId), getAllowLists(), getFlags(),
     ]);
     if (!timing || !canActOnSighting(sighting, timing, now)) return;
     const offer = recordedOffer(sighting, timing, sightings);
@@ -692,15 +694,56 @@ export function recordView(params: Record<string, string>, app: App): View {
     // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
     if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
     const first = sightings.find((row) => row.id === timing.firstScanId);
-    return { kind: 'timing', sighting, timing, offer, evidence: hasRecordedPaymentEvidence(sighting, offer, first), ...(first ? { first } : {}) };
+    const permits = kerb?.type !== 'timed' ? { ask: [] } : recordedPermitCheck({
+      scan: sighting, timing, list: kerb, allowLists: [...allow, ...fieldPermitList(flags)], offence: offer.code, ...(first ? { first } : {}),
+      // Without the street directory an address with no point of its own is the officer's to check.
+      atAddress: (h) => resolvePermitAddress({ address: h.entry.address, council: h.entry.council?.code, list: kerb, directory: null, fix: sighting.meta.location, ageMs: sighting.meta.locationAgeMs }).status === 'at_address',
+    });
+    return { kind: 'timing', sighting, timing, permits, offer, evidence: hasRecordedPaymentEvidence(sighting, offer, first), ...(first ? { first } : {}) };
   };
+
+  /** Hot-list entries, as they read then, answered on this page: should the log not have been written. */
+  const hotAnswered = new Set<string>();
+  /**
+   * An exact hot-list entry this officer has not answered since the sighting (it can arrive after the
+   * scan): the blocking safety pop-up opens and the issue stops there. Going on is a new tap, as SAFE
+   * & CLEAR means the officer has left the vehicle.
+   */
+  const hotWarning = async (sighting: ScanRecord): Promise<boolean> => {
+    const { capturedAt, location: fix } = sighting.meta;
+    const hits = findHotHits(sighting.plate, await getHotLists()).filter((hit) => hit.strength === 'exact' && !hotAnswered.has(JSON.stringify(hit.entry)));
+    const log = await Promise.all(hits.map((hit) => getHotEventsForEntry(hit.entry.id).catch(() => [])));
+    const fresh = hits.filter((hit, i) => !hotWarningAnswered(hit.entry, log[i]!, capturedAt, currentOfficer()));
+    if (!fresh.length) return false;
+    void openHotAlert({
+      hits: fresh.map((hit) => ({ list: hit.list, entry: hit.entry, scanId: sighting.id })), at: capturedAt,
+      location: fix ? { lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy } : null,
+      where: { listId: sighting.listId, listName: list?.name ?? '' },
+    }).then(() => { for (const hit of fresh) hotAnswered.add(JSON.stringify(hit.entry)); });
+    return true;
+  };
+
+  const permitKey = (h: ReturnType<typeof findPermits>[number]) => JSON.stringify([h.list.id, h.entry]);
+  /** Permits the officer has said do not exempt this sighting. */
+  const permitsDeclined = new Set<string>();
 
   const openHandoff = async () => {
     if (issuing || handoff || positionAsk || !canIssueInfringement()) return;
     const current = await currentSighting();
     if (!current?.evidence) { await load(); return; }
-    if (disposed) return;
+    if (disposed || await hotWarning(current.sighting) || disposed) return;
     let checkedAt = 0;
+    if (current.kind === 'timing') {
+      if (current.permits.exempt) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
+      const ask = current.permits.ask.filter((h) => !permitsDeclined.has(permitKey(h)));
+      if (ask.length) {
+        const h = ask[0]!;
+        const what = [h.basis, h.entry.permitNo].filter(Boolean).join(' ') || 'Permit';
+        if (!await app.confirm({ title: 'Permit on record', body: `${what} · ${h.list.name}. Check whether it covers this vehicle here.`, confirmLabel: 'Not exempt here' })) return;
+        for (const x of ask) permitsDeclined.add(permitKey(x));
+        if (disposed) return;
+      }
+    }
     if (current.kind === 'permit') {
       // A permit put on the lists or added since the scan settles it.
       if (applyingPermit(current.held)) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
@@ -774,6 +817,11 @@ export function recordView(params: Record<string, string>, app: App): View {
         void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
         app.toast('Sighting changed · review card.', 'warn');
         return;
+      }
+      if (await hotWarning(current.sighting)) return;
+      if (current.kind === 'timing') {
+        if (current.permits.exempt) throw new Error('A valid permit is now held for this plate. Check the vehicle again.');
+        if (current.permits.ask.some((h) => !permitsDeclined.has(permitKey(h)))) { app.toast('Sighting changed · review card.', 'warn'); return; }
       }
       const currentList = await getList(current.sighting.listId);
       if (disposed) return;

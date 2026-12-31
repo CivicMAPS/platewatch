@@ -47,7 +47,10 @@ export class NavStack {
 
   canBack(): boolean { return this.at > 0; }
 
+  /** Never off a scanner either: a plate being checked there has not been saved (Codex on #207). */
   canForward(): boolean {
+    const here = this.entries.get(this.at);
+    if (here && noForward(here.path)) return false;
     const next = this.at < this.top ? this.entries.get(this.at + 1) : undefined;
     return !!next && !noForward(next.path);
   }

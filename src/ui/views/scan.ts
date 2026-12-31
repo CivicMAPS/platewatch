@@ -58,7 +58,7 @@ import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
 import { comparePlates, isValidPlate, listedReading, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix, withOqReadings } from '../../lib/plate';
-import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
+import { permitCheckEnd, permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { kerbView, sectionPlaceName, type ScanPosition, type SectionAsk } from '../../lib/kerbSection';
 import { segmentPoints } from '../../lib/segmentPosition';
 import { controlColour, controlLine } from '../../lib/displayText';
@@ -298,7 +298,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const zone = !restriction && !view.ask && permitZoneInForce(view.list, at) ? kerbPermitZone(selected) : null;
     return {
       ...(zone ? { permitZone: { councilCode: zone.councilCode, rpa: zone.rpa, segment: structuredClone(selected.segment),
-        ...(zone.acceptedAreas?.length ? { acceptedAreas: [...zone.acceptedAreas] } : {}) } } : {}),
+        ...(zone.acceptedAreas?.length ? { acceptedAreas: [...zone.acceptedAreas] } : {}),
+        endsAt: permitCheckEnd(view.list, at) } } : {}),
       timingLocation: timingLocation(selected),
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,

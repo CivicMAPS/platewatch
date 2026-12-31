@@ -1,5 +1,5 @@
 import type { KerbSection, RedSign, SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
-import { atMinutes, localMidnight, parseHhmm } from './time';
+import { atMinutes, localMidnight, parseHhmm, timingWindowEnd } from './time';
 import { NO_PARKING_ISSUE_MINUTES, NO_PARKING_MINUTES } from './offence';
 
 export interface RestrictionInstance {
@@ -206,6 +206,11 @@ export function periodsEnd(periods: readonly Pick<UntimedControl, 'days' | 'allD
 export function permitZoneEnd(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): number | null {
   const end = periodsEnd([...(list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), ...list.restrictions.filter((r) => isPermitZoneCode(r.code))], at);
   return end === null ? null : Math.min(end, nextRestrictionStart(list, at)?.start ?? end);
+}
+
+/** The end kept on a timed kerb's permit check when it is captured (`meta.permitZone.endsAt`): as above, or midnight if sooner. */
+export function permitCheckEnd(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): number {
+  return timingWindowEnd(at, permitZoneEnd(list, at) ?? at);
 }
 
 /**

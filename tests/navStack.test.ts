@@ -56,6 +56,18 @@ describe('NavStack: the app’s own view of the page history (owner 31/12/2026, 
     expect(isFormPage('/new')).toBe(false);
   });
 
+  it('never goes forward off a scanner, where an unsaved plate would be lost (Codex on #207)', () => {
+    b.push('/scan/a');
+    b.push('/record/1');
+    b.go(-1);
+    expect(b.stack.canForward()).toBe(false);
+    b.go(-1);
+    b.push('/history');
+    b.push('/record/1');
+    b.go(-1);
+    expect(b.stack.canForward()).toBe(true);
+  });
+
   it('a page that closes itself steps back to the same page behind it instead of leaving a copy', () => {
     b.push('/lists');
     b.push('/list/a?from=map');

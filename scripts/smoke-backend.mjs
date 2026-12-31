@@ -682,6 +682,9 @@ async function main() {
   const shown = await field2.evaluate(() => document.body.innerText);
   if (shown.includes(renamedAgain) || !shown.includes(renamed)) throw new Error('A remote change replaced the list of a capture being confirmed');
   await field2.click('[aria-label=Back]');
+  // The arrow asks before it drops an unsaved capture (owner 31/12/2026).
+  await field2.waitForSelector('[data-testid=confirm-ok]', { visible: true, timeout: 10000 });
+  await field2.click('[data-testid=confirm-ok]');
   await onCamera(2);
   log('a list changed in the console reaches the scanner that is open on it, without leaving the camera; a capture being confirmed keeps its list');
   await field2.goto(`${ORIGIN}/#/`);

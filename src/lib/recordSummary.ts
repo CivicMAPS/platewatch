@@ -1,10 +1,11 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
-import type { Observation, PlateList, ScanRecord } from './types';
+import type { AllowList, Observation, ScanRecord, TimedList } from './types';
 import { dismissalEndsAlert } from './dismissal';
+import { findPermits, isStatutoryRestriction, type PermitHit } from './engine';
 import { openPermitSighting } from './infringement';
 import { allowanceEnd, offenceFor, type OffenceOffer } from './offence';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, timingPaymentFromScans, type PaymentEvidence } from './paymentLookup';
-import { periodsEnd, permitZoneEnd } from './restriction';
+import { periodsEnd } from './restriction';
 import { timingWindowEnd } from './time';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
@@ -80,16 +81,43 @@ export function canActOnSighting(scan: ScanRecord, timing: Observation, now: num
     && (!scan.infringement || scan.infringement.status === 'cancelled');
 }
 
-/** 728: the end of the permit hours the scan was taken in, or midnight. The kerb's signs give a timed kerb's hours. */
-export function permitSightingEndsAt(scan: Pick<ScanRecord, 'listId' | 'meta'>, list?: PlateList | null): number {
+/**
+ * 728: the end of the permit check the scan was taken in, from the capture alone: signs changed since
+ * never extend it (Codex review on #207). A timed kerb's scan from before that end was kept has no
+ * known hours, so it is already over.
+ */
+export function permitSightingEndsAt(scan: Pick<ScanRecord, 'meta'>): number {
   const at = scan.meta.capturedAt;
-  const schedule = scan.meta.permitZone?.schedule;
-  const end = schedule?.length ? periodsEnd(schedule, at) : list?.type === 'timed' && list.id === scan.listId ? permitZoneEnd(list, at) : null;
-  return timingWindowEnd(at, end ?? Infinity);
+  const zone = scan.meta.permitZone;
+  if (zone?.endsAt !== undefined) return timingWindowEnd(at, zone.endsAt);
+  if (scan.meta.timingLocation) return at;
+  return timingWindowEnd(at, zone?.schedule?.length ? periodsEnd(zone.schedule, at) ?? at : Infinity);
+}
+
+/**
+ * Permits held for the plate now, against the kerb and time of a recorded 701 or 702 (Codex review on
+ * #207: a permit can reach the handset after the scan). As on the scan screen: `exempt` applies here
+ * outright and stops the issue; `ask` is for the officer to settle at the vehicle (a resident permit
+ * not matched to its address, days of grace, unverified dates or area, or a foreshore payment right,
+ * which only answers a 702). Red signs and other statutory restrictions take no permit.
+ */
+export function recordedPermitCheck(args: {
+  scan: ScanRecord; timing: Observation; first?: ScanRecord; list: TimedList; allowLists: readonly AllowList[];
+  offence: string; atAddress?: (hit: PermitHit) => boolean;
+}): { exempt?: PermitHit; ask: PermitHit[] } {
+  const { scan, timing, list } = args;
+  const restriction = scan.meta.restriction ?? args.first?.meta.restriction ?? list.restrictions.find((r) => r.id === timing.restrictionId);
+  const description = restriction?.description ?? '';
+  if (timing.redSign || isStatutoryRestriction(timing.restrictionCode) || isStatutoryRestriction(description)) return { ask: [] };
+  const hits = findPermits(scan.plate, { ...list, segment: scan.meta.segment ?? list.segment }, args.allowLists, scan.meta.capturedAt, { code: timing.restrictionCode, description })
+    .filter((h) => h.validity !== 'expired' && !h.notYetValid);
+  const outright = hits.find((h) => h.validity === 'valid' && !h.inGrace && h.scope === 'applies' && (h.basis !== 'RP' || !!args.atAddress?.(h)));
+  if (outright) return { exempt: outright, ask: [] };
+  return { ask: hits.filter((h) => h.scope === 'applies' || h.scope === 'unknown' || (h.scope === 'payment_only' && args.offence === '702')) };
 }
 
 /** 728: there is no timing, so a later scan of the plate anywhere replaces this one. */
-export function canActOnPermitSighting(scan: ScanRecord, sightings: readonly ScanRecord[], list: PlateList | null | undefined, now: number): boolean {
-  return !!scan.meta.permitZone && openPermitSighting(scan) && now < permitSightingEndsAt(scan, list)
+export function canActOnPermitSighting(scan: ScanRecord, sightings: readonly ScanRecord[], now: number): boolean {
+  return !!scan.meta.permitZone && openPermitSighting(scan) && now < permitSightingEndsAt(scan)
     && !sightings.some((s) => s.id !== scan.id && s.key === scan.key && s.meta.capturedAt > scan.meta.capturedAt);
 }

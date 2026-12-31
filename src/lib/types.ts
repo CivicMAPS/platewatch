@@ -452,6 +452,12 @@ export interface CaptureMeta {
     councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[];
     /** The other areas the zone accepted at the scan (WS7); a permit added later is checked against these. */
     acceptedAreas?: string[];
+    /**
+     * Epoch ms: when the permit check this scan was taken in ends (its hours, the next time limit or
+     * midnight, whichever is first), fixed at capture so a later sign change cannot extend it.
+     * Absent on a permit zone list's scans (`schedule` says) and on older ones.
+     */
+    endsAt?: number;
   };
   /**
    * The officer signed in when the photo was taken (review R06): who captured it, whoever later sends

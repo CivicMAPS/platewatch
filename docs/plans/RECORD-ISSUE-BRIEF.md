@@ -9,6 +9,8 @@ Reported by the owner on 29/12/2026, with handset screenshots of a real overstay
 - The hidden buttons and the other missing colours are fixed. `tests/themeColours.test.ts` fails if a class names a colour the theme lacks.
 - The smoke test leaves the alert, reloads the app, opens the record from Alerts today and issues the 701 with no third scan.
 - **Owner 31/12/2026, also built:** the same for No Parking (621) and permit zones (728), and the action card sits at the top of the record, so the button is in view without scrolling. A 728 asks "No permit displayed?" again at the time of issue. An official warning for 621 is still only on the scan screen.
+- **Checked again before the issue opens, and again before the infringement starts** (Codex review, 31/12/2026), because lists can change after the scan. A new exact hot-list entry shows its safety warning first and stops there. A permit that applies outright stops a 701, 702 or 728; one the officer must judge is asked about. Red signs take no permit.
+- **A 728 ends when it did at the scan,** even if the signs have changed since. Scans on timed kerbs from before this change cannot be issued as a 728 from the record.
 - **Not built, for the owner to decide:** a "waiting for a decision" mark in Alerts today.
 
 ## What the owner reported

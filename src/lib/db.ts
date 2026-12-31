@@ -755,6 +755,14 @@ export async function getScansSince(ms: number): Promise<ScanRecord[]> {
   return (await db()).getAllFromIndex('scans', 'by-created', IDBKeyRange.lowerBound(ms));
 }
 
+/**
+ * Sightings of a plate captured after `scan`, whatever order they were saved in: a queued capture can
+ * be saved long after its photo. A scan is never saved before its photo, so the save-time index still bounds it.
+ */
+export async function getLaterSightings(scan: Pick<ScanRecord, 'id' | 'key' | 'meta'>): Promise<ScanRecord[]> {
+  return (await getScansSince(scan.meta.capturedAt)).filter((s) => s.id !== scan.id && s.key === scan.key && s.meta.capturedAt > scan.meta.capturedAt);
+}
+
 export async function getAllObservations(): Promise<Observation[]> {
   const tx = (await db()).transaction(['observations', 'scans'], 'readonly');
   const observations = (await tx.objectStore('observations').getAll()).map(toMidnight);

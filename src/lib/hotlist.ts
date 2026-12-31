@@ -94,6 +94,19 @@ export function responseEvent(args: {
   };
 }
 
+/**
+ * Whether this officer has already answered this entry's warning, as it reads now, since `since` (the
+ * sighting's capture). An entry whose warning has changed is a new warning.
+ */
+export function hotWarningAnswered(entry: HotEntry, events: readonly HotListEvent[], since: number, officer: string): boolean {
+  const says = (e: { riskLevel: string; risks: readonly string[]; alertMessage?: string }) => JSON.stringify([e.riskLevel, [...e.risks].sort(), e.alertMessage ?? '']);
+  return events.some((e) => {
+    if (e.kind !== 'acknowledged' || !e.response || e.hotListEntryId !== entry.id || e.at < since || e.officerNumber !== (officer || 'unknown')) return false;
+    const shown = events.find((x) => x.kind === 'hit' && x.hit?.id === e.hitId)?.hit?.entry;
+    return !!shown && says(shown) === says(entry);
+  });
+}
+
 /** One row of a hot-list entry log (29d), newest first. */
 export type HotLogRow =
   | { kind: 'sighting'; at: number; scanId: string; plate: string }

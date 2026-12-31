@@ -2080,11 +2080,44 @@ async function main() {
   await inView('[data-testid=record-issue-701]');
   await shot('record-issue-701');
   await checkContrast('[data-testid=record-sighting-card]', 'record-overstay-card');
+  // Lists can change after the scan (Codex on #207): a street permit that has arrived stops the issue,
+  // and a new hot-list entry shows its warning before anything else is asked.
+  const arrive = (type, entry) => page.evaluate(({ id, type, entry }) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['lists', 'scans'], 'readwrite');
+      const lists = tx.objectStore('lists');
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const streets = [ev.target.result.meta.segment.street];
+        if (entry) lists.put({ id: `arrived-${type}`, type, name: `Arrived ${type}`, notes: '', createdAt: Date.now(), updatedAt: Date.now(),
+          entries: [{ id: `arrived-${type}-1`, plate: 'ELS001', key: 'ELS001', addedAt: Date.now(), ...(type === 'allow' ? { streets } : {}), ...entry }] });
+        else lists.delete(`arrived-${type}`);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }), { id: second.id, type, entry });
+  await arrive('allow', { permitNo: '', permitTypes: ['RSP'], label: '', validFrom: '2026-01-01', validTo: '2099-12-31' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /valid permit is now held/.test(document.body.innerText), { timeout: 10000 });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on although a permit is now held');
+  await arrive('allow', null);
+  await arrive('hot', { risks: ['weapon_sighted'], riskLevel: 'extreme', registrationType: '', make: 'Toyota', bodyType: '', colour: '', notes: '', alertMessage: 'Do not approach' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 10000 });
+  if (!/Do not approach/.test(await page.$eval('[data-testid=hot-popup]', (el) => el.innerText))) throw new Error('record: hot-list warning not shown');
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: the 701 went on under a hot-list warning');
+  await shot('record-hot-warning');
+  if (await page.$('[data-testid=hot-officer]')) await type('[data-testid=hot-officer]', '4471');
+  await page.click('[data-testid=hot-safe-clear]');
+  await page.waitForSelector('[data-testid=hot-popup]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: the 701 went on by itself after the warning');
+  // Answered: the next tap goes on, the entry still listed.
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=position-check]', { visible: true });
   await page.click('[data-testid=position-moved]');
   await page.waitForSelector('[data-testid=position-check]', { hidden: true });
   if (await page.$('[data-testid=handoff-sheet]')) throw new Error('record: hand-off opened after "No — it has moved"');
+  await arrive('hot', null);
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=position-check]', { visible: true });
   await page.click('[data-testid=position-same]');

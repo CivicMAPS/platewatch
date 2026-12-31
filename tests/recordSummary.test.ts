@@ -248,8 +248,9 @@ describe('a tag that reaches the handset after a recorded overstay (review on #2
   const start = at(2026, 11, 30, 10);
   const list = timed({ segment: { street: 'Main Street', fromStreet: 'A St', toStreet: 'B St', side: 'north' } } as Partial<TimedList>);
   const timing = { status: 'active', startedAt: start, restrictionCode: '2P', limitMinutes: 120, graceMinutes: 0, windowEndsAt: start + 8 * 3_600_000 } as Observation;
+  const seenAt = (minutes: number) => ({ id: 's', plate: 'TAG207', key: 'TAG207', outcome: 'overstay', meta: { capturedAt: start + minutes * 60_000, segment: list.segment } }) as unknown as ScanRecord;
   const check = (kind: PlateFlag['kind'], minutes = 139, patch: Partial<Observation> = {}, tag: Partial<PlateFlag> = {}) => {
-    const scan = { id: 's', plate: 'TAG207', key: 'TAG207', outcome: 'overstay', meta: { capturedAt: start + minutes * 60_000, segment: list.segment } } as unknown as ScanRecord;
+    const scan = seenAt(minutes);
     const obs = { ...timing, ...patch } as Observation;
     const offer = recordedOffer(scan, obs, [scan])!;
     return recordedTagCheck({ scan, timing: obs, list, offer, sightings: [scan],
@@ -274,6 +275,19 @@ describe('a tag that reaches the handset after a recorded overstay (review on #2
     expect(check('disability', 241, {}, old)).toMatchObject({ ask: { stands: true, longer: true }, timing: { limitMinutes: 120 } });
     // A PX2 permit changes nothing in a disability-only space.
     expect(check('px2', 241, { restrictionCode: '2P DIS' }, old).ask).toMatchObject({ stands: true, longer: false });
+  });
+
+  it('keeps a permit seen displayed for this sighting whatever tag is stored since, and still checks that tag', () => {
+    const scan = seenAt(241); const offer = recordedOffer(scan, timing, [scan])!;
+    const tag = (kind: PlateFlag['kind'], patch: Partial<PlateFlag> = {}): PlateFlag => ({ key: 'TAG207', plate: 'TAG207', kind, createdAt: start, sourceScanId: 'x', confirmedDay: '2026-11-29', ...patch });
+    const now = (...flags: PlateFlag[]) => recordedTagCheck({ scan, timing, list, offer, sightings: [scan], flags, displayed: tag('px2', { confirmedDay: '2026-11-30' }) });
+    const longer = { limitMinutes: 240, concession: { kind: 'disability' } };
+    for (const flags of [[], [tag('permit', { where: { street: 'Other Road' } })], [tag('disability')]]) {
+      expect(now(...flags).timing).toMatchObject(longer);
+      expect(now(...flags).ask ?? now(...flags).stop).toBeUndefined();
+    }
+    expect(now(tag('emergency'))).toMatchObject({ timing: longer, ask: { flag: { kind: 'emergency' }, stands: false } });
+    expect(now(tag('emergency', { confirmedDay: '2026-11-30' }))).toMatchObject({ stop: { kind: 'emergency' } });
   });
 
   it('keeps the longer time on the timing once issued', () => {

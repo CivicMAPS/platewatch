@@ -2261,20 +2261,40 @@ async function main() {
   if (notDisplayed.limitMinutes !== 120 || notDisplayed.concession) throw new Error(`permit not displayed: ${JSON.stringify(notDisplayed)}`);
   await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
   await putTag({ ...px2Tag, confirmedDay: '2026-01-02' });
-  // The tag removed elsewhere while the question is up: the answer holds for this sighting, the tag stays gone.
-  await page.click('[data-testid=record-issue-701]');
-  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
-  await dropTag('ELS001');
-  await page.evaluate(() => { delete window.__cancelledHandoff; });
-  await page.click('[data-testid=confirm-other]');
-  await fillHandoff();
-  await page.click('[data-testid=handoff-start]');
-  await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
-  const seenThenRemoved = await page.evaluate(() => window.__cancelledHandoff.offence);
-  if (seenThenRemoved.limitMinutes !== 240) throw new Error(`permit displayed, tag removed since: ${JSON.stringify(seenThenRemoved)}`);
-  if (await tagOf('ELS001')) throw new Error('confirming a removed tag put it back');
-  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
-  await putTag({ ...px2Tag, confirmedDay: '2026-01-03' });
+  // The tag removed or replaced elsewhere, with the question up or just before Start: the answer holds for
+  // this sighting and the stored tag is left as it is. Each round starts on the record opened afresh.
+  const reopenRecord = async () => {
+    const hash = await page.evaluate(() => location.hash);
+    await page.evaluate(() => { location.hash = '#/lists'; });
+    await page.waitForSelector('[data-testid=record-issue-701]', { hidden: true });
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true, timeout: 20000 });
+  };
+  const elsewhereTag = { ...px2Tag, kind: 'permit', createdAt: px2Tag.createdAt + 1000, where: { street: 'Other Road' } };
+  for (const [what, atQuestion, atStart] of [
+    ['removed at the question', () => dropTag('ELS001'), null],
+    ['replaced at the question', () => putTag(elsewhereTag), null],
+    ['replaced before Start', null, () => putTag(elsewhereTag)],
+  ]) {
+    await putTag({ ...px2Tag, confirmedDay: '2026-01-03' });
+    await reopenRecord();
+    await page.click('[data-testid=record-issue-701]');
+    await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+    await atQuestion?.();
+    await page.evaluate(() => { delete window.__cancelledHandoff; });
+    await page.click('[data-testid=confirm-other]');
+    await fillHandoff();
+    await atStart?.();
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+    const held = await page.evaluate(() => window.__cancelledHandoff.offence);
+    if (held.limitMinutes !== 240) throw new Error(`permit displayed, tag ${what}: ${JSON.stringify(held)}`);
+    const left = await tagOf('ELS001');
+    if (what.startsWith('removed') ? left : left?.kind !== 'permit') throw new Error(`permit displayed, tag ${what}: stored ${JSON.stringify(left)}`);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  }
+  await putTag({ ...px2Tag, confirmedDay: '2026-01-04' });
+  await reopenRecord();
   await page.evaluate(() => { window.__issueNow = true; });
   await page.click('[data-testid=record-issue-701]');
   await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });

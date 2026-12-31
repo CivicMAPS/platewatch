@@ -113,12 +113,18 @@ function permitSign(scan: ScanRecord, timing: Observation, list: TimedList, firs
  * resident permit stops the issue, and a disability or PX2 permit doubles the allowance: `stop` when
  * the offence no longer stands, else `timing` and `offer` carry the longer time. Not yet confirmed
  * that day it is the officer's to `ask` at the vehicle; `stands` says the offence holds either way, and
- * `longer` that the permit would still move its time, so which it was has to be answered.
+ * `longer` that the permit would still move its time, so which it was has to be answered. A permit the
+ * officer saw `displayed` holds for the sighting whatever tag is stored since; that tag is still checked.
  */
 export function recordedTagCheck(args: {
   scan: ScanRecord; timing: Observation; first?: ScanRecord; list: TimedList; flags: readonly PlateFlag[];
-  offer: RecordedPaymentOffer; sightings: readonly ScanRecord[];
+  offer: RecordedPaymentOffer; sightings: readonly ScanRecord[]; displayed?: PlateFlag;
 }): { timing: Observation; offer: RecordedPaymentOffer; stop?: PlateFlag; ask?: { flag: PlateFlag; stands: boolean; longer: boolean } } {
+  const { displayed, ...rest } = args;
+  if (displayed) {
+    const seen = recordedTagCheck({ ...rest, flags: [displayed] });
+    return seen.stop ? seen : recordedTagCheck({ ...rest, timing: seen.timing, offer: seen.offer });
+  }
   const { scan, timing, offer } = args;
   const at = scan.meta.capturedAt;
   const asIs = { timing, offer };

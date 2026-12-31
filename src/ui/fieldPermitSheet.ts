@@ -104,6 +104,8 @@ export function fieldPermitSheet(args: {
     pill: statusPill('verify', args.heading?.pill ?? 'Add displayed permit'),
     title: args.heading?.title ?? 'Photograph the permit',
     onClose: busy ? undefined : args.onCancel,
+    // A permit already read or typed is not dropped by the Back button; X and Cancel still close it.
+    holdBack: !!(f.read || f.changed.length || i.permitNo || i.validFrom || i.validTo),
     body: html`<p>The photo is read on this device to fill in the form. Check every field against the permit before saving.</p>
       <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Vehicle</dt><dd>${plateBadge(i.plate, 'sm')}</dd>
         <dt class="text-neutral-600">Council</dt><dd class="font-plate">${i.council || '—'}</dd></dl>

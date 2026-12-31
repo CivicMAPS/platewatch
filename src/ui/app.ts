@@ -1,6 +1,7 @@
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { getSettings, saveSettings } from '../lib/db';
 import { configureDiagnostics } from '../lib/diagnostics';
+import { NavStack, type NavEntry, type NavState } from '../lib/navStack';
 import type { Settings } from '../lib/types';
 import { DEFAULT_SETTINGS } from '../lib/types';
 import { icon, type IconName } from './components';
@@ -10,6 +11,8 @@ export interface View {
   render(): TemplateResult;
   mount?(): void | Promise<void>;
   unmount?(): void | Promise<void>;
+  /** What the page needs to open as it was left; it and the scroll position come back with Back (`app.kept`). */
+  keep?(): unknown;
 }
 
 export type ViewFactory = (params: Record<string, string>, app: App) => View;
@@ -78,6 +81,13 @@ export class App {
   private toastTimer: number | undefined;
   private confirmReq: ConfirmRequest | null = null;
   private navToken = 0;
+  private readonly nav = new NavStack();
+  /** The history entry the open view belongs to. */
+  private viewEntry: NavEntry | null = null;
+  /** Where a finished form goes once the pages behind it are left. */
+  private finishing: string | null = null;
+  /** The page being left closed itself: it cannot be reached by going forward. */
+  private closing = false;
   settings: Settings = DEFAULT_SETTINGS;
 
   constructor(private root: HTMLElement) {
@@ -103,6 +113,8 @@ export class App {
     this.settings = await getSettings();
     applyTheme(this.settings.theme);
     configureDiagnostics(this.settings.diagnostics);
+    // The app puts each page back where it was itself, after its lists have loaded.
+    history.scrollRestoration = 'manual';
     window.addEventListener('hashchange', () => void this.resolve());
     await this.resolve();
   }
@@ -121,18 +133,59 @@ export class App {
       void this.resolve();
       return;
     }
-    if (replace) history.replaceState(null, '', target);
-    else location.hash = target;
-    if (replace) void this.resolve();
+    if (!replace) {
+      location.hash = target;
+      return;
+    }
+    // A page that closes itself (deleted, finished) steps back to where it leads when that page is
+    // right behind it, so Back never walks through a copy.
+    if (this.nav.stepsTo(path)) {
+      this.closing = true;
+      history.back();
+      return;
+    }
+    if (this.nav.pickersBehind()) {
+      this.finishing = path;
+      history.back();
+      return;
+    }
+    history.replaceState(null, '', target);
+    void this.resolve(true);
   }
 
+  /** One step back, as the top arrow, Android's Back button and the swipe all do. */
   back(fallback = '/'): void {
-    if (history.length > 1) history.back();
+    if (this.nav.canBack()) history.back();
     else this.navigate(fallback, true);
   }
 
-  private async resolve(): Promise<void> {
+  /** One step forward, only to a page already opened, and never to a camera or a form. */
+  forward(): void {
+    if (this.nav.canForward()) history.forward();
+  }
+
+  /** What the page left on this history entry the last time it was open; undefined when opened fresh. */
+  kept<T>(): T | undefined {
+    return this.nav.current.kept?.state as T | undefined;
+  }
+
+  private async resolve(replacing = false): Promise<void> {
     const token = ++this.navToken;
+    if (this.view?.keep && this.viewEntry) this.viewEntry.kept = { state: this.view.keep(), y: window.scrollY };
+    const before = history.state as NavState | null;
+    const state = this.nav.arrive(location.hash.replace(/^#/, '') || '/', before, replacing);
+    if (state !== before) history.replaceState(state, '');
+    if (this.finishing) {
+      const path = this.finishing;
+      this.finishing = null;
+      this.navigate(path, true);
+      return;
+    }
+    if (this.closing) {
+      this.closing = false;
+      this.nav.dropForward();
+    }
+    const entry = this.nav.current;
     const path = decodeURIComponent(location.hash.replace(/^#/, '').split('?')[0] ?? '') || '/';
     let factory: ViewFactory | null = null;
     let params: Record<string, string> = {};
@@ -156,6 +209,7 @@ export class App {
     if (token !== this.navToken) return;
     const next = factory(params, this);
     this.view = next;
+    this.viewEntry = entry;
     notices.close();
     this.update();
     window.scrollTo(0, 0);
@@ -165,7 +219,9 @@ export class App {
       console.error(e);
       this.toast((e as Error).message || 'Something went wrong.', 'error');
     }
-    if (token === this.navToken) this.update();
+    if (token !== this.navToken) return;
+    this.update();
+    if (next.keep && entry.kept) window.scrollTo(0, entry.kept.y);
   }
 
   update(): void {
@@ -269,7 +325,7 @@ export class App {
         <h2 id="confirm-title" class="text-lg font-bold">${c.title}</h2>
         <p class="mt-2 whitespace-pre-line">${c.body}</p>
         <div class="mt-5 grid grid-cols-2 gap-3">
-          <button type="button" class="btn-secondary" @click=${() => c.resolve(false)}>${c.cancelLabel}</button>
+          <button type="button" class="btn-secondary" data-back @click=${() => c.resolve(false)}>${c.cancelLabel}</button>
           <button type="button" class=${c.danger ? 'btn-danger' : 'btn-primary'} data-testid="confirm-ok" @click=${() => c.resolve(true)}>${c.confirmLabel}</button>
         </div>
       </div>

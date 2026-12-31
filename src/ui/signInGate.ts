@@ -61,7 +61,7 @@ export function mountSignInGate(app: App): void {
   const sos = () => html`<button type="button" class="btn min-h-11 min-w-11 bg-emergency px-3 font-bold text-white" aria-label="Raise Code 1" data-testid="lock-sos"
     @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>`;
 
-  const shell = (body: TemplateResult, opts: { sos?: boolean } = {}) => html`<div class="fixed inset-0 z-[72] flex flex-col overflow-auto bg-surface" role="dialog" aria-modal="true" tabindex="-1" data-testid="sign-in-gate" data-phase=${accountState().phase}>
+  const shell = (body: TemplateResult, opts: { sos?: boolean } = {}) => html`<div class="fixed inset-0 z-[72] flex flex-col overflow-auto bg-surface" role="dialog" aria-modal="true" tabindex="-1" data-back-leaves data-testid="sign-in-gate" data-phase=${accountState().phase}>
     <div class="bg-primary pt-[var(--safe-top)] text-white">
       <div class="mx-auto flex max-w-md items-center gap-2 px-4 py-3">
         <span class="flex-1 text-md font-bold">PlateWatch</span>${opts.sos ? sos() : nothing}
@@ -230,7 +230,7 @@ export function mountSignInGate(app: App): void {
         <label class="mt-3 block"><span class="field-label">Note (optional)</span>
           <input class="field" maxlength="200" data-testid="code2-note" .value=${note} @input=${(e: Event) => (note = (e.target as HTMLInputElement).value)} /></label>
         ${problem()}
-        <button type="button" class="btn-secondary mt-3 w-full" data-testid="code2-not-now" @click=${() => { error = ''; dismissCode2(); }}>Not now</button>
+        <button type="button" class="btn-secondary mt-3 w-full" data-back data-testid="code2-not-now" @click=${() => { error = ''; dismissCode2(); }}>Not now</button>
       </div>
     </div>`;
   };

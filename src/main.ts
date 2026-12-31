@@ -21,6 +21,7 @@ import { checkChosenPrinter } from './lib/printer';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
 import { installUpdateChecks, markAppReady } from './lib/appUpdate';
 import { App } from './ui/app';
+import { installBackButton, installSwipes } from './ui/backStep';
 import { installAccount } from './lib/account';
 import { dutyChipButton, mountSignInGate } from './ui/signInGate';
 import { setHeaderChip } from './ui/components';
@@ -91,6 +92,9 @@ setServiceFlow(openServiceSheet);
 setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 
 await app.start();
+// Owner 31/12/2026: Android's Back button and the swipes step one page at a time.
+installBackButton();
+installSwipes(app);
 // D51/D52: on a server with accounts, the officer signs in, unlocks after idle and signs on for duty.
 setHeaderChip(() => dutyChipButton(app));
 mountSignInGate(app);

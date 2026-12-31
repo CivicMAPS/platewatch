@@ -188,8 +188,24 @@ export function scanView(params: Record<string, string>, app: App): View {
   const findList = async (): Promise<PlateList | undefined> => (noList ? NO_LIST : getList(listId));
   /** Back to where the run was started: the map, the overview, or the list. */
   const leave = () => {
-    if (location.hash.endsWith('?from=map')) return app.back('/map');
-    app.navigate(noList || location.hash.endsWith('?from=home') ? '/' : `/list/${listId}`);
+    app.back(location.hash.endsWith('?from=map') ? '/map' : noList || location.hash.endsWith('?from=home') ? '/' : `/list/${listId}`);
+  };
+  /** Owner 31/12/2026: Back never drops an unsaved scan without asking. */
+  const leaveCapture = async () => {
+    const processing = phase === 'processing';
+    // Manual entry with nothing typed yet: there is nothing to lose.
+    if (!processing && !fromPatrol && manualChain && !normalisePlate(plateInput)) return resetToLive();
+    const was = phase;
+    if (!(await app.confirm({
+      title: 'Discard this scan?',
+      body: fromPatrol ? 'It moves to Dismissed captures.' : 'It has not been saved.',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep',
+      danger: true,
+    })) || disposed || phase !== was) return;
+    if (processing) leave();
+    else if (fromPatrol) await dismiss();
+    else resetToLive();
   };
   const camera = new CameraController();
   const videoRef = createRef<HTMLVideoElement>();
@@ -2931,7 +2947,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const segmentName = list?.type === 'timed' || list?.type === 'permit_zone' ? scanTitle(list) : null;
     return html`<div class="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(var(--safe-top)+0.5rem)] pb-6" data-testid="camera-bar">
     <div class="flex items-center gap-2">
-      <button type="button" class="btn min-h-11 flex-none px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
+      <button type="button" class="btn min-h-11 flex-none px-2 text-white hover:bg-white/10" aria-label="Back" data-back="page" @click=${() => (phase === 'processing' ? void leaveCapture() : leave())}>${icon('back', 'h-6 w-6')}</button>
       <div class="min-w-0 flex-1" data-testid="camera-title">
         ${segmentName ? html`<p class="flex items-baseline gap-1.5 text-white" data-testid="camera-segment"><span class="min-w-0 truncate font-bold">${segmentName.street}</span>${segmentName.between ? html`<span class="min-w-0 flex-1 truncate text-xs font-normal text-white/80" data-testid="camera-between">${segmentName.between}</span>` : nothing}${segmentName.part ? html`<span class="max-w-[60%] flex-none text-xs font-normal text-white/80" data-testid="camera-part">${segmentName.part}</span>` : nothing}</p>` : html`<p class="truncate font-bold text-white">${list?.name ?? ''}</p>`}
         ${list?.type === 'timed' || list?.type === 'permit_zone'
@@ -3027,7 +3043,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       : html`<p class="mt-3 text-center text-sm text-white/80">Fit the number plate inside the frame</p>`}
   </div>`;
 
-  const cameraLayer = (): TemplateResult => html`<div class="fixed inset-0 z-10 bg-black ${phase === 'live' || phase === 'processing' || phase === 'starting' ? '' : 'invisible'}">
+  const cameraLayer = (): TemplateResult => html`<div class="fixed inset-0 z-10 bg-black ${phase === 'live' || phase === 'processing' || phase === 'starting' ? '' : 'invisible'}" data-no-swipe>
     <video ${ref(videoRef)} class="h-full w-full object-cover" autoplay muted playsinline></video>
     <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
       <div ${ref(guideRef)} class="scan-guide relative aspect-[3/1] w-[82%] max-w-xl rounded-md border-4 border-accent">
@@ -3167,7 +3183,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return html`${header({
         title: manualEntry ? 'Manual entry' : 'Confirm plate',
         subtitle: (captureList ?? list)?.name,
-        back: busy ? undefined : () => (fromPatrol ? void dismiss() : resetToLive()),
+        back: busy ? undefined : () => void leaveCapture(),
         actions: fromPatrol
           ? html`<span class="px-2 text-sm text-white/90" data-testid="review-remaining">${queue.length ? `${queue.length} more to review` : 'Last capture'}${autoAccepted ? ` · ${autoAccepted} accepted` : ''}</span>`
           : manualEntry ? html`<span class="px-2 text-sm text-white/90" data-testid="manual-count">Entry ${manualCount}</span>` : nothing,

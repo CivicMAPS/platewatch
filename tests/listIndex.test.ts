@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_CATEGORIES,
-  categoryKinds, categoryOptions, listHasOption, pickedRows, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
+  categoryKinds, categoryOptions, listHasOption, streetsTyped, pickedRows, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
   zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
@@ -352,6 +352,20 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
     const ids = searchHome(zoned, nine.query, { categories: new Set(['zone']) }).filter((r) => r.kind === 'match').map((r) => r.list.id);
     expect(ids).toContain('zone90');
     expect(ids.filter((id) => listHasOption(zoned.find((l) => l.id === id)!, nine))).toEqual(['zone9']);
+  });
+
+  it('offers matching streets while typing, for one tap (owner 31/12/2026)', () => {
+    const names = (q: string) => streetsTyped(zoned, q).map((o) => `${o.value}×${o.count}`);
+    expect(names('york')).toEqual(['York Street×2']);
+    expect(names('york st')).toEqual(['York Street×2']);
+    expect(names('y')).toEqual([]);
+    expect(names('9')).toEqual([]);
+    expect(names('zone 9')).toEqual([]);
+    expect(names('ork')).toEqual([]);
+    const york = streetsTyped(zoned, 'york')[0]!;
+    const shown = pickedRows(searchHome(zoned, york.query), york);
+    expect(shown.every((r) => r.list.segment.street === 'York Street')).toBe(true);
+    expect(new Set(shown.map((r) => r.list.id)).size).toBe(york.count);
   });
 
   it('every row shown for a pick (match, similar or name) carries it: the shown count is the option count (PR 26 review)', () => {

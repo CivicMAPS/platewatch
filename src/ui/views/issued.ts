@@ -162,7 +162,7 @@ export function issuedPackageView(params: Record<string, string>, app: App): Vie
     error = '';
     removing = null;
     reissuing = null;
-    history.replaceState(null, '', `#/issued/${number}/${s}`);
+    history.replaceState(history.state, '', `#/issued/${number}/${s}`);
     app.update();
   };
 

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { navigationSmoke } from './smoke-navigation.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 4179;
@@ -4000,6 +4001,8 @@ async function main() {
     await ctx.close();
   }
   log('ticket sign without a payment number: the dashboard ticket is recorded on the result');
+
+  await navigationSmoke({ browser, ORIGIN, GPS, pinClock, shots, problems, log });
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

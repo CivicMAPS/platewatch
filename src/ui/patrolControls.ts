@@ -12,6 +12,7 @@ export function patrolControls(options: {
   retry?: () => void;
   recentre: { following: boolean; ready: boolean; run: () => void };
   navigate: (path: string) => void;
+  back: () => void;
   inspect: () => void;
 }) {
   const button = `${mapRound} h-12 w-12`;
@@ -36,7 +37,7 @@ export function patrolControls(options: {
       </button>` : nothing}
     </div>
     <nav class="absolute right-3 top-3 z-20 flex flex-col gap-2 landscape:flex-row-reverse" aria-label="Map navigation">
-      <button class=${button} aria-label="Back to Home" @click=${() => options.navigate('/') }>${icon('back')}</button>
+      <button class=${button} aria-label="Back" data-back="page" @click=${options.back}>${icon('back')}</button>
       <button class=${button} aria-label="Settings" @click=${() => options.navigate('/settings')}>${icon('settings')}</button>
       <button class=${`${button} disabled:opacity-50 ${options.recentre.following ? 'ring-2 ring-pending' : ''}`} aria-label=${options.recentre.following ? 'Following your position' : 'Recentre on your position'}
         aria-pressed=${options.recentre.following} ?disabled=${!options.recentre.ready} data-testid="map-recentre" @click=${options.recentre.run}>${icon('locate')}</button>

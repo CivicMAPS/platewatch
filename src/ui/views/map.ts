@@ -541,7 +541,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       </button>
       ${pill}
       ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
-      <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { closeWork(); layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
+      <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-back=${layersOpen ? 'menu' : nothing} data-testid="map-layers" @click=${() => { closeWork(); layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
       ${compass.button()}
     </div>
     ${layersOpen ? html`<fieldset class="absolute right-3 bottom-32 z-30 max-h-[min(52%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(52%,calc(100%_-_6.5rem))] w-56 landscape:right-28 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
@@ -701,7 +701,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const options = candidates.map(id => pins.find(p => p.listId === id)).filter((p): p is SegmentPin => !!p);
     if ((!list && !options.length) || (choice?.pinId && !pin)) return nothing;
     const panel = 'absolute inset-x-3 bottom-32 z-30 max-h-[min(50%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(50%,calc(100%_-_6.5rem))] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
-    const close = html`<button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>`;
+    const close = html`<button class="h-11 w-11 shrink-0" aria-label="Close patrol details" data-back="menu" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>`;
     // A segment pin: its first and last scan; the popup itself opens the list (owner, 15/12/2026).
     if (pin && list) return html`<section data-testid="map-work" aria-label="Patrol details" class=${panel}>
       <div class="flex items-stretch">
@@ -741,7 +741,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     return html`<section class="absolute left-3 right-20 bottom-32 z-30 max-w-sm max-h-[min(45%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(45%,calc(100%_-_6.5rem))] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
-        <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
+        <button type="button" class="btn-chrome px-2" aria-label="Close zone" data-back="menu" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
       </header>
       <div class="grid gap-2 px-3 py-2 text-sm">
         <span class="font-bold">${[assigned() === z.id && 'Assigned', current() === z.id && 'Current'].filter(Boolean).join(' · ')}</span>
@@ -862,6 +862,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         ? () => { if (geoStarted) geo.stop(); startWatch(); } : undefined,
       recentre: { following: follow, ready: !!fix, run: recentre },
       navigate: (path) => app.navigate(path),
+      back: () => app.back('/'),
       inspect: () => { closeWork(); selectedZone = z?.id ?? null; layersOpen = false; drawGoogle(); app.update(); },
     });
   }

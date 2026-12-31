@@ -92,7 +92,7 @@ try {
   // Round, in the style and on the axis of the buttons at the top right, its reading above it with no text cut off (owner, 24 and 25/12/2026).
   assert.deepEqual(await page.evaluate(() => {
     const [face, caption] = document.querySelector('[data-testid=compass]').children;
-    const button = document.querySelector('[aria-label="Back to Home"]');
+    const button = document.querySelector('[aria-label="Back"]');
     const [f, b, c] = [face, button, caption].map(el => el.getBoundingClientRect());
     const style = el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderColor, s.boxShadow].join(); };
     return { round: f.width === f.height && parseFloat(getComputedStyle(face).borderRadius) >= f.width / 2, same: style(face) === style(button),
@@ -102,7 +102,7 @@ try {
   assert.ok(await page.evaluate(() => {
     document.documentElement.style.fontSize = '130%';
     const [f, c] = [...document.querySelector('[data-testid=compass]').children].map(el => el.getBoundingClientRect());
-    const b = document.querySelector('[aria-label="Back to Home"]').getBoundingClientRect();
+    const b = document.querySelector('[aria-label="Back"]').getBoundingClientRect();
     const here = document.querySelector('[data-testid=map-recentre]').getBoundingClientRect();
     const layers = document.querySelector('[data-testid=map-layers]').getBoundingClientRect();
     const duress = document.querySelector('[data-testid=map-duress]').getBoundingClientRect();
@@ -180,7 +180,7 @@ try {
   assert.match(await page.$eval(dial, el => el.textContent), /North up/);
   await page.click('[data-testid=map-gps] + button');
   await page.waitForSelector(zone);
-  await page.click('[aria-label="Back to Home"]');
+  await page.click('[aria-label="Back"]');
   await page.waitForSelector('[data-testid=header-map]');
   await page.evaluate(() => new Promise((resolve, reject) => {
     indexedDB.open('platewatch').onsuccess = ({ target }) => {

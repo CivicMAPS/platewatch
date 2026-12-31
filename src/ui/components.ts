@@ -280,6 +280,8 @@ export function decisionSheet(opts: {
   body: TemplateResult;
   actions: TemplateResult;
   onClose?: () => void;
+  /** Android's Back button leaves the sheet open: closing it would lose what the officer entered. */
+  holdBack?: boolean;
 }): TemplateResult {
   return html`<div class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="${opts.testid}-title" data-testid=${opts.testid}>
     <section class="max-h-[90vh] w-full max-w-md overflow-auto rounded-t-xl border border-neutral-200 bg-surface p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-xl sm:rounded-xl sm:pb-4">
@@ -288,7 +290,7 @@ export function decisionSheet(opts: {
           <div class="flex flex-wrap items-center gap-2">${opts.pill}</div>
           <h2 id="${opts.testid}-title" class="mt-2 text-lg font-bold text-neutral-900">${opts.title}</h2>
         </div>
-        ${opts.onClose ? html`<button type="button" class="btn-ghost min-h-11 px-2" aria-label="Close" @click=${opts.onClose}>${icon('x')}</button>` : nothing}
+        ${opts.onClose ? html`<button type="button" class="btn-ghost min-h-11 px-2" aria-label="Close" ?data-back=${!opts.holdBack} @click=${opts.onClose}>${icon('x')}</button>` : nothing}
       </div>
       <div class="mt-2 text-sm text-neutral-800">${opts.body}</div>
       <div class="mt-4 grid gap-3">${opts.actions}</div>
@@ -325,7 +327,7 @@ export function header(opts: {
   return html`<header class="sticky top-0 z-30 bg-primary pt-[var(--safe-top)] text-white shadow-md">
     <div class="mx-auto flex max-w-3xl items-center gap-1 px-2 py-2">
       ${opts.back
-        ? html`<button type="button" class="btn-chrome px-2" aria-label="Back" @click=${opts.back}>${icon('back', 'h-6 w-6')}</button>`
+        ? html`<button type="button" class="btn-chrome px-2" aria-label="Back" data-back="page" @click=${opts.back}>${icon('back', 'h-6 w-6')}</button>`
         : html`<span class="w-2"></span>`}
       <div class="min-w-0 flex-1">
         <h1 class=${opts.hideTitle ? 'sr-only' : 'truncate text-md font-bold leading-tight text-white'}>${opts.title}</h1>

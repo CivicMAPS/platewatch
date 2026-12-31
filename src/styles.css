@@ -162,7 +162,8 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: none;
+    /* No pull to refresh, and no browser swipe between pages: the app has its own (backStep.ts). */
+    overscroll-behavior: none;
   }
   body {
     padding-bottom: env(safe-area-inset-bottom);

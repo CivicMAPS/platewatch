@@ -1,6 +1,19 @@
 # List search, filters and Back: brief for the next session
 
-Requested by the owner on 29/12/2026. Assessed from the code on `main` (`91f9717`). **Nothing is built, and nothing here has been tried on a handset yet.**
+Requested by the owner on 29/12/2026. Assessed from the code on `main` (`91f9717`). 
+
+**Built 31/12/2026 on draft PR #207 (design approved by the owner that day); not merged or released, and not tried on a handset.** The rest of this page describes `main` before the change.
+
+- **Lists opens as it was left:** search, filters, area and scroll position, for that history entry only (`App.kept`, `View.keep`, `src/lib/navStack.ts`). In memory only; clean when opened fresh from the overview; never carried to another officer. Choose list keeps its search the same way.
+- **One Back for all:** the top arrow, Android's Back button and a swipe press the same control (`src/ui/backStep.ts`). A sheet, menu or photo closes first. Mark a new sheet's way out with `data-back`, a menu's with `data-back="menu"`; without a mark, Back does nothing there, on purpose (hot-list alert, segment alarm, serving a notice).
+- **Unsaved scan:** leaving the plate check screen asks "Discard this scan?", from the arrow too. In the infringement steps, Back goes to the previous step and never cancels the notice.
+- **On the overview** Back puts the app in the background.
+- **Swipes** are off on maps, photos, the camera and pages with a form (a swipe would lose what was typed). Forward never opens a camera or a form.
+- **Streets while typing:** up to six matching streets under the search; one tap shows that street only (`streetsTyped`).
+- **Finished or deleted pages** step back to the page behind them instead of leaving a copy (`App.navigate(path, true)`).
+- Android's Back comes from Capacitor's own `@capacitor/app` plugin, so phones need a **full app install**. The patrol camera's handler still wins while it is open.
+- Tests: `tests/navStack.test.ts`, `tests/swipe.test.ts`, `tests/listIndex.test.ts` and `scripts/smoke-navigation.mjs` (part of `npm run smoke`).
+- **Still to check on a handset:** the Back button, both swipes, Back on patrol, and gesture navigation on and off.
 
 ## What the owner asked for
 

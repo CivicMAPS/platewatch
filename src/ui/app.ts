@@ -42,10 +42,12 @@ interface ConfirmRequest {
   body: string;
   confirmLabel: string;
   cancelLabel: string;
+  /** A second answer beside `confirmLabel`; Cancel then sits below both. */
+  otherLabel?: string;
   danger: boolean;
   /** Status pill above the title (colour + icon + text), e.g. HOT LIST (WF-S33 33e). */
   status?: TemplateResult;
-  resolve: (ok: boolean) => void;
+  resolve: (ok: boolean | 'other') => void;
 }
 
 /** The bell list: severity on the left edge only, so the list stays quiet. */
@@ -327,7 +329,12 @@ export class App {
     return !!this.confirmReq;
   }
 
-  confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean> {
+  async confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean> {
+    return (await this.choose(opts)) === true;
+  }
+
+  /** As `confirm`, with a second answer: true, 'other', or false when cancelled. */
+  choose(opts: { title: string; body: string; confirmLabel?: string; otherLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean | 'other'> {
     this.confirmReq?.resolve(false);
     return new Promise((resolve) => {
       this.confirmReq = {
@@ -336,6 +343,7 @@ export class App {
         body: opts.body,
         confirmLabel: opts.confirmLabel ?? 'Confirm',
         cancelLabel: opts.cancelLabel ?? 'Cancel',
+        ...(opts.otherLabel ? { otherLabel: opts.otherLabel } : {}),
         danger: opts.danger ?? false,
         resolve: (ok) => {
           this.confirmReq = null;
@@ -355,7 +363,8 @@ export class App {
         <h2 id="confirm-title" class="text-lg font-bold">${c.title}</h2>
         <p class="mt-2 whitespace-pre-line">${c.body}</p>
         <div class="mt-5 grid grid-cols-2 gap-3">
-          <button type="button" class="btn-secondary" data-back @click=${() => c.resolve(false)}>${c.cancelLabel}</button>
+          ${c.otherLabel ? html`<button type="button" class="btn-primary" data-testid="confirm-other" @click=${() => c.resolve('other')}>${c.otherLabel}</button>` : nothing}
+          <button type="button" class="btn-secondary ${c.otherLabel ? 'order-last col-span-2' : ''}" data-back @click=${() => c.resolve(false)}>${c.cancelLabel}</button>
           <button type="button" class=${c.danger ? 'btn-danger' : 'btn-primary'} data-testid="confirm-ok" @click=${() => c.resolve(true)}>${c.confirmLabel}</button>
         </div>
       </div>

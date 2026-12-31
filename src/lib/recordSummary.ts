@@ -112,12 +112,13 @@ function permitSign(scan: ScanRecord, timing: Observation, list: TimedList, firs
  * can reach the handset after the scan). Confirmed that day, an emergency vehicle or displayed
  * resident permit stops the issue, and a disability or PX2 permit doubles the allowance: `stop` when
  * the offence no longer stands, else `timing` and `offer` carry the longer time. Not yet confirmed
- * that day it is the officer's to `ask` at the vehicle; `stands` says the offence holds either way.
+ * that day it is the officer's to `ask` at the vehicle; `stands` says the offence holds either way, and
+ * `longer` that the permit would still move its time, so which it was has to be answered.
  */
 export function recordedTagCheck(args: {
   scan: ScanRecord; timing: Observation; first?: ScanRecord; list: TimedList; flags: readonly PlateFlag[];
   offer: RecordedPaymentOffer; sightings: readonly ScanRecord[];
-}): { timing: Observation; offer: RecordedPaymentOffer; stop?: PlateFlag; ask?: { flag: PlateFlag; stands: boolean } } {
+}): { timing: Observation; offer: RecordedPaymentOffer; stop?: PlateFlag; ask?: { flag: PlateFlag; stands: boolean; longer: boolean } } {
   const { scan, timing, offer } = args;
   const at = scan.meta.capturedAt;
   const asIs = { timing, offer };
@@ -131,8 +132,14 @@ export function recordedTagCheck(args: {
   const longer = doubles && disabilityDoubles(timing.restrictionCode, sign.description) ? withDisabilityConcession(timing) : timing;
   const after = doubles ? recordedOffer(scan, longer, args.sightings) : null;
   const stands = after?.code === offer.code;
-  if (flag.confirmedDay !== localDateString(at)) return { ...asIs, ask: { flag, stands } };
+  if (flag.confirmedDay !== localDateString(at)) return { ...asIs, ask: { flag, stands, longer: longer !== timing } };
   return after && stands ? { timing: longer, offer: after } : { ...asIs, stop: flag };
+}
+
+/** The stored timing as it was issued: a concession applied for the hand-off stays on the record. */
+export function timingAsIssued(stored: Observation, issued: Observation): Observation {
+  if (!issued.concession || stored.concession) return stored;
+  return { ...stored, limitMinutes: issued.limitMinutes, allowanceEndsAt: issued.allowanceEndsAt, concession: issued.concession };
 }
 
 /**

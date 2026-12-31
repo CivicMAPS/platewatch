@@ -7,14 +7,14 @@ import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getFlags, getList, getObservation, getScan, getHotEventsForEntry, getLaterSightings, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
+import { deleteScan, getFlags, getList, getObservation, getScan, getHotEventsForEntry, getLaterSightings, getScansForObservation, putConfirmedFlag, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, permitZoneOffer, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, recordedTagCheck, type RecordedPaymentOffer } from '../../lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPermitCheck, recordedTagCheck, timingAsIssued, type RecordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
@@ -46,7 +46,7 @@ import { applyingPermit, permitToSave, permitZoneFlagClosed, scanPermitZone } fr
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { findPermits, zoneTag } from '../../lib/engine';
-import { DISMISS_LABEL, FLAG_LABEL, zoneTagText } from '../../lib/dismissal';
+import { confirmFlag, DISMISS_LABEL, FLAG_LABEL, zoneTagText } from '../../lib/dismissal';
 import { getFlag } from '../../lib/db';
 import { recogniseText } from '../../lib/ocr';
 import { fileToCanvas } from '../../lib/camera';
@@ -745,13 +745,20 @@ export function recordView(params: Record<string, string>, app: App): View {
       if (stop) { app.toast(`${FLAG_LABEL[stop.kind]} · confirmed that day. Check the vehicle.`, 'warn'); return; }
       if (ask && !tagsAnswered.has(tagKey(ask.flag))) {
         const emergency = ask.flag.kind === 'emergency';
-        if (!await app.confirm({
+        const displayed = ask.stands && ask.longer;
+        const answer = await app.choose({
           title: `Tagged: ${FLAG_LABEL[ask.flag.kind]}`,
-          body: ask.stands ? 'The offence stands even with the permit displayed.' : emergency ? 'Check whether it is one.' : 'Check the vehicle for a displayed permit.',
-          confirmLabel: ask.stands ? 'Continue' : emergency ? 'Not an emergency vehicle' : 'No permit displayed',
-        })) return;
+          body: displayed ? 'Is the permit displayed? It doubles the time allowed; the offence stands either way.' : ask.stands ? 'The offence stands even with the permit displayed.' : emergency ? 'Check whether it is one.' : 'Check the vehicle for a displayed permit.',
+          confirmLabel: displayed ? 'Not displayed' : ask.stands ? 'Continue' : emergency ? 'Not an emergency vehicle' : 'No permit displayed',
+          ...(displayed ? { otherLabel: 'Displayed' } : {}),
+        });
+        if (!answer || disposed) return;
+        if (answer === 'other') {
+          // As on the scan screen the tag is confirmed for the day, and the offence worked out again on the longer time.
+          await putConfirmedFlag(confirmFlag(ask.flag, current.sighting.meta.capturedAt));
+          return openHandoff();
+        }
         tagsAnswered.add(tagKey(ask.flag));
-        if (disposed) return;
       }
       if (current.permits.exempt) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
       // Each one is put to the officer: turning one down says nothing about the next.
@@ -885,7 +892,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) throw new Error(notAttached(result.number!));
         if (current.kind === 'permit') { await saveScan(applyPermitZoneResult(fresh, payload, result)); return; }
         const timing = await getObservation(current.timing.id);
-        const out = applyInfringementResult({ scan: fresh, observation: timing ?? current.timing, handoff: payload, result });
+        const out = applyInfringementResult({ scan: fresh, observation: timing ? timingAsIssued(timing, current.timing) : current.timing, handoff: payload, result });
         await saveScan(out.scan, result.status === 'issued' && timing?.status === 'active' && timing.lastScanId === id ? out.observation : undefined);
       });
       hasBundle = !!(await getBundle(result.number))?.record;

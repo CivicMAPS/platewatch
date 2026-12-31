@@ -2223,9 +2223,48 @@ async function main() {
   await page.click('[data-testid=handoff-start]');
   await page.waitForFunction(() => /confirmed that day\. Check the vehicle again/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 30000 });
   if (await page.evaluate(() => !!window.__overstayHandoff)) throw new Error('record: the 701 was handed off for a vehicle tagged while the form was open');
-  await dropTag('ELS001');
+  // Review on #207: over even twice the time, a permit tag from another day still moves the offence time,
+  // so the officer says whether it is displayed. Not displayed: the signed 2 hours. Displayed: 4 hours,
+  // on the hand-off and on the issued record after a restart.
   await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      const obs = tx.objectStore('observations');
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const scan = ev.target.result;
+        obs.get(scan.observationId).onsuccess = (o) => {
+          const startedAt = scan.meta.capturedAt - 241 * 60_000;
+          obs.put({ ...o.target.result, startedAt, allowanceEndsAt: startedAt + o.target.result.limitMinutes * 60_000 });
+        };
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+    const issue = window.EnforcementMAPS.startInfringement;
+    window.EnforcementMAPS.startInfringement = async (h) => {
+      if (window.__issueNow) return issue(h);
+      window.__notDisplayed = h;
+      return { status: 'cancelled' };
+    };
+  }), second.id);
+  const px2Tag = { ...emergencyTag, kind: 'px2', confirmedDay: '2026-01-01' };
+  await putTag(px2Tag);
   await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+  await shot('record-permit-displayed');
+  await page.click('[data-testid=confirm-ok]');
+  await fillHandoff();
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => !!window.__notDisplayed, { timeout: 20000 });
+  const notDisplayed = await page.evaluate(() => window.__notDisplayed.offence);
+  if (notDisplayed.limitMinutes !== 120 || notDisplayed.concession) throw new Error(`permit not displayed: ${JSON.stringify(notDisplayed)}`);
+  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await putTag({ ...px2Tag, confirmedDay: '2026-01-02' });
+  await page.evaluate(() => { window.__issueNow = true; });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+  await page.click('[data-testid=confirm-other]');
   await fillHandoff();
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
@@ -2234,6 +2273,17 @@ async function main() {
   const overstayHandoff = await page.evaluate(() => window.__overstayHandoff);
   if (overstayHandoff?.offence.suggestedCode !== '701' || overstayHandoff.sighting.scanId !== second.id)
     throw new Error(`the 701 from the record is not on the second scan: ${JSON.stringify(overstayHandoff)?.slice(0, 600)}`);
+  if (overstayHandoff.offence.limitMinutes !== 240 || overstayHandoff.offence.concession !== 'disability') throw new Error(`permit displayed: ${JSON.stringify(overstayHandoff.offence)}`);
+  if ((await tagOf('ELS001'))?.confirmedDay !== day) throw new Error('a permit seen from the record did not confirm its tag');
+  await dropTag('ELS001');
+  await page.reload();
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+  const limitText = await page.evaluate((from) => {
+    const d = new Date(Date.parse(from) + 240 * 60_000);
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+  }, overstayHandoff.times.firstSightingAt);
+  if (!(await page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText)).replace(/\s/g, '').includes(limitText)) throw new Error(`the issued record does not show the limit it was issued on (${limitText}): ${await page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText)}`);
+  await shot('record-issued-longer');
   const scansNow = await page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
       e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'ELS001').length);

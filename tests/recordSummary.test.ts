@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, recordedTagCheck, timingState } from '../src/lib/recordSummary';
+import { alertDealtWith, canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, recordedPermitCheck, recordedTagCheck, timingAsIssued, timingState } from '../src/lib/recordSummary';
 import { permitCheckEnd } from '../src/lib/restriction';
 import { issueLockedMs } from '../src/lib/offence';
 import { at, timed } from './fixtures';
@@ -271,7 +271,15 @@ describe('a tag that reaches the handset after a recorded overstay (review on #2
     const old = { confirmedDay: '2026-11-29' };
     expect(check('emergency', 139, {}, old).ask).toMatchObject({ flag: { kind: 'emergency' }, stands: false });
     expect(check('disability', 139, {}, old).ask?.stands).toBe(false);
-    expect(check('disability', 241, {}, old)).toMatchObject({ ask: { stands: true }, timing: { limitMinutes: 120 } });
+    expect(check('disability', 241, {}, old)).toMatchObject({ ask: { stands: true, longer: true }, timing: { limitMinutes: 120 } });
+    // A PX2 permit changes nothing in a disability-only space.
+    expect(check('px2', 241, { restrictionCode: '2P DIS' }, old).ask).toMatchObject({ stands: true, longer: false });
+  });
+
+  it('keeps the longer time on the timing once issued', () => {
+    const stored = { ...timing, allowanceEndsAt: start + 120 * 60_000, overstayFlaggedAt: 5 } as Observation;
+    expect(timingAsIssued(stored, check('px2', 241).timing)).toMatchObject({ limitMinutes: 240, allowanceEndsAt: start + 240 * 60_000, overstayFlaggedAt: 5, concession: { kind: 'disability' } });
+    expect(timingAsIssued(stored, timing)).toBe(stored);
   });
 
   it('takes no tag at a statutory or red sign, from another street, or a permit already seen on the timing', () => {

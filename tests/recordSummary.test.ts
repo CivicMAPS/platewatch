@@ -167,6 +167,12 @@ describe('a recorded permit-zone flag (owner 31/12/2026: the 728 is not lost whe
     } as unknown as TimedList;
     expect(permitCheckEnd(kerb, at(10))).toBe(at(14));
     expect(permitCheckEnd(kerb, at(18))).toBe(at(20));
+    // Paid parking with no time limit takes over from the permit zone too, as on the scanner (Codex on #207).
+    for (const control of ['ticket', 'metered'] as const) {
+      const paid = { restrictions: [], untimedControls: [...kerb.untimedControls!, { ...kerb.untimedControls![0]!, control, label: 'Paid', startTime: '15:00', endTime: '18:00' }] } as unknown as TimedList;
+      expect(permitCheckEnd(paid, at(10)), control).toBe(at(15));
+      expect(permitCheckEnd(paid, at(18)), control).toBe(at(20));
+    }
     expect(permitCheckEnd({ ...kerb, restrictions: [], untimedControls: [{ ...kerb.untimedControls![0]!, allDay: true }] }, at(10))).toBe(midnight);
   });
 

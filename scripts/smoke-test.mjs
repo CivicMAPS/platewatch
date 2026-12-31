@@ -1979,8 +1979,67 @@ async function main() {
     };
   }));
   if (JSON.stringify(answers) !== '["same"]') throw new Error(`position answer on the overstay record: ${answers}`);
-  await page.evaluate(() => { delete window.EnforcementMAPS; });
   log('overstay → Issue asks "Same position? (tyre/valve)": No stops; Yes opens the hand-off; the answer is on the record');
+
+  // Owner 29/12/2026: leaving the alert screen, even with the app closed, does not lose the 701. It is
+  // issued from the record, opened from Alerts today, on the second scan: no third scan.
+  const second = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const store = e.target.result.transaction('scans', 'readwrite').objectStore('scans');
+      store.getAll().onsuccess = (ev) => {
+        const rows = ev.target.result.filter((x) => x.plate === 'ELS001');
+        const scan = rows.find((x) => x.outcome === 'overstay');
+        // The question has not been answered yet on this alert.
+        const { positionCheck: _answered, ...unanswered } = scan;
+        store.put(unanswered);
+        res({ id: scan.id, scans: rows.length });
+      };
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/alerts`);
+  await page.reload();
+  await page.evaluate(() => {
+    window.EnforcementMAPS = {
+      handoffVersions: ['1.0', '1.1'],
+      startInfringement: async (h) => { window.__overstayHandoff = h; return { status: 'issued', number: '04471261121003836393', offenceCode: '701', issuedAt: Date.now() }; },
+    };
+  });
+  await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
+  await page.click(`[data-testid=alert-row][href="#/record/${second.id}"]`);
+  await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
+  await page.$eval('[data-testid=record-sighting-card]', (el) => el.scrollIntoView({ block: 'center' }));
+  await shot('record-issue-701');
+  await checkContrast('[data-testid=record-sighting-card]', 'record-overstay-card');
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-moved]');
+  await page.waitForSelector('[data-testid=position-check]', { hidden: true });
+  if (await page.$('[data-testid=handoff-sheet]')) throw new Error('record: hand-off opened after "No — it has moved"');
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-same]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+  await page.select('#handoff-registrationType', 'private');
+  await type('#handoff-make', 'Holden');
+  await page.select('#handoff-bodyType', 'hatchback');
+  await type('#handoff-colour', 'White');
+  await type('[data-testid=handoff-plate-again]', 'ELS001');
+  await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+  if (await page.$('[data-testid=record-issue-701]')) throw new Error('an issued overstay is still offered on the record');
+  const overstayHandoff = await page.evaluate(() => window.__overstayHandoff);
+  if (overstayHandoff?.offence.suggestedCode !== '701' || overstayHandoff.sighting.scanId !== second.id)
+    throw new Error(`the 701 from the record is not on the second scan: ${JSON.stringify(overstayHandoff)?.slice(0, 600)}`);
+  const scansNow = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'ELS001').length);
+    };
+  }));
+  if (scansNow !== second.scans) throw new Error(`issuing from the record took another scan: ${second.scans} → ${scansNow}`);
+  if (!(await elsewhereTimings()).includes('smoke-elsewhere:issued:')) throw new Error(`the timing is not closed as issued: ${await elsewhereTimings()}`);
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
+  log('overstay alert left and the app restarted → Alerts today → record → 701 issued on the second scan, no third scan');
 
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
@@ -2203,7 +2262,7 @@ async function main() {
   await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
   // Field report 09/12/2026: a wrong state of registration can be corrected on the record and reaches the hand-off.
   // Before the edit: state not read or assumed, in amber (the colour most at risk on a dark surface).
-  if (!/text-amber-700/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
+  if (!/text-alert-strong/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
   await checkContrast('[data-testid=record-state]', 'record-state-unread');
   await page.click('[data-testid=record-state-edit]');
   await page.select('[data-testid=record-state-select]', 'NSW');

@@ -49,7 +49,7 @@ import {
   WARNING_KV,
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, isNoParking, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
+import { dismissalEndsAlert, applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
@@ -88,6 +88,7 @@ import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicl
 import { comboField } from '../comboField';
 import { areaStateOf, confirmedVehicle, inheritFrom, makeForPlate, makeSourceLabel, makeFromText, readForPlate, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type MakeSource, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
+import { positionCheckSheet } from '../positionCheckSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
@@ -2355,7 +2356,7 @@ export function scanView(params: Record<string, string>, app: App): View {
    * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
    * overstay (701) is still offered.
    */
-  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
+  const closedByDismissal = (r: ResultState): boolean => dismissalEndsAlert(r.dismissedReason);
 
   /** A first sighting whose timing waits for the officer (Proceed, or Confirm on "Seen elsewhere"). */
   const timingHeld = (r: ResultState): boolean => r.decision.kind === 'timed_proceed' && !closedByDismissal(r);
@@ -2854,7 +2855,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const hint = st.stateSource === 'officer' ? 'Set by you' : st.stateSource === 'ocr' ? 'Read on the plate' : st.state ? 'Assumed from the patrol area: check the plate (interstate vehicles)' : 'Not read: choose the state on the plate';
     return html`<label class="mt-4 block">
       <span class="field-label">State of registration</span>
-      <select class="field ${st.stateSource === 'inferred' ? 'border-amber-500' : ''}" data-testid="review-state" .value=${st.state}
+      <select class="field ${st.stateSource === 'inferred' ? 'border-alert' : ''}" data-testid="review-state" .value=${st.state}
         @change=${(e: Event) => {
           stateChoice = (e.target as HTMLSelectElement).value || null;
           void logDiag('state_set', { plate: normalisePlate(plateInput), from: st.state, fromSource: st.stateSource ?? null, to: stateChoice });
@@ -2863,7 +2864,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${st.state ? nothing : html`<option value="" selected>—</option>`}
         ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === st.state}>${c}</option>`)}
       </select>
-      <span class="text-sm ${st.stateSource === 'inferred' || !st.state ? 'text-amber-700' : 'text-neutral-600'}" data-testid="review-state-source">${hint}</span>
+      <span class="text-sm ${st.stateSource === 'inferred' || !st.state ? 'text-alert-strong' : 'text-neutral-600'}" data-testid="review-state-source">${hint}</span>
     </label>`;
   };
 
@@ -3921,15 +3922,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  const positionSheet = (offer: OffenceOffer): TemplateResult => decisionSheet({
-    testid: 'position-check',
-    pill: statusPill('overstay', offer.code === '621' ? '621 · No Parking' : `${offer.code} · Overstay`),
-    title: 'Same position? (tyre/valve)',
-    onClose: () => { positionAsk = null; app.update(); },
-    body: html`<p>Check the tyre valve (or chalk) against the first sighting photo. Only a vehicle in the same position goes on to the infringement.</p>`,
-    actions: html`<button type="button" class="btn-primary" data-testid="position-same" @click=${() => void answerPosition(true)}>${icon('check')} Yes — same position</button>
-      <button type="button" class="btn-secondary" data-testid="position-moved" @click=${() => void answerPosition(false)}>${icon('x')} No — it has moved</button>`,
-  });
+  const positionSheet = (offer: OffenceOffer): TemplateResult =>
+    positionCheckSheet({ offer, onAnswer: (same) => void answerPosition(same), onClose: () => { positionAsk = null; app.update(); } });
 
   /** The timing an offer is about (resighting or a first sighting with its payment check). */
   const offerTiming = (r: ResultState): Observation | undefined =>

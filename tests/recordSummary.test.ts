@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
+import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
 import type { Observation, PaymentCheck, ScanRecord } from '../src/lib/types';
 
 describe('describeOcr', () => {
@@ -66,6 +66,57 @@ describe('recorded payment offers', () => {
     expect(canActOnSighting(latest, { ...timing, status: 'issued' }, start + 20 * minute)).toBe(false);
     expect(canActOnSighting(latest, timing, timing.windowEndsAt)).toBe(false);
     expect(canActOnSighting({ ...latest, id: 'first' }, timing, start + 20 * minute)).toBe(false);
+  });
+});
+
+describe('a recorded overstay (owner 29/12/2026: the 701 is not lost when the alert screen is left)', () => {
+  const start = Date.parse('2026-11-30T01:00:00Z');
+  const minute = 60_000;
+  const timing = { status: 'active', startedAt: start, limitMinutes: 60, graceMinutes: 5,
+    windowEndsAt: start + 360 * minute, firstScanId: 'first', lastScanId: 'second' } as Observation;
+  const second = { id: 'second', outcome: 'overstay', meta: { capturedAt: start + 70 * minute }, image: new Blob(['photo']) } as ScanRecord;
+
+  it('offers the 701 the second scan supports, however late the record is opened', () => {
+    const offer = recordedOffer(second, timing, []);
+    expect(offer).toMatchObject({ code: '701', basis: 'allowance_exceeded', timeFrom: start, offenceAt: start + 60 * minute });
+    expect(hasRecordedPaymentEvidence(second, offer!)).toBe(true);
+    expect(canActOnSighting(second, timing, start + 300 * minute)).toBe(true);
+  });
+
+  it('is a 701 whatever the payment on the scan says: time first', () => {
+    expect(recordedOffer({ ...second, payment: { status: 'not_found' } as PaymentCheck }, timing, [])?.code).toBe('701');
+    expect(recordedOffer({ ...second, payment: { status: 'paid', paidTo: start + 200 * minute } as PaymentCheck }, timing, [])?.code).toBe('701');
+  });
+
+  it('is not offered from a scan that found no overstay, only because time has passed since', () => {
+    expect(recordedOffer({ ...second, outcome: 'within_allowance', meta: { ...second.meta, capturedAt: start + 30 * minute } }, timing, [])).toBeNull();
+    expect(recordedOffer({ ...second, outcome: 'recorded', meta: { ...second.meta, capturedAt: start } }, timing, [])).toBeNull();
+  });
+
+  it('is not offered after a dismissal, while payment results disagree, or once a concession covers the time', () => {
+    expect(recordedOffer({ ...second, alertDismissal: { reason: 'permit_displayed', at: start + 71 * minute } }, timing, [])).toBeNull();
+    // As on the scan screen: over even the doubled allowance of a disability permit, the overstay stands.
+    expect(recordedOffer({ ...second, alertDismissal: { reason: 'disability_permit', at: start + 71 * minute } }, timing, [])?.code).toBe('701');
+    expect(recordedOffer({ ...second, paymentConflict: true }, timing, [])).toBeNull();
+    expect(recordedOffer(second, { ...timing, limitMinutes: 120 }, [])).toBeNull();
+    expect(recordedOffer(second, { ...timing, windowEndsAt: start + 65 * minute }, [])).toBeNull();
+  });
+
+  it('cannot be acted on once issued, closed, over or replaced by a later sighting', () => {
+    const now = start + 80 * minute;
+    expect(canActOnSighting({ ...second, infringement: { status: 'issued' } } as ScanRecord, timing, now)).toBe(false);
+    expect(canActOnSighting(second, { ...timing, status: 'reset' }, now)).toBe(false);
+    expect(canActOnSighting(second, timing, timing.windowEndsAt)).toBe(false);
+    expect(canActOnSighting(second, { ...timing, lastScanId: 'third' }, now)).toBe(false);
+  });
+
+  it('needs a photo of the vehicle', () => {
+    const typed = { ...second, image: new Blob([]) };
+    expect(hasRecordedPaymentEvidence(typed, recordedOffer(typed, timing, [])!)).toBe(false);
+  });
+
+  it('leaves No Parking (621) to its own screen', () => {
+    expect(recordedOffer(second, { ...timing, redSign: 'no_parking' }, [])).toBeNull();
   });
 });
 

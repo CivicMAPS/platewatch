@@ -1,5 +1,6 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
 import type { Observation, ScanRecord } from './types';
+import { dismissalEndsAlert } from './dismissal';
 import { allowanceEnd, offenceFor, type OffenceOffer } from './offence';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, timingPaymentFromScans, type PaymentEvidence } from './paymentLookup';
 
@@ -42,6 +43,20 @@ export function recordedPaymentOffer(scan: ScanRecord, timing: Observation, sigh
   if (offer?.code !== '702') return null;
   if (offer.internalVariant !== 'expired_session') return offer;
   return { ...offer, paymentEvidence: expiredSessionEvidence(scan, earlier, payment?.paidTo) };
+}
+
+/**
+ * The infringement a record can still be issued for (owner 29/12/2026): the overstay the second scan
+ * already proved (701), or its payment offence (702). It uses that scan's own time, so leaving the
+ * alert screen loses nothing and no third scan is needed. Whether it may be acted on now is
+ * `canActOnSighting`. A No Parking timing (621) is issued from the scan result only.
+ */
+export function recordedOffer(scan: ScanRecord, timing: Observation, sightings: readonly ScanRecord[]): RecordedPaymentOffer | null {
+  if (scan.outcome !== 'overstay') return recordedPaymentOffer(scan, timing, sightings);
+  const at = scan.meta.capturedAt;
+  if (dismissalEndsAlert(scan.alertDismissal?.reason) || scan.paymentConflict || at < timing.startedAt || at >= timing.windowEndsAt) return null;
+  const offer = offenceFor(timing, at);
+  return offer?.code === '701' ? offer : null;
 }
 
 export function hasRecordedPaymentEvidence(scan: ScanRecord, offer: RecordedPaymentOffer, first?: ScanRecord): boolean {

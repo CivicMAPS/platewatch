@@ -37,6 +37,12 @@ export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; h
   { reason: 'rpa_displayed', label: 'Physical RPA displayed (not yet digital)', hint: 'Enter the permit details. No 728 when the permit covers this area; the permit is kept for later scans.', permitZoneOnly: true },
 ];
 
+/**
+ * A dismissal that ends the alert, so no offence is offered on that scan any more. A disability
+ * permit (2 × allowance) and a displayed ticket (payment only) keep the timing: a 701 can stand.
+ */
+export const dismissalEndsAlert = (reason: DismissReason | undefined): boolean => !!reason && reason !== 'disability_permit' && reason !== 'ticket_displayed';
+
 /** Reasons that need an offence on the scan (DRTV, official warning). */
 export const OFFENCE_DISMISS_REASONS: readonly DismissReason[] = DISMISS_REASONS.filter((r) => r.offenceOnly).map((r) => r.reason);
 

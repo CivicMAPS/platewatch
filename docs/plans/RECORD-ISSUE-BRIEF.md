@@ -1,6 +1,14 @@
 # Issuing after leaving the alert screen: brief for the next session
 
-Reported by the owner on 29/12/2026, with handset screenshots of a real overstay record. Assessed from the code of 1.14.0. **Nothing is built.** Do this before the list navigation work: it stops an officer finishing an overstay.
+Reported by the owner on 29/12/2026, with handset screenshots of a real overstay record. Assessed from the code of 1.14.0.
+
+**Built 31/12/2026 on draft PR #207; not merged or released.** The rest of this page describes 1.14.0, before the fix.
+
+- The record of an open overstay shows **Issue infringement · 701** as its main action, using the second scan's own time and photo. Re-scan is secondary. "Same position?", the vehicle details and the second plate entry work as on the scan result.
+- It uses the suggested time limit below, which the owner has not confirmed yet.
+- The hidden buttons and the other missing colours are fixed. `tests/themeColours.test.ts` fails if a class names a colour the theme lacks.
+- The smoke test leaves the alert, reloads the app, opens the record from Alerts today and issues the 701 with no third scan.
+- **Not built, for the owner to decide:** the same for 621 and 728, a "waiting for a decision" mark in Alerts today, and moving the timing card above the photos and map (the button is below them, so the officer scrolls to it).
 
 ## What the owner reported
 

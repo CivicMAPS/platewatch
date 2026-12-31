@@ -14,14 +14,14 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedPaymentOffer } from '../../lib/recordSummary';
+import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
 import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
 import type { LookalikeLink, Observation, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
-import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
 import { logAudit } from '../../lib/audit';
 import { SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib/issuance';
@@ -37,6 +37,7 @@ import { evidenceViewer } from '../evidenceViewer';
 import { scanLocationMap } from '../scanLocationMap';
 import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
+import { positionCheckSheet } from '../positionCheckSheet';
 import { comboField } from '../comboField';
 import { canonicalOption, handoffVehicleFrom, plateReentry, VEHICLE_MAKES, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -186,6 +187,8 @@ export function recordView(params: Record<string, string>, app: App): View {
   const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
   let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[] } | null = null;
   let issuing = false;
+  /** The overstay waiting for "Same position?" before its hand-off. */
+  let positionAsk: OffenceOffer | null = null;
   let disposed = false;
   let ticker: number | undefined;
   let loadVersion = 0;
@@ -250,7 +253,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         <div class="min-w-0">
           <p class="field-label">State of registration</p>
           <p class="font-plate text-lg font-semibold" data-testid="record-state-value">${state || '—'}</p>
-          <p class="text-xs ${assumed || !state ? 'text-amber-700' : 'text-neutral-600'}" data-testid="record-state-source">${stateSourceLabel(read)}</p>
+          <p class="text-xs ${assumed || !state ? 'text-alert-strong' : 'text-neutral-600'}" data-testid="record-state-source">${stateSourceLabel(read)}</p>
         </div>
         ${locked ? nothing : html`<button type="button" class="btn-secondary" data-testid="record-state-edit" @click=${() => { stateDraft = state || app.settings.defaultState || 'VIC'; app.update(); }}>${icon('edit')} Edit state</button>`}
       </section>`;
@@ -651,23 +654,33 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.toast('Timing stopped.', 'success');
   };
 
-  const currentPaymentSighting = async () => {
+  /** The stored sighting and the infringement it can still be issued for now (701 or 702), read afresh. */
+  const currentSighting = async () => {
     const sighting = await getScan(id);
     if (!sighting?.observationId) return;
     const [timing, sightings] = await Promise.all([
       getObservation(sighting.observationId), getScansForObservation(sighting.observationId),
     ]);
     const now = Date.now();
-    if (!timing || !canActOnSighting(sighting, timing, now) || (!timing.paymentOnly && now >= allowanceEnd(timing))) return;
-    const offer = recordedPaymentOffer(sighting, timing, sightings);
+    if (!timing || !canActOnSighting(sighting, timing, now)) return;
+    const offer = recordedOffer(sighting, timing, sightings);
     if (!offer) return;
+    // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
+    if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
     return { sighting, timing, offer, first: sightings.find((row) => row.id === timing.firstScanId) };
   };
 
   const openHandoff = async () => {
-    if (issuing || handoff || !canIssueInfringement()) return;
-    const current = await currentPaymentSighting();
+    if (issuing || handoff || positionAsk || !canIssueInfringement()) return;
+    const current = await currentSighting();
     if (!current || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) { await load(); return; }
+    if (disposed) return;
+    // As on the scan screen: an overstay goes on only after "Same position?" → Yes.
+    if (needsPositionCheck(current.sighting)) {
+      positionAsk = current.offer;
+      app.update();
+      return;
+    }
     const key = plateKey(current.sighting.plate);
     const [hotLists, permits] = await Promise.all([getHotLists(), getAllowLists()]);
     if (disposed || issuing || handoff) return;
@@ -679,6 +692,29 @@ export function recordView(params: Record<string, string>, app: App): View {
     handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan };
     void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
     app.update();
+  };
+
+  /** The answer is kept on the overstay record (evidence and hand-off), as on the scan screen. */
+  const answerPosition = async (same: boolean) => {
+    const offer = positionAsk;
+    positionAsk = null;
+    app.update();
+    if (!offer) return;
+    try {
+      const saved = await serialPayment(async () => {
+        const current = await currentSighting();
+        if (current?.offer.code !== offer.code) return false;
+        await saveScan({ ...current.sighting, positionCheck: { answer: same ? 'same' : 'moved', at: Date.now() } });
+        void logDiag('position_check', { view: 'record', plate: current.sighting.plate, listId: current.sighting.listId, scanId: id, samePosition: same, offence: offer.code });
+        return true;
+      });
+      await load();
+      if (!saved) app.toast('Sighting changed · review card.', 'warn');
+      else if (same) await openHandoff();
+      else app.toast('Moved position · no infringement.', 'info');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
   };
 
   const startInfringement = async () => {
@@ -697,8 +733,8 @@ export function recordView(params: Record<string, string>, app: App): View {
     let issuedNumber: string | undefined;
     let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
-      const current = await serialPayment(currentPaymentSighting);
-      if (!current || current.sighting.plate !== entry.plate || current.offer.timeFrom !== entry.offer.timeFrom
+      const current = await serialPayment(currentSighting);
+      if (!current || current.sighting.plate !== entry.plate || current.offer.code !== entry.offer.code || current.offer.timeFrom !== entry.offer.timeFrom
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
         || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) {
         void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
@@ -747,8 +783,8 @@ export function recordView(params: Record<string, string>, app: App): View {
     const ok = await app.confirm({ title: 'Dismiss payment alert?', body: 'Parking timing will continue.', confirmLabel: 'Dismiss' });
     if (!ok) return;
     await serialPayment(async () => {
-      const current = await currentPaymentSighting();
-      if (current) await saveScan({ ...current.sighting, paymentAlertDismissedAt: Date.now() });
+      const current = await currentSighting();
+      if (current?.offer.code === '702') await saveScan({ ...current.sighting, paymentAlertDismissedAt: Date.now() });
     });
     await load();
   };
@@ -786,7 +822,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       const loc = s.meta.location;
       const related = timeline.flatMap((record, index) => record.id !== s.id ? [{ record, number: index + 1 }] : []);
       const first = timeline.find((record) => record.id === observation?.firstScanId) ?? s;
-      const paymentOffer = observation ? recordedPaymentOffer(s, observation, timeline) : null;
+      const offer = observation ? recordedOffer(s, observation, timeline) : null;
       /** 31h.2: a scan with an issued infringement cannot be edited or deleted (IR-23). */
       const locked = !!s.infringement && s.infringement.status !== 'cancelled';
       return html`${header({
@@ -809,9 +845,9 @@ export function recordView(params: Record<string, string>, app: App): View {
             scan: s, timing: observation, now: Date.now(),
             restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
             photo: first.thumb.size ? urls.get(first.thumb) : undefined,
-            offer: paymentOffer,
-            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!paymentOffer && hasRecordedPaymentEvidence(s, paymentOffer, first),
-            paymentNeedsEvidence: !!paymentOffer && !hasRecordedPaymentEvidence(s, paymentOffer, first),
+            offer,
+            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!offer && hasRecordedPaymentEvidence(s, offer, first),
+            needsEvidence: !!offer && !hasRecordedPaymentEvidence(s, offer, first),
             rescan: list?.type === 'timed' && !isPlaceholderList(list) ? () => app.navigate(`/scan/${s.listId}`) : undefined,
             vehicleLeft: () => void endTiming(), issue: () => void openHandoff(), dismiss: () => void dismissPayment(),
           }) : nothing}
@@ -935,6 +971,7 @@ export function recordView(params: Record<string, string>, app: App): View {
           </div>
         `)}
         ${viewer.render()}
+        ${positionAsk ? positionCheckSheet({ offer: positionAsk, onAnswer: (same) => void answerPosition(same), onClose: () => { positionAsk = null; app.update(); } }) : nothing}
         ${handoff ? infringementHandoffSheet({
           first: handoff.plate, offer: handoff.offer, handoffVehicle: handoff.vehicle, plateSecond: handoff.second, fromScan: handoff.fromScan,
           onVehicle: (patch) => { if (handoff) handoff.vehicle = { ...handoff.vehicle, ...patch }; app.update(); },

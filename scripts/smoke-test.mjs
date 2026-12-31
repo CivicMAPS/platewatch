@@ -310,6 +310,19 @@ async function main() {
    * `selector` meets WCAG contrast against what is behind it (4.5:1; 3:1 for large text), icons
    * against 3:1. Colours are read through a canvas, so oklch and color-mix resolve like the page.
    */
+  /** The button is on the first screen of the page: visible without scrolling. */
+  const inView = async (selector) => {
+    await page.waitForSelector(selector, { visible: true, timeout: 20000 });
+    const at = await page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { y: scrollY, top: r.top, bottom: r.bottom, height: innerHeight }; });
+    if (at.y > 1 || at.top < 0 || at.bottom > at.height) throw new Error(`${selector} is not in view without scrolling: ${JSON.stringify(at)}`);
+  };
+  /** The newest scan record of a plate. */
+  const latestScan = (plate) => page.evaluate((p) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === p).sort((x, y) => y.createdAt - x.createdAt).map((x) => ({ id: x.id, outcome: x.outcome }))[0]);
+    };
+  }), plate);
   const checkContrast = async (selector, name) => {
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
@@ -769,6 +782,46 @@ async function main() {
   await page.waitForSelector('[data-testid=visitor-permit]', { hidden: true });
   await page.waitForFunction(() => /Visitor permit displayed/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
   await page.click('[data-testid=next-scan]');
+  // Owner 31/12/2026: a 728 is not lost when the alert screen is left. Its button is in view on the
+  // record without scrolling, and the officer says no permit is displayed before the hand-off.
+  {
+    const scanUrl = page.url();
+    await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+    await page.click('[data-testid=shutter]');
+    await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await type('[data-testid=plate-input]', 'QQQ444');
+    await page.click('[data-testid=check]');
+    await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
+    const pz = await latestScan('QQQ444');
+    await page.evaluate(() => {
+      window.EnforcementMAPS = {
+        officerNumber: '9001', handoffVersions: ['1.2'],
+        startInfringement: async (h) => { window.__permitHandoff = h; return { status: 'issued', number: '04471261121003836394', offenceCode: '728', issuedAt: Date.now() }; },
+      };
+    });
+    await page.goto(`${ORIGIN}/#/record/${pz.id}`);
+    await inView('[data-testid=record-issue-728]');
+    await shot('record-issue-728');
+    await checkContrast('[data-testid=record-permit-card]', 'record-permit-card');
+    await page.click('[data-testid=record-issue-728]');
+    await page.waitForSelector('[data-testid=confirm-ok]', { visible: true });
+    if (await page.$('[data-testid=handoff-sheet]')) throw new Error('728: hand-off opened before the permit question');
+    await page.click('[data-testid=confirm-ok]');
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.select('#handoff-registrationType', 'private');
+    await type('#handoff-make', 'Holden');
+    await page.select('#handoff-bodyType', 'hatchback');
+    await type('#handoff-colour', 'White');
+    await type('[data-testid=handoff-plate-again]', 'QQQ444');
+    await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+    if (await page.$('[data-testid=record-issue-728]')) throw new Error('an issued 728 is still offered on the record');
+    const sent = await page.evaluate(() => window.__permitHandoff);
+    if (sent?.offence.suggestedCode !== '728' || sent.sighting.scanId !== pz.id) throw new Error(`the 728 from the record is not on its scan: ${JSON.stringify(sent)?.slice(0, 400)}`);
+    await page.evaluate(() => { delete window.EnforcementMAPS; });
+    await page.goto(scanUrl);
+  }
   // Field report 27/12/2026: a border permit with no dates on record offered only "Record unconfirmed".
   await page.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('platewatch');
@@ -889,9 +942,25 @@ async function main() {
     await shot('red-sign-np-locked');
     await tap('[data-testid=red-sign-sheet] [data-testid=issue-infringement]');
     await page.waitForSelector('[data-testid=red-sign-sheet]', { hidden: true });
+    // Owner 31/12/2026: the 621 is on the record too, still held until 5 minutes.
+    const npScanUrl = page.url();
+    const np = await latestScan('NPK111');
+    await page.goto(`${ORIGIN}/#/record/${np.id}`);
+    await inView('[data-testid=record-issue-621]');
+    const npCard = () => page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText.replace(/\s+/g, ' '));
+    if (!/Prepare infringement · 621/.test(await npCard()) || !/Can issue from/.test(await npCard())) throw new Error(`621 record before 5 minutes: ${await npCard()}`);
+    await shot('record-issue-621-locked');
     await page.goto(`${ORIGIN}/#/`);
     await backdate(3);
-    await page.goBack();
+    await page.goto(`${ORIGIN}/#/record/${np.id}`);
+    await inView('[data-testid=record-issue-621]');
+    if (!/Issue infringement · 621/.test(await npCard()) || /Can issue from/.test(await npCard())) throw new Error(`621 record after 5 minutes: ${await npCard()}`);
+    await tap('[data-testid=record-issue-621]');
+    await page.waitForSelector('[data-testid=position-check]', { visible: true });
+    await tap('[data-testid=position-same]');
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.$eval('[data-testid=handoff-sheet] .btn-ghost:last-child', (b) => b.click());
+    await page.goto(npScanUrl);
     const open = await scanRedSign('NPK111');
     if (!/5 minutes passed/i.test(open) || !/Issue infringement · 621/.test(open) || /opens in/.test(open)) throw new Error(`no parking open: ${open}`);
     await shot('red-sign-np-open');
@@ -2007,7 +2076,7 @@ async function main() {
   await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
   await page.click(`[data-testid=alert-row][href="#/record/${second.id}"]`);
   await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
-  await page.$eval('[data-testid=record-sighting-card]', (el) => el.scrollIntoView({ block: 'center' }));
+  await inView('[data-testid=record-issue-701]');
   await shot('record-issue-701');
   await checkContrast('[data-testid=record-sighting-card]', 'record-overstay-card');
   await page.click('[data-testid=record-issue-701]');

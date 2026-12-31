@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
-import type { Observation, PaymentCheck, ScanRecord } from '../src/lib/types';
+import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, permitSightingEndsAt, recordedOffer, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
+import { issueLockedMs } from '../src/lib/offence';
+import type { Observation, PaymentCheck, PermitZoneList, PlateList, ScanRecord, TimedList } from '../src/lib/types';
 
 describe('describeOcr', () => {
   it('names the engine for ML Kit and patrol readings instead of "Manual entry" (field test 3QF90T)', () => {
@@ -115,8 +116,66 @@ describe('a recorded overstay (owner 29/12/2026: the 701 is not lost when the al
     expect(hasRecordedPaymentEvidence(typed, recordedOffer(typed, timing, [])!)).toBe(false);
   });
 
-  it('leaves No Parking (621) to its own screen', () => {
-    expect(recordedOffer(second, { ...timing, redSign: 'no_parking' }, [])).toBeNull();
+  it('offers No Parking (621) too, still held until 5 minutes from the first sighting (owner 31/12/2026)', () => {
+    const noParking = { ...timing, redSign: 'no_parking', limitMinutes: 2, graceMinutes: 3 } as Observation;
+    const scan = { ...second, meta: { ...second.meta, capturedAt: start + 3 * minute } };
+    const offer = recordedOffer(scan, noParking, [])!;
+    expect(offer).toMatchObject({ code: '621', basis: 'no_parking', issueFrom: start + 5 * minute });
+    expect(issueLockedMs(offer, start + 4 * minute)).toBe(minute);
+    expect(issueLockedMs(offer, start + 5 * minute)).toBe(0);
+    expect(recordedOffer({ ...scan, alertDismissal: { reason: 'warning', at: start + 6 * minute } }, noParking, [])).toBeNull();
+    expect(recordedOffer({ ...scan, meta: { ...scan.meta, capturedAt: start + minute } }, noParking, [])).toBeNull();
+  });
+});
+
+describe('a recorded permit-zone flag (owner 31/12/2026: the 728 is not lost when the alert screen is left)', () => {
+  // Monday 30 November 2026, local time.
+  const at = (h: number, m = 0) => new Date(2026, 10, 30, h, m).getTime();
+  const midnight = new Date(2026, 11, 1).getTime();
+  const everyDay = [0, 1, 2, 3, 4, 5, 6];
+  const segment = { street: 'Smith Street', fromStreet: 'A St', toStreet: 'B St', side: 'north' };
+  const seen = (h: number, schedule?: PermitZoneList['schedule']) => ({
+    id: 'pz', key: 'QXS987', plate: 'QXS987', listId: 'zone', observationId: null, outcome: 'permit_unconfirmed', createdAt: at(h),
+    meta: { capturedAt: at(h), permitZone: { councilCode: 'com', rpa: '7', segment, ...(schedule ? { schedule } : {}) } },
+  }) as unknown as ScanRecord;
+
+  it('ends with the permit hours the scan was taken in, and never after that day', () => {
+    const hours = [{ days: everyDay, allDay: false, startTime: '08:00', endTime: '18:00' }] as NonNullable<PermitZoneList['schedule']>;
+    expect(permitSightingEndsAt(seen(10, hours))).toBe(at(18));
+    expect(permitSightingEndsAt(seen(10))).toBe(midnight);
+    expect(permitSightingEndsAt(seen(10, [{ days: everyDay, allDay: true, startTime: '', endTime: '' }] as NonNullable<PermitZoneList['schedule']>))).toBe(midnight);
+  });
+
+  it('on a timed kerb, ends when its permit hours do or its next time limit starts', () => {
+    const kerb = {
+      type: 'timed', id: 'zone', segment,
+      restrictions: [{ id: 'r', code: '2P', days: everyDay, allDay: false, startTime: '14:00', endTime: '17:00', limitMinutes: 120, graceMinutes: 0, description: '' }],
+      untimedControls: [{ control: 'permit_zone', label: 'PZ', extent: 'whole', days: everyDay, allDay: false, startTime: '08:00', endTime: '20:00' }],
+    } as unknown as TimedList;
+    expect(permitSightingEndsAt(seen(10), kerb)).toBe(at(14));
+    expect(permitSightingEndsAt(seen(18), kerb)).toBe(at(20));
+    // Another list's signs say nothing about this scan.
+    expect(permitSightingEndsAt(seen(10), { ...kerb, id: 'other' } as PlateList)).toBe(midnight);
+  });
+
+  it('can be acted on until then, from the latest sighting of the plate only', () => {
+    const scan = seen(10);
+    expect(canActOnPermitSighting(scan, [scan], null, at(23))).toBe(true);
+    expect(canActOnPermitSighting(scan, [scan], null, midnight)).toBe(false);
+    const later = { ...seen(11), id: 'later' };
+    expect(canActOnPermitSighting(scan, [scan, later], null, at(12))).toBe(false);
+    expect(canActOnPermitSighting(later, [scan, later], null, at(12))).toBe(true);
+    expect(canActOnPermitSighting(scan, [scan, { ...later, key: 'OTHER1' }], null, at(12))).toBe(true);
+  });
+
+  it('is closed by a dismissal, a warning, an issued notice or a permit found since', () => {
+    const scan = seen(10);
+    const open = (patch: Partial<ScanRecord>) => canActOnPermitSighting({ ...scan, ...patch }, [scan], null, at(11));
+    expect(open({ alertDismissal: { reason: 'visitor_permit', at: at(10, 5) } })).toBe(false);
+    expect(open({ infringement: { status: 'issued' } as ScanRecord['infringement'] })).toBe(false);
+    expect(open({ infringement: { status: 'cancelled' } as ScanRecord['infringement'] })).toBe(true);
+    expect(open({ outcome: 'permit_valid' })).toBe(false);
+    expect(open({ meta: { ...scan.meta, permitZone: undefined } })).toBe(false);
   });
 });
 

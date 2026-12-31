@@ -196,6 +196,18 @@ export function periodInForce(periods: readonly Pick<UntimedControl, 'days' | 'a
   return periods.some((p, i) => !!instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at));
 }
 
+/** When the periods in force at `at` end (the latest of them), or null when none is. */
+export function periodsEnd(periods: readonly Pick<UntimedControl, 'days' | 'allDay' | 'startTime' | 'endTime'>[], at: number): number | null {
+  const ends = periods.flatMap((p, i) => instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at)?.end ?? []);
+  return ends.length ? Math.max(...ends) : null;
+}
+
+/** When a timed kerb stops being the permit zone it is at `at`: its PZ hours end, or a time limit or red sign starts. */
+export function permitZoneEnd(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): number | null {
+  const end = periodsEnd([...(list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), ...list.restrictions.filter((r) => isPermitZoneCode(r.code))], at);
+  return end === null ? null : Math.min(end, nextRestrictionStart(list, at)?.start ?? end);
+}
+
 /**
  * The PZ rules on a timed kerb in force at `at`: "PZ at all other times" beside a 2P sign, permit
  * zone hours, or a restriction row coded PZ (field report 22/12/2026).

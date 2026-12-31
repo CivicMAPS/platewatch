@@ -1,8 +1,11 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
-import type { Observation, ScanRecord } from './types';
+import type { Observation, PlateList, ScanRecord } from './types';
 import { dismissalEndsAlert } from './dismissal';
+import { openPermitSighting } from './infringement';
 import { allowanceEnd, offenceFor, type OffenceOffer } from './offence';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, timingPaymentFromScans, type PaymentEvidence } from './paymentLookup';
+import { periodsEnd, permitZoneEnd } from './restriction';
+import { timingWindowEnd } from './time';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
 
@@ -47,16 +50,16 @@ export function recordedPaymentOffer(scan: ScanRecord, timing: Observation, sigh
 
 /**
  * The infringement a record can still be issued for (owner 29/12/2026): the overstay the second scan
- * already proved (701), or its payment offence (702). It uses that scan's own time, so leaving the
+ * already proved (701, or 621 at a No Parking sign), or its payment offence (702). It uses that scan's own time, so leaving the
  * alert screen loses nothing and no third scan is needed. Whether it may be acted on now is
- * `canActOnSighting`. A No Parking timing (621) is issued from the scan result only.
+ * `canActOnSighting`; a 621 also waits for its `issueFrom`.
  */
 export function recordedOffer(scan: ScanRecord, timing: Observation, sightings: readonly ScanRecord[]): RecordedPaymentOffer | null {
   if (scan.outcome !== 'overstay') return recordedPaymentOffer(scan, timing, sightings);
   const at = scan.meta.capturedAt;
   if (dismissalEndsAlert(scan.alertDismissal?.reason) || scan.paymentConflict || at < timing.startedAt || at >= timing.windowEndsAt) return null;
   const offer = offenceFor(timing, at);
-  return offer?.code === '701' ? offer : null;
+  return offer?.code === '701' || offer?.code === '621' ? offer : null;
 }
 
 export function hasRecordedPaymentEvidence(scan: ScanRecord, offer: RecordedPaymentOffer, first?: ScanRecord): boolean {
@@ -64,8 +67,29 @@ export function hasRecordedPaymentEvidence(scan: ScanRecord, offer: RecordedPaym
   return !missingExpiredTicketPhoto(offer.paymentEvidence?.check, scan.meta.capturedAt);
 }
 
-/** Issuance from an open record requires the latest sighting and time still within the limit. */
+/*
+ * How long a sighting can still be issued from its record (owner 31/12/2026: a limited time after
+ * leaving the alert screen). Every offence follows the same rule: the latest sighting only, and only
+ * until its restriction period ends or midnight, whichever is first. A set number of minutes, if the
+ * council wants one, belongs in these two functions.
+ */
+
+/** 701, 702 and 621: the timing carries that end as `windowEndsAt`. */
 export function canActOnSighting(scan: ScanRecord, timing: Observation, now: number): boolean {
   return timing.status === 'active' && timing.lastScanId === scan.id && now < timing.windowEndsAt
     && (!scan.infringement || scan.infringement.status === 'cancelled');
+}
+
+/** 728: the end of the permit hours the scan was taken in, or midnight. The kerb's signs give a timed kerb's hours. */
+export function permitSightingEndsAt(scan: Pick<ScanRecord, 'listId' | 'meta'>, list?: PlateList | null): number {
+  const at = scan.meta.capturedAt;
+  const schedule = scan.meta.permitZone?.schedule;
+  const end = schedule?.length ? periodsEnd(schedule, at) : list?.type === 'timed' && list.id === scan.listId ? permitZoneEnd(list, at) : null;
+  return timingWindowEnd(at, end ?? Infinity);
+}
+
+/** 728: there is no timing, so a later scan of the plate anywhere replaces this one. */
+export function canActOnPermitSighting(scan: ScanRecord, sightings: readonly ScanRecord[], list: PlateList | null | undefined, now: number): boolean {
+  return !!scan.meta.permitZone && openPermitSighting(scan) && now < permitSightingEndsAt(scan, list)
+    && !sightings.some((s) => s.id !== scan.id && s.key === scan.key && s.meta.capturedAt > scan.meta.capturedAt);
 }

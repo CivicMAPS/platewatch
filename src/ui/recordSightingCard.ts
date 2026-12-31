@@ -1,11 +1,11 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
-import { allowanceEnd, offenceFor, type OffenceOffer } from '../lib/offence';
+import { allowanceEnd, issueLockedMs, offenceFor, type OffenceOffer } from '../lib/offence';
 import { canActOnSighting, timingState } from '../lib/recordSummary';
 import { spaceTypeOf } from '../lib/restriction';
 import { formatClock, formatDuration } from '../lib/time';
 import type { Observation, ScanRecord, TimedRestriction } from '../lib/types';
-import { icon, statusPill } from './components';
+import { icon, plateBadge, statusPill } from './components';
 
 function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -51,7 +51,8 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const nowOffer = state === 'running' ? offenceFor(timing, now) : null;
   const checkPayment = !offer && nowOffer?.code === '702' && nowOffer.internalVariant === 'expired_session' && !scan.paymentConflict && !scan.paymentAlertDismissedAt;
   const open = canActOnSighting(scan, timing, now);
-  const overstayAction = open && offer?.code === '701';
+  const overstayAction = open && (offer?.code === '701' || offer?.code === '621');
+  const locked = issueLockedMs(offer, now) > 0;
   const paymentAction = open && !overdue && offer?.code === '702';
   const paymentTone = 'chip border-alert-border bg-alert-bg text-xs font-bold uppercase text-alert-strong';
   const status = overdue ? statusPill('overdue', `Overdue +${elapsed(now - deadline)}`)
@@ -83,7 +84,7 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const space = restriction ? spaceTypeOf(restriction) : scan.payment?.source;
   const rescanLabel = timing.redSign || overstayAction ? 'Re-scan' : overdue ? 'Re-scan for overstay' : 'Re-scan for payment';
 
-  return html`<section class="card mt-4 min-w-0 rounded-xl" aria-label="Sighting timing" data-testid="record-sighting-card">
+  return html`<section class="card my-3 min-w-0 rounded-xl" aria-label="Sighting timing" data-testid="record-sighting-card">
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div class="flex min-w-0 items-center gap-3">
         <div class="shrink-0 text-center leading-tight text-active-strong">
@@ -114,7 +115,8 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
     ${timing.closedReason === 'seen_elsewhere' ? html`<p class="mt-2 text-sm" data-testid="timing-seen-elsewhere">Closed · seen elsewhere${timing.closedByScanId ? html` · <a class="link" href="#/record/${timing.closedByScanId}">View scan</a>` : nothing}</p>` : nothing}
     ${open ? html`<div class="mt-4 flex flex-wrap gap-2">
       ${overstayAction && canIssue
-        ? html`<button type="button" class="btn-primary w-full" data-testid="record-issue-701" @click=${issue}>Issue infringement · 701 →</button>`
+        ? html`<button type="button" class="btn-primary w-full" data-testid=${`record-issue-${offer.code}`} @click=${issue}>${locked ? 'Prepare' : 'Issue'} infringement · ${offer.code} →</button>
+          ${locked ? html`<p class="w-full text-sm" data-testid="record-issue-from">Can issue from <span class="font-plate">${formatClock(offer.issueFrom!)}</span></p>` : nothing}`
         : nothing}
       ${overstayAction && needsEvidence ? html`<p class="w-full text-sm">Capture a photo before issuing an infringement.</p>` : nothing}
       ${paymentAction && canIssue
@@ -126,5 +128,28 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
         ? html`<button type="button" class="btn-secondary flex-1 px-2 text-sm" data-testid="record-dismiss-payment" @click=${dismiss}>Dismiss</button>`
         : html`<button type="button" class="btn-secondary flex-1 px-2 text-sm" data-testid="record-vehicle-left" @click=${vehicleLeft}>Vehicle left</button>`}
     </div>` : nothing}
+  </section>`;
+}
+
+/** A permit-zone scan with no valid permit that can still be acted on (728). There is no timing to show. */
+export function recordPermitCard({ scan, offer, canIssue, needsEvidence, issue, addPermit }: {
+  scan: ScanRecord;
+  offer: OffenceOffer;
+  canIssue: boolean;
+  needsEvidence: boolean;
+  issue: () => void;
+  addPermit: () => void;
+}): TemplateResult {
+  const area = scan.meta.permitZone?.rpa;
+  return html`<section class="card my-3 min-w-0 rounded-xl" aria-label="Permit check" data-testid="record-permit-card">
+    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      ${plateBadge(scan.plate, 'lg')}
+      <p class="text-sm">Permit zone${area ? html` <span class="font-plate">${area}</span>` : nothing} · seen <span class="font-plate">${formatClock(scan.meta.capturedAt)}</span></p>
+    </div>
+    <div class="mt-4 grid gap-2">
+      ${canIssue ? html`<button type="button" class="btn-primary w-full" data-testid="record-issue-728" @click=${issue}>Issue infringement · ${offer.code} →</button>` : nothing}
+      ${needsEvidence ? html`<p class="text-sm">Capture a photo before issuing an infringement.</p>` : nothing}
+      <button type="button" class="btn-secondary w-full" data-testid="record-add-permit" @click=${addPermit}>${icon('plus')} Add permit</button>
+    </div>
   </section>`;
 }

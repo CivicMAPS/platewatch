@@ -7,21 +7,21 @@ import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
-import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
+import { deleteScan, getFlags, getList, getObservation, getScan, getScansForObservation, getScansSince, putObservation, savePermitOnScan, saveScan, setTimingMake, setTimingState } from '../../lib/db';
+import { allowanceEnd, paidBeyondAllowance, permitZoneOffer, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer } from '../../lib/recordSummary';
+import { canActOnPermitSighting, canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedOffer, type RecordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
 import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
-import type { LookalikeLink, Observation, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
+import type { LookalikeLink, Observation, PermitZoneList, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
-import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck, type InfringementHandoff, type InfringementResult } from '../../lib/infringement';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
 import { logAudit } from '../../lib/audit';
 import { SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib/issuance';
@@ -35,13 +35,13 @@ import { sightingExpired } from '../../lib/timingLife';
 import { getOutbox, type OutboxItem } from '../../lib/db';
 import { evidenceViewer } from '../evidenceViewer';
 import { scanLocationMap } from '../scanLocationMap';
-import { recordSightingCard } from '../recordSightingCard';
+import { recordPermitCard, recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { positionCheckSheet } from '../positionCheckSheet';
 import { comboField } from '../comboField';
 import { canonicalOption, handoffVehicleFrom, plateReentry, VEHICLE_MAKES, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import { permitToSave, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
+import { applyingPermit, permitToSave, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { findPermits } from '../../lib/engine';
@@ -180,12 +180,14 @@ export function recordView(params: Record<string, string>, app: App): View {
   let list: PlateList | undefined;
   let observation: Observation | undefined;
   let timeline: ScanRecord[] = [];
+  /** Scans saved since this permit-zone scan: a later one of the plate replaces it. */
+  let since: ScanRecord[] = [];
   let integrity: 'unchecked' | 'checking' | 'ok' | 'mismatch' = 'unchecked';
   let exif: ReturnType<typeof readExifSummary> | null = null;
   const urls = new UrlBag();
   const viewer = evidenceViewer(() => app.update());
   const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
-  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[] } | null = null;
+  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[]; checkedAt: number } | null = null;
   let issuing = false;
   /** The overstay waiting for "Same position?" before its hand-off. */
   let positionAsk: OffenceOffer | null = null;
@@ -402,11 +404,12 @@ export function recordView(params: Record<string, string>, app: App): View {
       app.navigate('/', true);
       return;
     }
-    const [currentList, timing, sightings, outbox] = await Promise.all([
+    const [currentList, timing, sightings, outbox, later] = await Promise.all([
       isNoList(s.listId) ? NO_LIST : isSharedHotList(s.listId) ? getSharedHotLists().then((all) => all.find((l) => l.id === s.listId)) : getList(s.listId),
       s.observationId ? getObservation(s.observationId) : undefined,
       s.observationId ? getScansForObservation(s.observationId) : [],
       getOutbox(),
+      s.outcome === 'permit_unconfirmed' ? getScansSince(s.createdAt) : [],
     ]);
     if (disposed || version !== loadVersion) return;
     // A corrected plate can join another car's timing: a make or state being typed was not for that one (review of #201).
@@ -415,6 +418,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     list = currentList;
     observation = timing;
     timeline = sightings;
+    since = later;
     delivery = outbox.filter((item) => (item.kind === 'scan' && item.id === s.id) ||
       (item.kind === 'observation' && item.id === s.observationId));
     app.update();
@@ -474,6 +478,11 @@ export function recordView(params: Record<string, string>, app: App): View {
 
   /* ───── Field report 22/12/2026: a permit added to a plate already scanned (permit-zone checks) ───── */
   let permitForm: FieldPermitForm | null = null;
+
+  const hasPermitEvidence = (s: ScanRecord): boolean => s.image.size > 0 && s.captureMethod !== 'typed';
+  /** A 728 can still be issued from this record: the zone's list is here and the scan is still current. */
+  const permitSightingOpen = (s: ScanRecord): boolean => !s.observationId
+    && (list?.type === 'permit_zone' || list?.type === 'timed') && canActOnPermitSighting(s, since, list, Date.now());
 
   /** A permit can be added here: a permit-zone check whose 728 flag is still open. */
   const canAddPermit = (s: ScanRecord): boolean => !!scanPermitZone(s, list) && !permitZoneFlagClosed(s);
@@ -654,29 +663,54 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.toast('Timing stopped.', 'success');
   };
 
-  /** The stored sighting and the infringement it can still be issued for now (701 or 702), read afresh. */
-  const currentSighting = async () => {
+  /**
+   * The stored sighting and the infringement it can still be issued for now, read afresh: 701, 702 or
+   * 621 on its timing, 728 on the permit-zone scan itself.
+   */
+  type Current = { sighting: ScanRecord; offer: RecordedPaymentOffer; evidence: boolean } & (
+    | { kind: 'timing'; timing: Observation; first?: ScanRecord }
+    | { kind: 'permit'; zone: PermitZoneList; held: ReturnType<typeof findPermits> });
+  const currentSighting = async (): Promise<Current | undefined> => {
     const sighting = await getScan(id);
-    if (!sighting?.observationId) return;
+    if (!sighting) return;
+    const now = Date.now();
+    if (!sighting.observationId) {
+      const [kerb, later, allow, flags] = await Promise.all([getList(sighting.listId), getScansSince(sighting.createdAt), getAllowLists(), getFlags()]);
+      const zone = scanPermitZone(sighting, kerb);
+      if (!zone || !canActOnPermitSighting(sighting, later, kerb, now)) return;
+      return {
+        kind: 'permit', sighting, zone, offer: permitZoneOffer(sighting.meta.capturedAt), evidence: hasPermitEvidence(sighting),
+        held: findPermits(sighting.plate, zone, [...allow, ...fieldPermitList(flags)], sighting.meta.capturedAt),
+      };
+    }
     const [timing, sightings] = await Promise.all([
       getObservation(sighting.observationId), getScansForObservation(sighting.observationId),
     ]);
-    const now = Date.now();
     if (!timing || !canActOnSighting(sighting, timing, now)) return;
     const offer = recordedOffer(sighting, timing, sightings);
     if (!offer) return;
     // Past the time limit a payment offence gives way to the overstay, which needs a scan of its own.
     if (offer.code === '702' && !timing.paymentOnly && now >= allowanceEnd(timing)) return;
-    return { sighting, timing, offer, first: sightings.find((row) => row.id === timing.firstScanId) };
+    const first = sightings.find((row) => row.id === timing.firstScanId);
+    return { kind: 'timing', sighting, timing, offer, evidence: hasRecordedPaymentEvidence(sighting, offer, first), ...(first ? { first } : {}) };
   };
 
   const openHandoff = async () => {
     if (issuing || handoff || positionAsk || !canIssueInfringement()) return;
     const current = await currentSighting();
-    if (!current || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) { await load(); return; }
+    if (!current?.evidence) { await load(); return; }
     if (disposed) return;
+    let checkedAt = 0;
+    if (current.kind === 'permit') {
+      // A permit put on the lists or added since the scan settles it.
+      if (applyingPermit(current.held)) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
+      // Away from the alert, the officer says the vehicle was looked at: the time goes on the hand-off.
+      if (!await app.confirm({ title: 'No permit displayed?', body: 'Check the windscreen for a resident or visitor permit first.', confirmLabel: 'No permit displayed' })) return;
+      checkedAt = Date.now();
+      if (disposed) return;
+    }
     // As on the scan screen: an overstay goes on only after "Same position?" → Yes.
-    if (needsPositionCheck(current.sighting)) {
+    if (current.kind === 'timing' && needsPositionCheck(current.sighting)) {
       positionAsk = current.offer;
       app.update();
       return;
@@ -688,9 +722,9 @@ export function recordView(params: Record<string, string>, app: App): View {
       ?? permits.flatMap((row) => row.entries).find((entry) => entry.key === key);
     // As on the scan screen (owner 09/12/2026): an exact entry wins, the sighting's read make,
     // colour and state fill the gaps, a blank registration type starts as Private.
-    const start = handoffVehicleFrom(exact as Partial<VehicleDetails> | undefined, sightingVehicle(current.sighting, current.first));
-    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan };
-    void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
+    const start = handoffVehicleFrom(exact as Partial<VehicleDetails> | undefined, sightingVehicle(current.sighting, current.kind === 'timing' ? current.first : undefined));
+    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan, checkedAt };
+    void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.kind === 'timing' ? current.timing.id : undefined, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
     app.update();
   };
 
@@ -736,25 +770,39 @@ export function recordView(params: Record<string, string>, app: App): View {
       const current = await serialPayment(currentSighting);
       if (!current || current.sighting.plate !== entry.plate || current.offer.code !== entry.offer.code || current.offer.timeFrom !== entry.offer.timeFrom
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
-        || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) {
+        || !current.evidence) {
         void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
         app.toast('Sighting changed · review card.', 'warn');
         return;
       }
       const currentList = await getList(current.sighting.listId);
-      if (currentList?.type !== 'timed' || disposed) return;
-      const payload = buildHandoff({
-        handoffId: crypto.randomUUID(), list: currentList, observation: current.timing, scan: current.sighting,
-        firstScan: current.first, offer: current.offer, paymentEvidence: current.offer.paymentEvidence, officerNumber: officerNumber(app.settings.officerNumber),
+      if (disposed) return;
+      const shared = {
+        handoffId: crypto.randomUUID(), scan: current.sighting, officerNumber: officerNumber(app.settings.officerNumber),
         device: navigator.userAgent, vehicle: entry.vehicle, plateSecondEntry: { plate: entry.second, at: Date.now() },
-      });
+      };
+      let payload: InfringementHandoff;
+      if (current.kind === 'permit') {
+        if (applyingPermit(current.held)) throw new Error('A valid permit for this zone is now held for this plate. Check the vehicle again.');
+        if (currentList?.type !== 'permit_zone' && currentList?.type !== 'timed') return;
+        payload = buildPermitZoneHandoff({
+          ...shared, list: currentList, zone: { councilCode: current.zone.councilCode, rpa: current.zone.rpa },
+          permitsOnRecord: current.held.length, checkedAt: entry.checkedAt,
+        });
+      } else {
+        if (currentList?.type !== 'timed') return;
+        payload = buildHandoff({
+          ...shared, list: currentList, observation: current.timing, firstScan: current.first,
+          offer: current.offer, paymentEvidence: current.offer.paymentEvidence,
+        });
+      }
       handoffId = payload.handoffId;
       // Before the wizard: no number is allocated for a hand-off the host would reject.
       await assertHostAcceptsHandoff(host(), payload);
-      void logAudit('infringement_start', { ...ids, handoffId, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, officerNumber: payload.officerNumber, vehicle: entry.vehicle });
+      void logAudit('infringement_start', { ...ids, handoffId, observationId: current.kind === 'timing' ? current.timing.id : undefined, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, officerNumber: payload.officerNumber, vehicle: entry.vehicle });
       stage = 'wizard';
       const startedAt = Date.now();
-      const result = await start(payload);
+      const result: InfringementResult = await start(payload);
       void logAudit('infringement_result', { ...ids, handoffId, status: result.status, number: result.number, offenceCode: result.offenceCode, offenceOverridden: !!result.offenceCode && result.offenceCode !== current.offer.code, sync: result.sync, ms: Date.now() - startedAt });
       if (!result.number) return;
       issuedNumber = result.number;
@@ -763,6 +811,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         const fresh = await getScan(id);
         if (fresh?.infringement?.number === result.number) return;
         if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) throw new Error(notAttached(result.number!));
+        if (current.kind === 'permit') { await saveScan(applyPermitZoneResult(fresh, payload, result)); return; }
         const timing = await getObservation(current.timing.id);
         const out = applyInfringementResult({ scan: fresh, observation: timing ?? current.timing, handoff: payload, result });
         await saveScan(out.scan, result.status === 'issued' && timing?.status === 'active' && timing.lastScanId === id ? out.observation : undefined);
@@ -797,7 +846,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       if (disposed) return;
       if (scan) scanMap.setScans([scan]);
       ticker = window.setInterval(() => {
-        if (observation?.status === 'active' && !document.hidden) app.update();
+        if ((observation?.status === 'active' || (scan && permitSightingOpen(scan))) && !document.hidden) app.update();
       }, 1000);
       hasBundle = !!(scan?.infringement && (await getBundle(scan.infringement.number))?.record);
       if (scan?.infringement) await loadService(scan.infringement.number);
@@ -825,6 +874,24 @@ export function recordView(params: Record<string, string>, app: App): View {
       const offer = observation ? recordedOffer(s, observation, timeline) : null;
       /** 31h.2: a scan with an issued infringement cannot be edited or deleted (IR-23). */
       const locked = !!s.infringement && s.infringement.status !== 'cancelled';
+      const evidence = !!offer && hasRecordedPaymentEvidence(s, offer, first);
+      // Owner 31/12/2026: a card with something to do comes first, its button in view without scrolling.
+      const actionFirst = !!observation && canActOnSighting(s, observation, Date.now());
+      const sightingCard = observation ? recordSightingCard({
+            scan: s, timing: observation, now: Date.now(),
+            restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
+            photo: first.thumb.size ? urls.get(first.thumb) : undefined,
+            offer,
+            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && evidence,
+            needsEvidence: !!offer && !evidence,
+            rescan: list?.type === 'timed' && !isPlaceholderList(list) ? () => app.navigate(`/scan/${s.listId}`) : undefined,
+            vehicleLeft: () => void endTiming(), issue: () => void openHandoff(), dismiss: () => void dismissPayment(),
+          }) : nothing;
+      const permitOpen = permitSightingOpen(s);
+      const permitCard = permitOpen ? recordPermitCard({
+        scan: s, offer: permitZoneOffer(s.meta.capturedAt), canIssue: !issuing && canIssueInfringement() && hasPermitEvidence(s), needsEvidence: !hasPermitEvidence(s),
+        issue: () => void openHandoff(), addPermit: () => openPermitForm(),
+      }) : nothing;
       return html`${header({
           title: s.plate,
           subtitle: list ? list.name : 'Scan record',
@@ -832,6 +899,8 @@ export function recordView(params: Record<string, string>, app: App): View {
           actions: s.image.size ? html`<button type="button" class="btn-chrome" aria-label="Share evidence" @click=${share}>${icon('share')}</button>` : undefined,
         })}
         ${page(html`
+          ${actionFirst ? sightingCard : nothing}
+          ${permitCard}
           <div class="grid items-start gap-3 md:grid-cols-2">
             ${s.image.size ? html`<button type="button" class="block min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-primary" aria-label="Open evidence image" aria-haspopup="dialog"
                 data-testid="open-evidence-viewer" @click=${() => viewer.open(urls.get(s.image), `Evidence photo for ${s.plate}`)}>
@@ -840,17 +909,8 @@ export function recordView(params: Record<string, string>, app: App): View {
               : html`<p class="card text-sm text-neutral-600">Typed sighting · no photo captured</p>`}
             ${loc ? scanMap.render() : nothing}
           </div>
-          <div class="mt-3 flex flex-wrap items-center gap-2">${observation ? nothing : plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s, sightingExpired(s, observation, Date.now()))}<time class="text-xs text-neutral-600">${formatStamp(s.meta.capturedAt)}</time>${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
-          ${observation ? recordSightingCard({
-            scan: s, timing: observation, now: Date.now(),
-            restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
-            photo: first.thumb.size ? urls.get(first.thumb) : undefined,
-            offer,
-            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!offer && hasRecordedPaymentEvidence(s, offer, first),
-            needsEvidence: !!offer && !hasRecordedPaymentEvidence(s, offer, first),
-            rescan: list?.type === 'timed' && !isPlaceholderList(list) ? () => app.navigate(`/scan/${s.listId}`) : undefined,
-            vehicleLeft: () => void endTiming(), issue: () => void openHandoff(), dismiss: () => void dismissPayment(),
-          }) : nothing}
+          <div class="mt-3 flex flex-wrap items-center gap-2">${observation || permitOpen ? nothing : plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s, sightingExpired(s, observation, Date.now()))}<time class="text-xs text-neutral-600">${formatStamp(s.meta.capturedAt)}</time>${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
+          ${actionFirst ? nothing : sightingCard}
           ${isConfigured() && delivery.length ? html`<section class="card mt-3 text-sm" aria-label="Delivery status"><ul class="grid gap-1">
             ${delivery.map((item) => html`<li>${item.kind === 'scan' ? 'Scan' : 'Timing'} · ${item.rejected ? 'Rejected' : 'Pending sync'}${item.lastError ? ` · ${item.lastError}` : ''}</li>`)}
           </ul></section>` : nothing}
@@ -873,7 +933,7 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${stateCard(s, first, locked)}
           ${locked ? nothing : makeCard(s, first)}
           ${permitZoneNote(s)}
-          ${!locked && canAddPermit(s)
+          ${!locked && !permitOpen && canAddPermit(s)
             ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="record-add-permit" @click=${() => openPermitForm()}>${icon('plus')} Add permit</button>`
             : nothing}
           ${permitForm ? fieldPermitSheet({

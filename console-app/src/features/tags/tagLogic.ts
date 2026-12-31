@@ -10,7 +10,7 @@ export type Tag = {
 export type TagsResponse = { tags: Tag[]; reasons: Record<string, string> };
 export type TagShow = 'active' | 'removed' | 'all';
 
-export const TAG_KIND: Record<string, string> = { disability: 'Disability permit', px2: 'PX2 permit', emergency: 'Emergency services', permit: 'Resident permit' };
+export const TAG_KIND: Record<string, string> = { disability: 'Disability permit', px2: 'PX2 permit', emergency: 'Emergency services', permit: 'Resident permit', visitor: 'Visitor permit' };
 /** Removals made on a handset (the console's own reasons come from the server). */
 export const DEVICE_REASON: Record<string, string> = { not_confirmed: 'Not confirmed at a vehicle check', removed_on_device: 'Removed on the handset (development)' };
 
@@ -26,7 +26,7 @@ const permitDetails = (t: Tag) => {
 export function tagPlace(t: Tag): string {
   if (t.where) {
     const where = [t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' ');
-    return [where, ...(t.source === 'manual' ? [...permitDetails(t), 'added at the vehicle'] : [])].filter(Boolean).join(' · ');
+    return [where, ...(t.source === 'manual' ? [...permitDetails(t), 'added at the vehicle'] : t.kind === 'visitor' ? permitDetails(t) : [])].filter(Boolean).join(' · ');
   }
   return [...permitDetails(t), t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · ');
 }

@@ -13,7 +13,8 @@
  * the timing; if it is over even that, the overstay stands.
  */
 import { disabilityDoubles, isDisabilityOnlyRestriction, withDisabilityConcession, type PermitScope } from './engine';
-import { formatCountdown, localDateString } from './time';
+import { formatCountdown, formatIsoDate, localDateString } from './time';
+import { tagSeenDay } from './visitorTag';
 import { issueLockedMs, type OffenceOffer } from './offence';
 import type { DismissReason, Observation, OfficialWarning, PlateFlag, PlateFlagKind, ScanRecord } from './types';
 import { plateKey } from './plate';
@@ -33,7 +34,7 @@ export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; h
   { reason: 'driver_returned', label: 'DRTV · driver returned to vehicle', hint: 'The driver returned before the infringement was issued. No infringement; the timing closes. No tag.', offenceOnly: true },
   { reason: 'warning', label: 'Official warning', hint: 'An official warning for this offence, no infringement issued. Saved to the vehicle\'s record history; the timing closes.', offenceOnly: true },
   // Field report 22/12/2026: a permit-zone (728) flag, dismissed at the vehicle. No timer either way.
-  { reason: 'visitor_permit', label: 'Visitor permit displayed', hint: 'A visitor permit for this area displayed on the vehicle. No 728; the read is kept as recorded. No tag.', permitZoneOnly: true },
+  { reason: 'visitor_permit', label: 'Visitor permit displayed', hint: 'A visitor permit for this area displayed on the vehicle. No 728; the read is kept. Plate is tagged: its next alert in this area asks you to check for the permit.', permitZoneOnly: true },
   { reason: 'rpa_displayed', label: 'Physical RPA displayed (not yet digital)', hint: 'Enter the permit details. No 728 when the permit covers this area; the permit is kept for later scans.', permitZoneOnly: true },
 ];
 
@@ -74,13 +75,19 @@ export const FLAG_MESSAGE: Record<PlateFlagKind, string> = {
   disability: 'Previous disability permit vehicle — check vehicle for displayed permit',
   px2: 'PX2 permit vehicle — check vehicle for displayed permit',
   permit: 'Previous resident permit vehicle — check vehicle for displayed permit',
+  visitor: 'Previous visitor permit vehicle — check vehicle for displayed permit',
 };
+
+/** The check a tag asks for in a permit zone, with the 728 alert. */
+export const zoneTagText = (f: PlateFlag): string =>
+  f.kind === 'visitor' ? `Visitor permit seen here ${formatIsoDate(tagSeenDay(f))} · check for one today` : FLAG_MESSAGE[f.kind];
 
 export const FLAG_LABEL: Record<PlateFlagKind, string> = {
   emergency: 'Police / emergency vehicle',
   disability: 'Disability permit vehicle',
   px2: 'PX2 permit vehicle',
   permit: 'Resident permit displayed',
+  visitor: 'Visitor permit displayed',
 };
 
 /** What "Confirmed" does at a known-vehicle check, by tag kind. */
@@ -88,6 +95,7 @@ export const FLAG_CONFIRM_HINT: Record<PlateFlagKind, string> = {
   disability: 'Permit displayed · double allowance',
   px2: 'PX2 permit displayed · double allowance',
   permit: 'Resident permit displayed · no timer',
+  visitor: 'Visitor permit displayed · no 728',
   emergency: 'Authorised vehicle · no timer',
 };
 

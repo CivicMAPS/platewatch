@@ -2,7 +2,7 @@ import { isNoList, refuseReservedList } from './noList';
 import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
-import { timingWindowEnd } from './time';
+import { localDateString, timingWindowEnd } from './time';
 import { sharedFrom, withDisagreement, withMakeOrigin, withOrigins, withOfficerMake, withOfficerState, withReadMake, withSettledMake, type MakeSource } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
@@ -32,7 +32,7 @@ export const LIST_CURSOR_PREFIX = 'backendListCursor:';
  * this build reads it afresh under backendTagChangeCursorPx2 (not the older backendTagChangeCursor):
  * PX2 tags skipped before the update arrive.
  */
-export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2'] as const;
+export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2', 'backendTagChangeCursorVisitor'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
 export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'infringementPhoto' | 'service' | 'restrictionReport' | 'flag' | 'list' | 'amendment';
@@ -476,7 +476,9 @@ export async function applyRemoteFlag(f: PlateFlag): Promise<boolean> {
   const tx = (await db()).transaction(['flags', 'kv'], 'readwrite');
   const mine = await tx.objectStore('flags').get(f.key);
   const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
-  const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && removal.at >= f.createdAt);
+  const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && removal.at >= f.createdAt)
+    // One tag per plate: a visitor tag never takes the place of another kind (visitorTag, and the server).
+    && !(f.kind === 'visitor' && mine && mine.kind !== 'visitor' && !(mine.permit?.expires && mine.permit.expires < localDateString(f.createdAt)));
   // A newer tag replaces the record whole: details it leaves out (a permit's expiry, where) go.
   // The same tag re-confirmed keeps its details and takes the later confirmation.
   if (apply) await tx.objectStore('flags').put(mine && mine.createdAt === f.createdAt ? { ...mine, ...f } : f);

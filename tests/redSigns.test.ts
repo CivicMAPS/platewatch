@@ -83,10 +83,10 @@ describe('No Parking', () => {
     expect(warningBlocked('4471', offer, MON(8, 3, 10))).toBe('Official warning opens in 1:50.');
     expect(warningBlocked('4471', offer, MON(8, 5))).toBeNull();
   });
-  it('the time on the sign replaces the 2 minutes, and a disability permit makes it 5', () => {
+  it('the time on the sign replaces the 2 minutes; a disability permit changes nothing (owner 31/12/2026)', () => {
     expect(start(kerb(sign('no_parking', { signMinutes: 10 })), MON(8))).toMatchObject({ limitMinutes: 10, graceMinutes: 0 });
     const d = run(l, MON(8), { flags: [{ key: 'ABC123', kind: 'disability' } as never] }).decision;
-    expect(d).toMatchObject({ kind: 'timed_new', instance: { restriction: { limitMinutes: 5, graceMinutes: 0 } } });
+    expect(d).toMatchObject({ kind: 'timed_new', instance: { restriction: { limitMinutes: 2, graceMinutes: 3 } } });
   });
   it('is kept apart from a time-limit timing on the same kerb', () => {
     const o = start(l, MON(9, 25));

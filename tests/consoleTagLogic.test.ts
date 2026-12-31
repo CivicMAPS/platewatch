@@ -13,6 +13,10 @@ describe('new console tag logic (same as the current console)', () => {
     expect(tagPlace(tag({ kind: 'permit', where: { council: 'Port Phillip', street: 'Smoke St' } }))).toBe('Port Phillip Smoke St');
   });
 
+  it('shows a visitor permit with its area and expiry', () => {
+    expect(tagLine(tag({ kind: 'visitor', where: { council: 'copp', rpa: '25', street: 'Smith Street' }, permit: { number: 'V1', expires: '2027-01-31' } }))).toBe('Visitor permit · copp RPA 25 · V1 · exp 2027-01-31');
+  });
+
   it('adds the permit details of a permit added at the vehicle or on the handset', () => {
     const permit = { state: 'VIC', number: 'P123', validFrom: '2026-01-01', expires: '2027-01-01' };
     expect(tagPlace(tag({ kind: 'permit', source: 'manual', where: { council: 'Port Phillip', rpa: '9' }, permit }))).toBe('Port Phillip RPA 9 · VIC · P123 · from 2026-01-01 · exp 2027-01-01 · added at the vehicle');

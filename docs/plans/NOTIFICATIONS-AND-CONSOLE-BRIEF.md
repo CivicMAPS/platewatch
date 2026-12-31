@@ -81,26 +81,15 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 - vehicles seen with a **visitor permit**: it belongs to the address, so a scan does not show the vehicle as permitted and, in a permit zone, prompts a 728;
 - **emergency services vehicles**, such as unmarked police cars.
 
-**Today**
+**Built** (31/12/2026, #207): as described in `docs/PERMITS-AND-EXEMPTIONS.md`, "Tags in a permit zone". A disability permit counts only in green signed parking (owner, 31/12/2026), so it gives no prompt in a permit zone. The 12 months without an expiry date is our suggestion.
 
-- Timed kerbs work this way: a tagged plate brings up "check vehicle" on its first scan each later day (`flagApplies` and the end of `decideTimed`, `src/lib/engine.ts`).
-- **Permit zones never look at tags.** `case 'permit_zone'` in `engine.ts` checks permits only, so a tagged emergency vehicle or disability permit vehicle gives the same 728 alert as any other.
-- **A visitor permit leaves no tag.** "Visitor permit displayed" closes that 728 and is remembered for the day while the app stays open. The next day the vehicle is an ordinary 728 again. This was written as intended on 27/12/2026 (`docs/PERMITS-AND-EXEMPTIONS.md`); the owner's rule above replaces it.
+## E. No Parking in school zones
 
-**Suggested work**
+**The owner's rule (31/12/2026).** In a school zone, during school zone times, No Parking has no 2 minutes: it carries the same compliance as No Stopping.
 
-1. "Visitor permit displayed" tags the plate as a new kind, visitor permit, with its council and parking area and the scan it came from. It prompts only in that area.
-   - **The tag lasts as long as that visitor permit is valid** (owner, 29/12/2026): a permit may have only 3 months left and never be bought again. `flagApplies` already stops a tag after `permit.expires`, so store the permit's expiry there.
-   - The expiry has to be captured. "Visitor permit displayed" is one tap today and the details are optional. Offer the expiry (and number) as a quick optional step, typed or read from a photo of the permit, without holding up the patrol.
-   - No expiry captured: 12 months from the sighting (the owner called 12 months reasonable; using it as the fallback is our suggestion). Seeing a newer permit replaces the date.
-2. In a permit zone, a tagged plate shows the prompt with the 728 alert, for example "Seen with a visitor permit here on 27/12. Check for one today". The officer confirms the permit or carries on to the 728. **The tag never clears a 728 by itself.**
-3. Decide with the owner what a confirmed disability permit or emergency vehicle means in a permit zone. Do not assume the timed-kerb result.
-4. The new kind reaches the server, every handset and Tagged vehicles (its filter in B too). Older apps and servers must not break on it: follow how `field-permits` was introduced.
-   - **The server must not send visitor tags to an app that did not ask for them** (found in review of #207, confirmed in the code). App 1.14.0 stores any kind it is sent, `flagApplies` checks the area only for `permit`, and a tag confirmed today counts as an exemption, so an unknown kind would show "undefined · no timer" and start no timing. Use the `kinds` parameter of `GET /api/tags`, as for PX2.
-   - An app that upgrades must still receive visitor tags its cursor passed before the upgrade: a fresh cursor or a backfill. Test an old `kinds=px2` pull, then a later unrelated tag, then the upgrade.
-5. Update `docs/PERMITS-AND-EXEMPTIONS.md` and the button's "No tag" wording (`src/lib/dismissal.ts` 36).
+**Today.** Neither the lists nor the app hold school zones or their times, so every No Parking sign starts the 2-minute timer.
 
-**Tests:** tagged one day, prompted the next, in the same area; no prompt in another area or council; no permit shown → the 728 can still be issued; the tag stops the day after the permit expires; the fallback date when none was captured; the tag removed when the officer says there was no permit; an old app ignores the new kind safely.
+**To agree with the owner first:** where school zones and their times come from (a data set, or marked on the list), whether school holidays and pupil-free days are known, and what the officer can issue there.
 
 ## Questions for the owner
 

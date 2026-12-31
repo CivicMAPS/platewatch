@@ -281,7 +281,7 @@ export function createApp(db: Db, cfg: Config) {
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
     // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
-    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', 'visitor-tags', ...(cfg.testIssues ? ['test-issues'] : [])];
     const w = cfg.watchdog?.();
     // Public: the error itself, which can name a hit or an alert, is in the server log only (review PW12).
     // A pass runs every 5 s; a minute without one means hits the handsets could not report are not being raised.
@@ -614,7 +614,8 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
-  const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
+  const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit', 'visitor'];
+  const tagOut = (t: any) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined });
   const TAG_STATES = ['VIC', 'NSW', 'QLD', 'SA', 'WA', 'TAS', 'ACT', 'NT'];
   const TAG_PERMIT_TYPES = ['RPA', 'RSP', 'RP', 'FS', 'CS'];
   /**
@@ -670,17 +671,25 @@ export function createApp(db: Db, cfg: Config) {
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
     const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown; permit?: unknown; source?: string }>();
     const kind = need(str(b.kind, 16), 'kind');
-    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit) required.');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit / visitor) required.');
     // Permit details are kept for disability / PX2 tags and for permits added at the vehicle.
-    const permitTag = kind === 'disability' || kind === 'px2' || (kind === 'permit' && b.source === 'manual');
+    const permitTag = kind === 'disability' || kind === 'px2' || kind === 'visitor' || (kind === 'permit' && b.source === 'manual');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
+    let kept: ReturnType<typeof tagOut> | undefined;
     const removed = await changeTags(async (q) => {
       const tombstone = await q.query(
         'select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0) limit 1',
         [key, createdAt],
       );
       if (tombstone.rowCount) return true;
+      // One tag per plate: a visitor tag does not replace another kind still in use, which goes back to
+      // a handset that had not heard of it. A permit's last day is a day later at most in UTC.
+      if (kind === 'visitor') {
+        const other = (await q.query("select * from plate_tags where key = $1 and kind <> 'visitor' and removed_at is null", [key])).rows[0];
+        const seen = str(b.confirmedDay, 10) || new Date(createdAt).toISOString().slice(0, 10);
+        if (other && !(other.tag_permit?.expires && other.tag_permit.expires < seen)) { kept = tagOut(other); return false; }
+      }
       const row = (await q.query<{ removed: boolean }>(
       `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where, tag_permit, tag_source)
        values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11)
@@ -704,14 +713,14 @@ export function createApp(db: Db, cfg: Config) {
          removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
-      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null,
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' || kind === 'visitor' ? tagWhere(b.where) : null,
         permitTag ? tagPermit(b.permit) : null, permitTag && b.source === 'manual' ? 'manual' : null],
       )).rows[0];
       return !!row?.removed;
     });
     // permits: this server keeps PX2 and permit details (older servers dropped them and said nothing).
     // fieldPermits: and the details of permits added at the vehicle.
-    return { key, removed, permits: true, fieldPermits: true };
+    return { key, removed, permits: true, fieldPermits: true, ...(kind === 'visitor' ? { visitors: true } : {}), ...(kept ? { kept } : {}) };
   });
 
   /** A tag removed on a handset (not confirmed at a vehicle check). */
@@ -765,16 +774,18 @@ export function createApp(db: Db, cfg: Config) {
   /**
    * WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset.
    * PX2 tags go only to handsets that say they understand them (`kinds=px2`): a handset from before
-   * PX2 would read the unknown kind as a full exemption and start no clock.
+   * PX2 would read the unknown kind as a full exemption and start no clock. Visitor permit tags the
+   * same way (`kinds=visitor`, owner 29/12/2026).
    */
   r.on('GET', '/api/tags', async (c) => {
     await needDevice(c);
     const after = Number(c.url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag cursor.');
-    const px2 = (c.url.searchParams.get('kinds') ?? '').split(',').includes('px2');
-    const { rows } = await db.query(`select * from plate_tags where change_no > $1 ${px2 ? '' : "and kind <> 'px2'"} order by change_no limit 500`, [after]);
+    const asked = (c.url.searchParams.get('kinds') ?? '').split(',');
+    const unasked = ['px2', 'visitor'].filter((k) => !asked.includes(k));
+    const { rows } = await db.query(`select * from plate_tags where change_no > $1 and kind <> all($2::text[]) order by change_no limit 500`, [after, unasked]);
     return {
-      tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined, removedAt: ms(t.removed_at) })),
+      tags: rows.map((t) => ({ ...tagOut(t), removedAt: ms(t.removed_at) })),
       cursor: rows.length ? Number(rows.at(-1).change_no) : after,
       more: rows.length === 500,
     };

@@ -377,7 +377,7 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
     : streamed?.dismissed ?? (Array.isArray(raw.dismissed) ? raw.dismissed : []).map(importDismissed).filter((x): x is DismissedCapture => !!x);
   const flags = Array.isArray(raw.flags)
     ? (raw.flags as unknown[])
-        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'px2' || f.kind === 'permit' || f.kind === 'emergency'))
+        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'px2' || f.kind === 'permit' || f.kind === 'emergency' || f.kind === 'visitor'))
         .map((f): PlateFlag => ({
           key: plateKey(str(f.plate)),
           plate: str(f.plate),

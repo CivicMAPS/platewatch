@@ -464,7 +464,7 @@ At most 10,000 features. Attributes other than those listed are refused.
 |---|---|---|
 | Scan | `ScanRecord` | `id`, `listId`, `plate`, `key`, `outcome`, `meta` (time, zone, position, officer), `image`, `sha256`, `createdAt` |
 | Timing | `Observation` | `id`, `listId`, `plate`, `startedAt`, `limitMinutes`, `allowanceEndsAt`, `windowEndsAt`, `status` |
-| Vehicle tag | `PlateFlag` | `key`, `plate`, `kind` (`disability`, `px2`, `permit`, `emergency`), `createdAt`, `where`, `permit` |
+| Vehicle tag | `PlateFlag` | `key`, `plate`, `kind` (`disability`, `px2`, `permit`, `emergency`, `visitor`), `createdAt`, `where`, `permit` |
 | Infringement | `InfringementRecord`, `IssuedRecord` | `number` (20 digits), `offenceCode`, times, vehicle, photos, signature chain |
 | Hot-list event | `HotListEvent` | `kind`, `plate`, `at`, `officerNumber`, `location`, `response` |
 | Sign or missing-kerb report | `RestrictionReport` | `street`, cross streets, `listedSide`, `side`, `photo`, `reportedAt` |

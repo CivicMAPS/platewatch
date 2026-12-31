@@ -19,7 +19,7 @@ import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
 import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
-import type { LookalikeLink, Observation, PermitZoneList, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
+import type { LookalikeLink, Observation, PermitZoneList, PlateFlag, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck, type InfringementHandoff, type InfringementResult } from '../../lib/infringement';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
@@ -44,8 +44,8 @@ import { isPlaceholderList } from '../../lib/restrictionReport';
 import { applyingPermit, permitToSave, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
-import { findPermits } from '../../lib/engine';
-import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
+import { findPermits, zoneTag } from '../../lib/engine';
+import { DISMISS_LABEL, FLAG_LABEL, zoneTagText } from '../../lib/dismissal';
 import { getFlag } from '../../lib/db';
 import { recogniseText } from '../../lib/ocr';
 import { fileToCanvas } from '../../lib/camera';
@@ -671,7 +671,7 @@ export function recordView(params: Record<string, string>, app: App): View {
    */
   type Current = { sighting: ScanRecord; offer: RecordedPaymentOffer; evidence: boolean } & (
     | { kind: 'timing'; timing: Observation; first?: ScanRecord; permits: ReturnType<typeof recordedPermitCheck> }
-    | { kind: 'permit'; zone: PermitZoneList; held: ReturnType<typeof findPermits> });
+    | { kind: 'permit'; tag: PlateFlag | undefined; zone: PermitZoneList; held: ReturnType<typeof findPermits> });
   const currentSighting = async (): Promise<Current | undefined> => {
     const sighting = await getScan(id);
     if (!sighting) return;
@@ -681,7 +681,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       const zone = scanPermitZone(sighting, kerb);
       if (!zone || !canActOnPermitSighting(sighting, later, now)) return;
       return {
-        kind: 'permit', sighting, zone, offer: permitZoneOffer(sighting.meta.capturedAt), evidence: hasPermitEvidence(sighting),
+        kind: 'permit', sighting, zone, tag: zoneTag(flags, sighting.key, zone, sighting.meta.capturedAt), offer: permitZoneOffer(sighting.meta.capturedAt), evidence: hasPermitEvidence(sighting),
         held: findPermits(sighting.plate, zone, [...allow, ...fieldPermitList(flags)], sighting.meta.capturedAt),
       };
     }
@@ -748,7 +748,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       // A permit put on the lists or added since the scan settles it.
       if (applyingPermit(current.held)) { app.toast('A valid permit is now held for this plate · check the vehicle.', 'warn'); return; }
       // Away from the alert, the officer says the vehicle was looked at: the time goes on the hand-off.
-      if (!await app.confirm({ title: 'No permit displayed?', body: 'Check the windscreen for a resident or visitor permit first.', confirmLabel: 'No permit displayed' })) return;
+      if (!await app.confirm({ title: 'No permit displayed?', body: current.tag ? zoneTagText(current.tag) : 'Check the windscreen for a resident or visitor permit first.', confirmLabel: 'No permit displayed' })) return;
       checkedAt = Date.now();
       if (disposed) return;
     }

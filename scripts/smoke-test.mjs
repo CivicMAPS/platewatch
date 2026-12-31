@@ -781,7 +781,33 @@ async function main() {
   await shot('visitor-permit');
   await page.click('[data-testid=visitor-permit]');
   await page.waitForSelector('[data-testid=visitor-permit]', { hidden: true });
-  await page.waitForFunction(() => /Visitor permit displayed/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+  await page.waitForFunction(() => /Visitor permit displayed.*tagged for this area/s.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+  // Owner 29/12/2026: the plate is tagged. Its permit's expiry can be added, and its next 728 here says to
+  // check for the permit; when there is none the tag goes and the 728 stands.
+  await page.click('[data-testid=visitor-details]');
+  await page.waitForSelector('[data-testid=visitor-form]', { visible: true });
+  await page.click('[data-testid=visitor-save]');
+  await page.waitForFunction(() => /Enter the expiry date/.test(document.querySelector('[data-testid=visitor-form]')?.textContent ?? ''));
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid=visitor-expires]');
+    el.value = `${new Date().getFullYear() + 1}-06-30`;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await shot('visitor-expiry');
+  await page.click('[data-testid=visitor-save]');
+  await page.waitForFunction(() => /Permit expires 30\/06\//.test(document.querySelector('[data-testid=visitor-details]')?.textContent ?? ''));
+  await shot('visitor-tagged');
+  await page.click('[data-testid=next-scan]');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'QQQ333');
+  await page.click('[data-testid=check]');
+  await page.waitForFunction(() => /Visitor permit seen here .* check for one today/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? ''));
+  await shot('visitor-prompt');
+  await page.click('[data-testid=zone-tag-remove]');
+  await page.waitForSelector('[data-testid=zone-tag-remove]', { hidden: true });
+  await page.waitForFunction(() => /No valid permit on record/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? '') && !!document.querySelector('[data-testid=dismiss-permit-zone]'));
   await page.click('[data-testid=next-scan]');
   // Owner 31/12/2026: a 728 is not lost when the alert screen is left. Its button is in view on the
   // record without scrolling, and the officer says no permit is displayed before the hand-off.
@@ -1592,8 +1618,8 @@ async function main() {
   await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await shot('702-no-payment');
-  // Only this vehicle's tag: the permit added at the vehicle in the permit-zone step stays.
-  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (c) => res(c.target.result.filter((f) => f.source !== 'manual').length); }; }));
+  // Only this vehicle's tag: the permit added at the vehicle, and the visitor permit tag, of the permit-zone steps stay.
+  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (c) => res(c.target.result.filter((f) => f.source !== 'manual' && f.kind !== 'visitor').length); }; }));
   if (tags !== 0) throw new Error('tag not removed after Dismiss');
   log('next day: known-vehicle check — Confirmed (timed against 2 ×, tag kept), then Dismiss (tag removed, timed as signed); no payment found → 702 offered');
 

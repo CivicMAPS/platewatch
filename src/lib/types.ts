@@ -924,7 +924,8 @@ export interface PlateWarning extends OfficialWarning {
  * PX2 (owner direction 09/12/2026): double time in all green signed (timed) spaces, paid and not
  * paid; no access to disability-only spaces.
  */
-export type PlateFlagKind = 'disability' | 'px2' | 'permit' | 'emergency';
+/** `visitor` (owner 29/12/2026): seen with a visitor permit; prompts in that parking area's permit zones only. */
+export type PlateFlagKind = 'disability' | 'px2' | 'permit' | 'emergency' | 'visitor';
 
 /** Permit kinds an officer can add to the permit list by hand. */
 export type ManualPermitKind = Extract<PlateFlagKind, 'disability' | 'px2'>;

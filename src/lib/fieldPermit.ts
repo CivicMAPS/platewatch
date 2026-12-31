@@ -140,11 +140,11 @@ export function fieldPermitList(flags: readonly PlateFlag[] | undefined): AllowL
 
 /**
  * Whether a tag already on the plate stops a permit being added here: disability, PX2 and emergency
- * tags carry rights of their own and are changed in CommandMAPS only. A permit-displayed tag, or a
+ * tags carry rights of their own and are changed in CommandMAPS only. A permit or visitor tag, or a
  * permit added earlier (renewed), is replaced.
  */
 export function fieldPermitBlockedBy(existing: Pick<PlateFlag, 'kind'> | undefined): PlateFlag['kind'] | null {
-  return existing && existing.kind !== 'permit' ? existing.kind : null;
+  return existing && existing.kind !== 'permit' && existing.kind !== 'visitor' ? existing.kind : null;
 }
 
 /**

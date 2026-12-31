@@ -4,7 +4,7 @@
  * on the handset, unsent, until the server says it keeps them (/api/health features: tag-permits).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeDb, getOutbox, putFlag } from '../src/lib/db';
+import { applyRemoteFlag, closeDb, getFlag, getOutbox, putFlag, putKv } from '../src/lib/db';
 import { holdSync, installBackend, syncNow } from '../src/lib/backend';
 import { DEFAULT_SETTINGS, type PlateFlag } from '../src/lib/types';
 
@@ -85,6 +85,48 @@ describe('permit tags and a server from before PX2', () => {
     await putFlag(tag('DIS002', { permit: { expires: '2027-01-31' } }));
     await syncNow();
     expect(await queuedFlags()).toEqual(['DIS002']);
+  });
+});
+
+describe('visitor permit tags (owner 29/12/2026)', () => {
+  const visitor = tag('VST001', { kind: 'visitor', createdAt: 20, sourceScanId: 's', where: { council: 'copp', rpa: '25' } });
+
+  it('wait, unsent, for a server that knows them', async () => {
+    const state = { updated: true, calls: [] as Call[] };
+    vi.stubGlobal('fetch', server(state));
+    await putFlag(visitor);
+    await syncNow();
+    expect(tagPuts(state.calls)).toEqual([]);
+    expect((await getOutbox()).find((o) => o.id === 'VST001')?.lastError).toMatch(/server must be updated/);
+  });
+
+  it('are asked for from the start after the update, whatever the old cursor had passed', async () => {
+    const state = { updated: true, calls: [] as Call[] };
+    vi.stubGlobal('fetch', server(state));
+    await putKv(`backendTagChangeCursorPx2:${URL_}`, 40);
+    await syncNow();
+    expect(state.calls.find((c) => c.path.startsWith('/api/tags?'))?.path).toBe('/api/tags?after=0&kinds=px2,visitor');
+  });
+
+  it('give way to the tag the server kept', async () => {
+    const state = { updated: true, calls: [] as Call[] };
+    const inner = server(state);
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.endsWith('/api/health')) return new Response(JSON.stringify({ ok: true, features: ['tag-permits', 'visitor-tags'] }), { status: 200 });
+      if (input.endsWith('/api/tags/VST001') && init?.method === 'PUT') return new Response(JSON.stringify({ key: 'VST001', removed: false, permits: true, visitors: true, kept: { key: 'VST001', plate: 'VST001', kind: 'emergency', createdAt: 10, confirmedDay: '', sourceScanId: '' } }), { status: 200 });
+      return inner(input, init);
+    }));
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 700_000);
+    await putFlag(visitor);
+    await syncNow();
+    expect(await getFlag('VST001')).toMatchObject({ kind: 'emergency' });
+    expect(await queuedFlags()).toEqual([]);
+  });
+
+  it('from another handset never replace a tag of another kind held here', async () => {
+    await putFlag(tag('VST001', { kind: 'emergency' }));
+    expect(await applyRemoteFlag(visitor)).toBe(false);
+    expect(await getFlag('VST001')).toMatchObject({ kind: 'emergency' });
   });
 });
 

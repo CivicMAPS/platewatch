@@ -51,7 +51,8 @@ The rule allows 2 minutes. Councils add a small allowance on top, making 5. So:
 - The infringement process can start after 2 minutes, once a second scan shows the vehicle still there.
 - Neither an infringement nor an official warning can be issued until 5 minutes after the first scan. The server refuses an earlier one too, so the lock does not depend on the handset alone.
 - If the sign shows its own time, that time replaces the 2 minutes. Issuing opens at 5 minutes or at the sign's time, whichever is later.
-- With a disability permit recorded, the rule itself allows 5 minutes, so preparing also waits until 5.
+- A disability permit changes nothing (owner, 31/12/2026; this replaces an earlier wait until 5 to prepare). It is valid only in green signed parking.
+- **Not built:** in a school zone during school zone times, No Parking has no 2 minutes and is treated as No Stopping (owner, 31/12/2026). The lists do not say where school zones are or their times; see `docs/plans/NOTIFICATIONS-AND-CONSOLE-BRIEF.md`, E.
 
 ## Issuing
 

@@ -165,7 +165,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', 'visitor-tags'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -386,6 +386,25 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; where: unknown }[];
     expect(tags.find((x) => x.key === 'PMT001')).toMatchObject({ kind: 'permit', where: { council: 'copp', rpa: '25' } });
     expect(tags.find((x) => x.key === 'DIS001')?.where).toBeNull();
+  });
+
+  it('visitor permit tags go only to handsets that ask for them, and never replace another tag (owner 29/12/2026)', async () => {
+    const tag = { plate: 'VST101', kind: 'visitor', createdAt: t(9), sourceScanId: 'sv1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', street: 'Smith Street' }, permit: { number: 'V1', expires: '2027-01-31' } };
+    expect((await call('PUT', '/api/tags/VST101', { body: tag })).json).toMatchObject({ key: 'VST101', removed: false, visitors: true });
+    const pull = async (q: string) => (await call('GET', `/api/tags?after=0${q}`)).json.tags as { key: string }[];
+    for (const q of ['', '&kinds=px2']) expect((await pull(q)).some((x) => x.key === 'VST101'), q).toBe(false);
+    // An old pull's cursor passes the tag once a later one follows it: a fresh pull still brings it.
+    await call('PUT', '/api/tags/EMR101', { body: { plate: 'EMR101', kind: 'emergency', createdAt: t(9) } });
+    const old = (await call('GET', '/api/tags?after=0&kinds=px2')).json.cursor;
+    expect((await call('GET', `/api/tags?after=${old}&kinds=px2,visitor`)).json.tags).toEqual([]);
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'VST101')).toMatchObject({ kind: 'visitor', where: tag.where, permit: tag.permit });
+    // A handset that has not heard of the emergency tag: the server keeps it, and sends it back.
+    const kept = (await call('PUT', '/api/tags/EMR101', { body: { ...tag, plate: 'EMR101', createdAt: t(10) } })).json;
+    expect(kept).toMatchObject({ removed: false, kept: { key: 'EMR101', kind: 'emergency' } });
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'EMR101')).toMatchObject({ kind: 'emergency' });
+    await call('PUT', '/api/tags/DIS101', { body: { plate: 'DIS101', kind: 'disability', createdAt: t(9), permit: { expires: '2020-01-31' } } });
+    expect((await call('PUT', '/api/tags/DIS101', { body: { ...tag, plate: 'DIS101', createdAt: t(10) } })).json.kept).toBeUndefined();
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'DIS101')).toMatchObject({ kind: 'visitor' });
   });
 
   it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {

@@ -12,7 +12,7 @@ import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, redSignAlertKey, sessionPermitDisplayed, sessionRedSignAlerted, signName, signUntil, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { alertSpec, zoneTagOf, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, redSignAlertKey, sessionPermitDisplayed, sessionRedSignAlerted, signName, signUntil, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
 import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview, updateReviewReadings, voidTimingAtRead } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
@@ -49,7 +49,8 @@ import {
   WARNING_KV,
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, isNoParking, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { dismissalEndsAlert, applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
+import { dismissalEndsAlert, applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, zoneTagText, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
+import { visitorPermitError, visitorTag } from '../../lib/visitorTag';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
@@ -78,7 +79,7 @@ import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, PlateFlag, TimedRestriction, VehicleDetails, PlateWarning } from '../../lib/types';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, FlagPermit, PlateFlag, TimedRestriction, VehicleDetails, PlateWarning } from '../../lib/types';
 import { signHours } from '../../lib/displayText';
 import { issueLockedMs, issueOpensAt, offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, permitZoneOffer, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
@@ -150,6 +151,8 @@ interface ResultState {
   possibleFirsts: Map<string, ScanRecord>;
   /** Set once the officer dismissed this scan's overstay alert. */
   dismissedReason?: DismissReason;
+  /** The tag left by "Visitor permit displayed"; its permit's expiry can be added. */
+  visitor?: PlateFlag;
   /** hot_sighting record per hot-list entry hit (WF-S29: the acknowledgement references it). */
   hotScanIds?: Record<string, string>;
   /** Hot-list acknowledgements for this scan; Next scan stays disabled until present (29a.5). */
@@ -324,6 +327,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let topUp: { open: boolean; paidTo: string; endsTomorrow: boolean; error: string } = { open: false, paidTo: '', endsTomorrow: false, error: '' };
   /** Owner 15/12/2026: adding the permit displayed in the vehicle (permit zone, none on record). */
   let permitForm: FieldPermitForm | null = null;
+  /** The visitor permit's expiry and number, being entered for this scan. */
+  let visitorForm: { scanId: string; number: string; expires: string; error: string } | null = null;
   /** Field report 22/12/2026: the permit form opened from "Physical RPA displayed" to dismiss the 728 flag. */
   let permitFormDismiss: 'rpa_displayed' | null = null;
   /** Issue infringement hand-off sheet (WF-S31 31a), with the vehicle details and second plate entry. */
@@ -927,7 +932,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       if (once) sessionRedSignAlerted.add(once, plate, at);
-      await alerts.raise(alertSpec(uid(), plate, verdict, res.hotHits, expiredPermitNo(d), permitOnRecord(d)), item);
+      await alerts.raise(alertSpec(uid(), plate, verdict, res.hotHits, expiredPermitNo(d), permitOnRecord(d), Date.now(), zoneTagOf(d)), item);
       return;
     }
     if (verdict.level === 'confirm') {
@@ -1066,6 +1071,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     };
     const scan = as === 'red_sign' ? seen : permitZoneDismissal({ scan: seen, reason: 'visitor_permit', at: Date.now(), officerNumber: officerNumber(settings().officerNumber) });
     await saveScan(scan);
+    if (as === 'visitor_permit') await tagVisitor(scan, l);
     const rt = item.rt ??= {};
     rt.keptScanId = scan.id;
     if (!read?.make) void saveLateMake(item, rt.logo?.known(item.s.path) ?? '', 'logo');
@@ -2489,7 +2495,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const extra = hit ? { exemption: permitExemption(hit) } : {};
     const saved = await makeRecord(r.plate, list.id, hit ? 'permit_valid' : 'permit_unconfirmed', null, extra);
     await saveScan(saved);
-    return { ...r, decision: hit ? { kind: 'timed_exempt', hit } : { kind: 'permit_unconfirmed' }, saved };
+    return { ...r, decision: hit ? { kind: 'timed_exempt', hit } : { kind: 'permit_unconfirmed', ...(r.decision.tag ? { tag: r.decision.tag } : {}) }, saved };
   });
 
   /** Whether the officer can confirm this permit at the vehicle (owner 27/12/2026). */
@@ -2517,7 +2523,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     await saveScan(saved);
     sessionPermitDisplayed.add(saved.listId, saved.plate, saved.meta.capturedAt);
     void logDiag('permit_zone_dismissed', { plate: saved.plate, reason: 'visitor_permit', scanId: saved.id, listId: saved.listId });
-    return { ...r, decision: { kind: 'permit_unconfirmed' }, saved, dismissedReason: 'visitor_permit' };
+    const visitor = await tagVisitor(saved, list);
+    return { ...r, decision: { kind: 'permit_unconfirmed' }, saved, dismissedReason: 'visitor_permit', ...(visitor ? { visitor } : {}) };
   });
 
   /** Continue with the timing behind a pop-up (permit not exempting here / known vehicle not confirmed). */
@@ -2581,9 +2588,18 @@ export function scanView(params: Record<string, string>, app: App): View {
     });
 
   /** Where a displayed resident permit applies, for its plate tag: the kerb's council and area, and street. */
-  const permitTagWhere = (l: TimedList): NonNullable<PlateFlag['where']> => {
-    const zone = kerbPermitZone(l);
+  const permitTagWhere = (l: TimedList | PermitZoneList): NonNullable<PlateFlag['where']> => {
+    const zone = l.type === 'timed' ? kerbPermitZone(l) : l;
     return { ...(zone.councilCode ? { council: zone.councilCode } : {}), ...(zone.rpa ? { rpa: zone.rpa } : {}), street: l.segment.street };
+  };
+
+  /** Owner 29/12/2026: a plate seen with a visitor permit is tagged, so its next alert in this area asks for one. */
+  const tagVisitor = async (scan: ScanRecord, l: PlateList, permit?: FlagPermit): Promise<PlateFlag | undefined> => {
+    if (l.type !== 'timed' && l.type !== 'permit_zone') return;
+    const existing = await getFlag(scan.key);
+    const flag = visitorTag({ plate: scan.plate, scanId: scan.id, capturedAt: scan.meta.capturedAt, now: Date.now(), where: permitTagWhere(l), ...(existing ? { existing } : {}), ...(permit ? { permit } : {}) });
+    if (flag) await putFlag(flag);
+    return flag ?? undefined;
   };
 
   /**
@@ -3433,7 +3449,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       }
       case 'permit_unconfirmed':
-        return statusCard('verify', '', html`<p>No valid permit on record for this zone. Check the vehicle for a displayed permit.</p>
+        return statusCard('verify', '', html`<p data-testid="zone-check">${d.tag ? zoneTagText(d.tag) : `No valid permit on record for this zone.${r.dismissedReason ? '' : ' Check the vehicle for a displayed permit.'}`}</p>
           ${r.saved?.fieldPermit ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="field-permit-not-here">Permit <span class="font-plate">${r.saved.fieldPermit.permitNo}</span> added: it does not cover this zone now.</p>` : nothing}
           ${unconfirmedActions(r)}`, 'result-zone-unconfirmed', 'Permit unconfirmed');
       case 'zone_permits':
@@ -4097,12 +4113,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Field report 22/12/2026: a dismissed flag (visitor permit, physical RPA, DRTV, warning) offers nothing more here.
     if (!r.saved || r.saved.infringement?.status === 'issued' || r.dismissedReason) return nothing;
     const offer = currentOffer(r);
+    const tag = r.decision.kind === 'permit_unconfirmed' ? r.decision.tag : undefined;
     return html`<div class="mt-3 grid gap-2">
+      ${tag?.kind === 'emergency' ? html`<button type="button" class="btn-secondary w-full" data-testid="zone-tag-confirm" ?disabled=${phase === 'saving'} @click=${() => void dismissPermitZone('emergency_vehicle')}>${icon('check')} Emergency vehicle confirmed</button>` : nothing}
       <button type="button" class="btn-primary w-full" data-testid="field-permit-add" ?disabled=${phase === 'saving'} @click=${() => openPermitForm()}>${icon('camera')} Add displayed permit</button>
       ${openPermitSighting(r.saved)
         // Owner 27/12/2026: one tap, not only among the dismissal reasons.
         ? html`<button type="button" class="btn-secondary w-full" data-testid="visitor-permit" ?disabled=${phase === 'saving'} @click=${() => void dismissPermitZone('visitor_permit')}>${icon('check')} Visitor permit displayed</button>`
         : nothing}
+      ${tag ? html`<button type="button" class="btn-secondary w-full" data-testid="zone-tag-remove" ?disabled=${phase === 'saving'} @click=${() => void removeZoneTag()}>${icon('x')} ${tag.kind === 'visitor' ? 'No visitor permit · remove tag' : 'Not an emergency vehicle · remove tag'}</button>` : nothing}
       ${offer ? issueButton(offer) : nothing}
       ${openPermitSighting(r.saved) && !r.dismissedReason
         // Field report 22/12/2026: visitor permit or physical RPA displayed, with or without a 728 to start here.
@@ -4131,10 +4150,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  /** Field report 22/12/2026: the 728 flag dismissed for a displayed visitor permit. No timer, no tag; the read is kept. */
-  const dismissPermitZone = (reason: 'visitor_permit') =>
+  /** Field report 22/12/2026: the 728 flag dismissed for a displayed visitor permit, or a tagged emergency vehicle confirmed at the vehicle. No timer; the read is kept. */
+  const dismissPermitZone = (reason: 'visitor_permit' | 'emergency_vehicle') =>
     saveDecision(async (r) => {
-      if (!r.saved || r.dismissedReason || r.decision.kind !== 'permit_unconfirmed') return r;
+      if (!list || !r.saved || r.dismissedReason || r.decision.kind !== 'permit_unconfirmed') return r;
+      const { tag } = r.decision;
+      if (reason === 'emergency_vehicle' && tag?.kind !== 'emergency') return r;
       dismissOpen = false;
       const fresh = (await getScan(r.saved.id)) ?? r.saved;
       const saved = permitZoneDismissal({ scan: fresh, reason, at: Date.now(), officerNumber: officerNumber(settings().officerNumber) });
@@ -4142,8 +4163,54 @@ export function scanView(params: Record<string, string>, app: App): View {
       void logDiag('permit_zone_dismissed', { plate: saved.plate, reason, scanId: saved.id, listId: saved.listId });
       // The patrol camera does not alert for it again today.
       sessionPermitDisplayed.add(saved.listId, saved.plate, saved.meta.capturedAt);
-      return { ...r, saved, dismissedReason: reason };
+      if (reason === 'emergency_vehicle') await putFlag(confirmFlag(tag!, saved.meta.capturedAt));
+      const visitor = reason === 'visitor_permit' ? await tagVisitor(saved, list) : undefined;
+      return { ...r, saved, dismissedReason: reason, ...(visitor ? { visitor } : {}) };
     });
+
+  /** The tag's permit or vehicle was not there: the tag goes, the 728 stands. */
+  const removeZoneTag = () =>
+    saveDecision(async (r) => {
+      if (r.decision.kind !== 'permit_unconfirmed' || !r.decision.tag || r.dismissedReason) return r;
+      const { tag } = r.decision;
+      await deleteFlag(tag.key, 'not_confirmed');
+      void logDiag('zone_tag_removed', { plate: r.plate, kind: tag.kind, scanId: r.saved?.id ?? null });
+      return { ...r, decision: { kind: 'permit_unconfirmed' } };
+    });
+
+  /** Optional, after "Visitor permit displayed": the tag then lasts as long as that permit. */
+  const saveVisitorDetails = async () => {
+    const f = visitorForm;
+    const r = result;
+    if (!f || !r?.saved || !r.visitor || !list) return;
+    const err = visitorPermitError(f, localDateString(Date.now()));
+    if (err) { visitorForm = { ...f, error: err }; app.update(); return; }
+    const number = f.number.trim().toUpperCase();
+    await saveDecision(async (cur) => {
+      if (!cur.saved || !cur.visitor) return cur;
+      const visitor = await tagVisitor(cur.saved, list!, { expires: f.expires, ...(number ? { number } : {}) });
+      visitorForm = null;
+      return visitor ? { ...cur, visitor } : cur;
+    });
+  };
+
+  const visitorDetails = (r: ResultState): TemplateResult | typeof nothing => {
+    if (!r.visitor) return nothing;
+    const f = visitorForm?.scanId === r.saved?.id ? visitorForm : null;
+    if (!f) {
+      const until = r.visitor.permit?.expires;
+      return html`<button type="button" class="btn-secondary w-full" data-testid="visitor-details" ?disabled=${phase === 'saving'}
+        @click=${() => { visitorForm = { scanId: r.saved!.id, number: r.visitor!.permit?.number ?? '', expires: until ?? '', error: '' }; app.update(); }}>
+        ${icon('clock')} ${until ? `Permit expires ${formatIsoDate(until)}` : 'Add permit expiry'}</button>`;
+    }
+    const set = (k: 'number' | 'expires') => (e: Event) => { if (visitorForm) visitorForm = { ...visitorForm, [k]: (e.target as HTMLInputElement).value }; };
+    return html`<section class="card grid gap-3" data-testid="visitor-form">
+      <label class="block text-sm font-semibold">Expiry date<input type="date" class="field font-plate" data-testid="visitor-expires" .value=${f.expires} @input=${set('expires')} /></label>
+      <label class="block text-sm font-semibold">Permit number (optional)<input type="text" class="field font-plate" data-testid="visitor-number" maxlength="40" autocapitalize="characters" autocomplete="off" .value=${f.number} @input=${set('number')} /></label>
+      ${f.error ? html`<p class="text-sm font-semibold text-alert-strong" role="alert">${f.error}</p>` : nothing}
+      <button type="button" class="btn-primary w-full" data-testid="visitor-save" ?disabled=${phase === 'saving'} @click=${() => void saveVisitorDetails()}>Save</button>
+    </section>`;
+  };
 
   let ocrUnsub: (() => void) | null = null;
   /** The photographed permit, read on the device; the officer checks what it fills in. */
@@ -4292,6 +4359,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
+        ${visitorDetails(r)}
         ${warningsNote(r)}
         ${elsewhereBanner(r)}
         ${decisionPanel(r)}
@@ -4519,7 +4587,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return banner(
       'active',
       `${reason === 'allowed_to_stop' ? 'Dismissed' : 'Offence alert dismissed'} · ${DISMISS_LABEL[reason]}`,
-      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : '',
+      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : '', reason === 'visitor_permit' && result?.visitor ? 'Plate tagged for this area' : '',
         reason === 'warning' && result?.saved?.warning ? `${result.saved.warning.offenceCode} warning recorded · officer ${result.saved.warning.officerNumber} · saved to the vehicle's history` : '',
         reason === 'driver_returned' && result?.saved?.alertDismissal?.offenceCode ? `${result.saved.alertDismissal.offenceCode} not issued · timing closed` : ''].filter(Boolean).join(' · ') || undefined,
       'alert-dismissed',
@@ -4538,7 +4606,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       testid: 'permit-sheet',
       pill: statusPill('verify', d.hits.length === 1 ? 'Permit on record' : `${d.hits.length} permits on record`),
       title: 'Verify permit',
-      body: html`<ul class="grid gap-3">
+      body: html`${d.kind === 'zone_permits' && d.tag ? html`<p class="mb-3 font-semibold" data-testid="permit-zone-tag">${zoneTagText(d.tag)}</p>` : nothing}<ul class="grid gap-3">
           ${d.hits.map((h) => {
             const e = h.entry;
             const valid = h.validity === 'valid';

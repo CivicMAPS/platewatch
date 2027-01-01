@@ -149,6 +149,13 @@ export async function sentBefore(q: Q, officer: string, requestId: string | unde
   return a && { id: a.id, created: false };
 }
 
+/** A Code 1 by its ID, or by the ID of the officer's own request that joined it: a phone whose answer was lost knows only that one. */
+export async function lockCode1(q: Q, id: string, officer: string): Promise<{ id: string; status: string; officer_number: string; device_key_id: string | null; data: { duressAlarm?: string } } | undefined> {
+  return (await q.query(
+    `select id, status, officer_number, device_key_id, data from alerts
+      where kind = 'code1' and (id = $1 or (officer_number = $2 and data->'joined' ? $1)) order by (id = $1) desc limit 1 for update`, [id, officer])).rows[0];
+}
+
 export async function noteJoined(q: Q, alertId: string, requestId: string | undefined): Promise<void> {
   if (!requestId || requestId === alertId) return;
   await q.query(
@@ -590,13 +597,13 @@ export function registerSafety(
     if (!l) throw new HttpError(422, 'invalid', 'lat and lng are required.');
     const at = num((await c.body<{ at?: number }>()).at) ?? h.now();
     return tx(db, async (q) => {
-      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [c.params.id])).rows[0];
+      const a = await lockCode1(q, c.params.id!, me.officer);
       if (!a || !mayChange(me, a)) throw new HttpError(404, 'not_found', 'No such Code 1.');
       // Closed: the handset stops sharing, and nothing more is kept.
       // Duress Alarm sends its own position, and no trail of it is kept.
       if (!['active', 'acknowledged'].includes(a.status) || a.device_key_id === LINK_DEVICE) return { status: a.status };
-      await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [c.params.id, new Date(at), l.lat, l.lng, l.accuracyM ?? null]);
-      await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id]);
+      await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [a.id, new Date(at), l.lat, l.lng, l.accuracyM ?? null]);
+      await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [a.id]);
       return { status: a.status };
     });
   });
@@ -606,13 +613,13 @@ export function registerSafety(
     const officer = await h.deviceOfficer(c);
     const b = await c.body<{ reason?: string; unlocked?: unknown }>();
     return tx(db, async (q) => {
-      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null; data: { duressAlarm?: string } }>("select status, officer_number, device_key_id, data from alerts where id = $1 and kind = 'code1' for update", [c.params.id])).rows[0];
+      const a = await lockCode1(q, c.params.id!, officer);
       if (!a) throw new HttpError(404, 'not_found', 'No such Code 1.');
       if (a.officer_number !== officer || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(403, 'forbidden', 'Only the officer who raised it can cancel from the handset.');
       if (!['active', 'acknowledged'].includes(a.status)) return { status: a.status };
       needUnlock(a, b);
-      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id, `Raised in error: ${str(b.reason, 300) || 'no reason given'}`, `officer ${officer}`]);
-      await event(q, c.params.id!, officer, 'officer', 'code1_cancelled', str(b.reason, 300));
+      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [a.id, `Raised in error: ${str(b.reason, 300) || 'no reason given'}`, `officer ${officer}`]);
+      await event(q, a.id, officer, 'officer', 'code1_cancelled', str(b.reason, 300));
       return { status: 'cancelled' };
     });
   });

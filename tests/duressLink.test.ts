@@ -312,6 +312,22 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     });
   });
 
+  it.each(['/api/code1', '/api/safety/code1'])('a phone that never got the answer cancels the joined alarm by its own request ID (%s)', async (route) => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    const sent = randomUUID();
+    await asSignedIn(async () => {
+      await call('POST', route, { body: { id: sent, cause: 'officer_duress', at: Date.now() }, key: sent });
+      const at = (what: string, body: object) => call('POST', `${route}/${sent}/${what}`, { body, key: randomUUID() });
+      expect((await at('location', { lat: 0.001, lng: 0.001, location: { latitude: 0.001, longitude: 0.001 } })).status).toBe(200);
+      expect(await places(a.id)).toEqual([]);
+      expect((await at('cancel', { reason: 'x' })).status).toBe(409);
+      expect((await at('cancel', { reason: 'x', unlocked: true })).status).toBe(200);
+    });
+    expect((await row(a.id)).status).toBe('cancelled');
+    expect((await sync()).open).toEqual([]);
+  });
+
   it('a delayed message from before the end raises nothing', async () => {
     const a = alarm();
     await sync({ ended: [ended(a)] });

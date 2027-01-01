@@ -142,10 +142,26 @@ export async function lockOfficerCode1(q: Q, who: string): Promise<void> {
   await q.query('select pg_advisory_xact_lock(hashtext($1))', [`platewatch.safety.code1:${who}`]);
 }
 
-/** The officer's own Code 1 that is also open in Duress Alarm, whichever raised it: the same alarm, not a second one. */
-async function openFromLink(q: Q, officer: string): Promise<{ id: string; created: boolean } | undefined> {
-  const a = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.data->>'duressAlarm' is not null and ${OPEN} order by a.raised_at limit 1 for update`, [officer])).rows[0];
+/** The Code 1 that this very request joined before, if its answer was lost. Also once that has closed: a retry is never a new alarm. */
+export async function joinedBefore(q: Q, officer: string, requestId: string | undefined): Promise<{ id: string; created: boolean } | undefined> {
+  if (!requestId || officer === 'unknown') return undefined;
+  const a = (await q.query<{ id: string }>("select id from alerts where kind = 'code1' and officer_number = $1 and data->'joined' ? $2 limit 1", [officer, requestId])).rows[0];
   return a && { id: a.id, created: false };
+}
+
+export async function noteJoined(q: Q, alertId: string, requestId: string | undefined): Promise<void> {
+  if (!requestId || requestId === alertId) return;
+  await q.query(
+    `update alerts set data = jsonb_set(data, '{joined}', coalesce(data->'joined', '[]') || to_jsonb($2::text))
+      where id = $1 and not coalesce(data->'joined' ? $2, false)`, [alertId, requestId]);
+}
+
+/** The officer's own Code 1 that is also open in Duress Alarm, whichever raised it: the same alarm, not a second one. */
+async function openFromLink(q: Q, officer: string, requestId: string | undefined): Promise<{ id: string; created: boolean } | undefined> {
+  const a = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.data->>'duressAlarm' is not null and ${OPEN} order by a.raised_at limit 1 for update`, [officer])).rows[0];
+  if (!a) return undefined;
+  await noteJoined(q, a.id, requestId);
+  return { id: a.id, created: false };
 }
 
 /**
@@ -201,8 +217,9 @@ export async function officerCode1ForHit(
   const soft = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested') for update", [o.hitId])).rows[0];
   await recordResponse(q, o.hitId, { response: 'code1', at: o.at, officer: o.officer, note: o.note });
   // The officer's alarm from Duress Alarm is the same emergency: it gets the hit, and no second Code 1 is raised.
-  const linked = o.proven ? await openFromLink(q, o.officer) : undefined;
-  if (linked) {
+  const before = await joinedBefore(q, o.officer, o.id);
+  const linked = before ?? (o.proven ? await openFromLink(q, o.officer, o.id) : undefined);
+  if (linked && !before) {
     await q.query(
       `update alerts set hit_id = coalesce(hit_id, $2), version = version + 1, updated_at = now(), change_no = nextval('change_seq')
         where id = $1 and not exists (select 1 from alerts x where x.hit_id = $2 and x.kind = 'code1' and x.status in ('active', 'radio_requested', 'acknowledged'))`, [linked.id, o.hitId]);
@@ -542,9 +559,9 @@ export function registerSafety(
     });
   });
 
-  const sosFromLink = async (q: Q, c: Ctx, officer: string) => {
+  const sosFromLink = async (q: Q, c: Ctx, officer: string, requestId: string) => {
     await lockOfficerCode1(q, officer);
-    return h.officerProven(c) ? openFromLink(q, officer) : undefined;
+    return await joinedBefore(q, officer, requestId) ?? (h.officerProven(c) ? await openFromLink(q, officer, requestId) : undefined);
   };
 
   /** Officer duress (from the hot-list pop-up, or any Code 1 the handset raises). */
@@ -561,7 +578,7 @@ export function registerSafety(
       const hitId = b.hit ? await upsertHit(q, keyId, b.hit, cfg) : null;
       const out = hitId
         ? await officerCode1ForHit(q, cfg, { id, hitId, officer, keyId, at, now, location: loc(b.location), proven: h.officerProven(c) })
-        : await sosFromLink(q, c, officer) ?? await raiseAlert(q, cfg, { id, kind: 'code1', cause: str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at, location: loc(b.location), now });
+        : await sosFromLink(q, c, officer, id) ?? await raiseAlert(q, cfg, { id, kind: 'code1', cause: str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at, location: loc(b.location), now });
       return { id: out.id, status: 'raised' };
     });
   });

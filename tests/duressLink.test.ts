@@ -34,10 +34,11 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
   let base = '';
   let keyId = '';
 
-  const call = async (method: string, path: string, o: { body?: unknown; staff?: string; console?: boolean } = {}) => {
+  const call = async (method: string, path: string, o: { body?: unknown; staff?: string; console?: boolean; key?: string } = {}) => {
     const headers: Record<string, string> = o.staff || o.console
       ? { Authorization: `Bearer ${CONSOLE}`, ...(o.staff ? { 'X-Staff-Id': o.staff } : {}) }
       : { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'X-Officer-Number': '4471' };
+    if (o.key) headers['Idempotency-Key'] = o.key;
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     return { status: res.status, json: (await res.json()) as Record<string, any> };
@@ -261,6 +262,36 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     });
     await sync({ ended: [ended(a, { alerts: [mine] })] });
     expect((await sync()).open).toEqual([]);
+  });
+
+  it('a request sent again after its alarm ended is still that alarm, not a new one', async () => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    const sos = { id: randomUUID(), cause: 'officer_duress', at: Date.now() };
+    const answered = { id: randomUUID(), hit: hit('TST 005'), cause: 'hot_list_code1', at: Date.now(), location: null };
+    await asSignedIn(async () => {
+      for (const body of [sos, answered]) expect((await call('POST', '/api/code1', { body })).json.id).toBe(a.id);
+      await sync({ ended: [ended(a, { alerts: [a.id] })] });
+      const was = await row(a.id);
+      for (const body of [sos, answered]) expect((await call('POST', '/api/code1', { body })).json.id).toBe(a.id);
+      expect(await row(a.id)).toEqual(was);
+      expect((await sync()).open).toEqual([]);
+      // A new press is a new alarm.
+      expect(await raiseHere()).not.toBe(a.id);
+    });
+  });
+
+  it('the same holds for an SOS on the other route', async () => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    const key = randomUUID();
+    const press = (k: string) => call('POST', '/api/safety/code1', { body: {}, key: k });
+    await asSignedIn(async () => {
+      expect(await press(key)).toMatchObject({ status: 200, json: { alert: { id: a.id }, created: false } });
+      await sync({ ended: [ended(a, { alerts: [a.id] })] });
+      expect(await press(key)).toMatchObject({ status: 200, json: { alert: { id: a.id }, created: false } });
+      expect(await press(randomUUID())).toMatchObject({ status: 201, json: { created: true } });
+    });
   });
 
   it('the answer route waits for the officer before it holds the hit, as the CODE 1 route does', async () => {

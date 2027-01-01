@@ -21,7 +21,7 @@ import { HttpError, send, str, type Ctx, type DeviceAccess, type Router, type St
 import { plateKey } from '../src/lib/plate';
 import {
   ALERT_COLS, alertActions, event, officerCode1ForHit, officerOf, OPEN, raiseAlert, recordResponse, upsertHit,
-  consoleSeesSql, mayChange, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig, LINK_DEVICE, lockOfficerCode1, needUnlock } from './safety';
+  consoleSeesSql, mayChange, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig, LINK_DEVICE, joinedBefore, lockOfficerCode1, needUnlock, noteJoined } from './safety';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RISK_LEVELS = ['caution', 'high', 'extreme'];
@@ -279,9 +279,10 @@ export function registerSafetyAliases(
       const open = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and ${mineSql('$1', '$2')} and ${OPEN} order by a.raised_at limit 1 for update`, [officer, keyId])).rows[0];
       if (open) {
         await event(q, open.id, officer, 'officer', 'officer_duress_repeat', note);
+        await noteJoined(q, open.id, idempotencyKey(c));
         return { alert: await readAlert(q, { officer, keyId }, open.id), created: false };
       }
-      const raised = await raiseAlert(q, cfg, { id: idempotencyKey(c), kind: 'code1', cause: 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at: now, location, now });
+      const raised = await joinedBefore(q, officer, idempotencyKey(c)) ?? await raiseAlert(q, cfg, { id: idempotencyKey(c), kind: 'code1', cause: 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at: now, location, now });
       if (raised.created && note) await event(q, raised.id, officer, 'officer', 'officer_note', note);
       return { alert: await readAlert(q, { officer, keyId }, raised.id), created: raised.created };
     });

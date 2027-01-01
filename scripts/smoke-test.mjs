@@ -2399,6 +2399,33 @@ async function main() {
   if (scansNow !== second.scans) throw new Error(`issuing from the record took another scan: ${second.scans} → ${scansNow}`);
   if (!(await elsewhereTimings()).includes('smoke-elsewhere:issued:')) throw new Error(`the timing is not closed as issued: ${await elsewhereTimings()}`);
   await page.evaluate(() => { delete window.EnforcementMAPS; });
+  // Review on #207 (P1): the first photo is half of the issued pair, so its plate stays as it was.
+  const pair = () => page.evaluate((id) => new Promise((resolve) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations']);
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const issued = ev.target.result;
+        tx.objectStore('observations').get(issued.observationId).onsuccess = (o) => {
+          const timing = o.target.result;
+          tx.objectStore('scans').get(timing.firstScanId).onsuccess = (f) => resolve({ first: f.target.result.id, plate: f.target.result.plate, outcome: issued.outcome,
+            startedAt: timing.startedAt, allowanceEndsAt: timing.allowanceEndsAt, scanCount: timing.scanCount, status: timing.status });
+        };
+      };
+    };
+  }), second.id);
+  const pairBefore = await pair();
+  const issuedHash = await page.evaluate(() => location.hash);
+  await page.evaluate((id) => { location.hash = `#/record/${id}`; }, pairBefore.first);
+  await page.waitForSelector('[data-testid=record-locked]', { hidden: true, timeout: 20000 });
+  await click('Edit plate');
+  await type('#edit-plate', 'ABC563');
+  await click('Save and recheck');
+  await page.waitForFunction(() => /Rechecked after plate correction|evidence for an issued infringement/.test(document.body.innerText), { timeout: 20000 });
+  await shot('record-first-photo-issued');
+  const pairAfter = await pair();
+  if (JSON.stringify(pairAfter) !== JSON.stringify(pairBefore)) throw new Error(`correcting the first photo rewrote an issued 701: ${JSON.stringify(pairBefore)} → ${JSON.stringify(pairAfter)}`);
+  await page.evaluate((h) => { location.hash = h; }, issuedHash);
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
   log('overstay alert left and the app restarted → Alerts today → record → 701 issued on the second scan, no third scan');
 
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off

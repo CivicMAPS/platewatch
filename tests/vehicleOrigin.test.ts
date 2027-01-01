@@ -1,7 +1,7 @@
 /** Review of PR #201: a make, colour or state shared across a timing keeps the sighting it came from. */
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, fillTimingMake, getScan, putList, saveScan, setTimingMake, setTimingState, settleTimingMake } from '../src/lib/db';
+import { closeDb, fillTimingMake, getObservations, getOutbox, getScan, putList, saveScan, setTimingMake, setTimingState, settleTimingMake } from '../src/lib/db';
 import { correctRecord } from '../src/lib/corrections';
 import { newObservation } from '../src/lib/engine';
 import { confirmedMakes } from '../src/lib/logoPhotos';
@@ -106,6 +106,49 @@ describe('a corrected plate', () => {
     expect(await get(id('c'))).toMatchObject(same);
     await correctRecord(id('a'), 'QWE456', 'QVN358');
     expect(await get(id('c'))).not.toHaveProperty('positionCheck');
+  });
+  describe('with a notice issued on the timing (review on #207)', () => {
+    const notice = { infringement: { status: 'issued' } } as unknown as Partial<ScanRecord>;
+    /** First seen at 0, seen over the 2P limit at 181 minutes, and that sighting issued. */
+    const issued = async () => {
+      await saveScan(row(id('a'), 0), obs);
+      await resight('m', 30);
+      await saveScan({ ...row(id('b'), 181), ...notice, outcome: 'overstay' }, { ...obs, lastScanId: id('b'), scanCount: 3, status: 'issued', overstayFlaggedAt: T + 181 * MIN });
+    };
+    const stored = async () => JSON.stringify([await getObservations(list.id), await Promise.all(['a', 'm', 'b'].map((k) => get(id(k)))), await getOutbox()]);
+    it('refuses to correct the first photo, and changes nothing', async () => {
+      await issued();
+      const before = await stored();
+      await expect(correctRecord(id('a'), 'ABC563', 'QVN358')).rejects.toThrow('evidence for an issued infringement');
+      expect(await stored()).toBe(before);
+    });
+    it('refuses a payment the offence was worked out on', async () => {
+      await issued();
+      await saveScan({ ...(await get(id('m'))), payment: { result: 'paid', provider: 'meter', checkedAt: T + 30 * MIN, paidUntil: T + 60 * MIN } as unknown as NonNullable<ScanRecord['payment']> });
+      const before = await stored();
+      await expect(correctRecord(id('m'), 'ABC563', 'QVN358')).rejects.toThrow('evidence for an issued infringement');
+      expect(await stored()).toBe(before);
+    });
+    it('refuses a sighting that would become its first photo', async () => {
+      await issued();
+      await saveScan(row(id('x'), -10, undefined, 'XYZ789', id('tx')), timing(id('tx'), 'XYZ789', id('x'), -10));
+      const before = await stored();
+      await expect(correctRecord(id('x'), 'QVN358', 'XYZ789')).rejects.toThrow('evidence for an issued infringement');
+      expect([await stored(), (await get(id('x'))).plate]).toEqual([before, 'XYZ789']);
+    });
+    it('still corrects a sighting between the two, and leaves the issued one as it was', async () => {
+      await issued();
+      const before = await get(id('b'));
+      await correctRecord(id('m'), 'ABC563', 'QVN358');
+      expect(await get(id('b'))).toEqual(before);
+      expect((await getObservations(list.id)).find((o) => o.id === obs.id)).toMatchObject({ firstScanId: id('a'), startedAt: T, allowanceEndsAt: obs.allowanceEndsAt, status: 'issued', scanCount: 2 });
+    });
+    it('corrects the first photo once the notice is cancelled', async () => {
+      await issued();
+      await saveScan({ ...(await get(id('b'))), infringement: { status: 'cancelled' } } as unknown as ScanRecord);
+      await correctRecord(id('a'), 'ABC563', 'QVN358');
+      expect((await get(id('a'))).plate).toBe('ABC563');
+    });
   });
   it('leaves the answer to the old plate\'s tag behind: it sets the time allowed (review on #207)', async () => {
     await two();

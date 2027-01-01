@@ -166,6 +166,23 @@ acknowledges; cleared with an outcome (or cancelled as raised in error).
   password at the start of shift, then a 6-digit PIN; one handset per officer). The development
   build uses the number in Settings as a stand-in.
 
+## 1b. The Duress Alarm link (owner 1/1/2027)
+
+A client licensed for both has one Code 1 in both apps. `server/duressLink.ts`.
+
+- **Off until a branch has a key.** The Duress Alarm server makes the key and shows only its SHA-256.
+  CivicMAPS then runs `node dist-server/server.mjs duress-link --council <code> --branch <key>
+  --key-sha256 <hex>` (`--off` ends it; no option says whether it is on). No restart is needed.
+- **The Duress Alarm server does all the talking:** every 2 seconds, and at once on a change, it sends
+  its active and ended alarms and reads the open Code 1s. Sending again changes nothing.
+- An alarm raised there is a Code 1 here with cause `duress_alarm`. The officer's Code 1 that is already
+  open is joined instead, and CODE 1 on a hot-list pop-up adds its hit to it. Closing it on either side closes both. A soft Code 1 never crosses.
+- **Position:** dispatch sees the newest one while the Code 1 is open. No trail is kept, and the database
+  deletes it when the Code 1 closes (migration 035). No position is added to a Code 1 raised here.
+- **Cancelling:** the officer unlocks the phone first, on every Code 1 (a phone with no screen lock has
+  nothing to ask, and cancels with the reason alone, as in Duress Alarm). The server refuses an unproven cancel of a linked one: `409 unlock_required`. An older
+  app, or a browser, therefore cannot cancel a linked Code 1; the officer cancels in Duress Alarm.
+
 ## 2. Infringement numbers (I-N)
 
 `OOOOO YYMMDD SSS TTTT CC` — officer id, allocation date (council local), daily sequence
@@ -488,7 +505,8 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/sync` | device | `{ scans[], observations[], hotEvents[] }` (≤ 200 each) → `{ accepted, rejected }` |
 | POST | `/api/hot-hits` · `/api/hot-hits/:id/response` | device | Report a hit at once; answer it (`safe_clear` = Dismiss / `interaction` = Confirmed / `code1`, note). Hits and answers also arrive through `/api/sync` |
 | POST | `/api/alerts/soft-code1` | device | `{ hit, at, location }` at the deadline (idempotent per hit) |
-| POST | `/api/code1` · `/:id/location` · `/:id/cancel` | device | Raise a Code 1; share the location; cancel one raised in error (own only) |
+| POST | `/api/code1` · `/:id/location` · `/:id/cancel` | device | Raise a Code 1; share the location; cancel one raised in error (own only): `{ reason, unlocked }` (§1b) |
+| POST | `/api/duress-link/<council>/<branch>` | the branch's link key | The Duress Alarm server's whole state → `{ linked, open, closed, failed }` (§1b) |
 | GET | `/api/alerts/live` | device | This officer's open alerts and the branch's Code 1s (`received` per handset) |
 | POST | `/api/alerts/:id/receipt` | device | Alarm received (silenced). A PlateWatch extension: no `/api/safety` alias (D27) |
 | GET | `/api/hot-profile?plate=&entryId=` | device / console | Match history, interactions, known locations |

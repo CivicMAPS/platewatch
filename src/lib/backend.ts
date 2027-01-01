@@ -1611,8 +1611,8 @@ export function installBackend(getSettings: () => Settings): void {
     async code1Location(id, location, officer) {
       await request('POST', `/api/code1/${encodeURIComponent(id)}/location`, { json: location, headers: officerHeader(officer), timeoutMs: 8000 });
     },
-    async cancelCode1(id, reason, officer) {
-      await request('POST', `/api/code1/${encodeURIComponent(id)}/cancel`, { json: { reason }, headers: officerHeader(officer), timeoutMs: 8000 });
+    async cancelCode1(id, reason, officer, unlocked) {
+      await request('POST', `/api/code1/${encodeURIComponent(id)}/cancel`, { json: { reason, unlocked: unlocked === true }, headers: officerHeader(officer), timeoutMs: 8000 });
     },
     async liveAlerts() {
       return request<{ own: LiveAlert[]; branch_code1: LiveAlert[] }>('GET', '/api/alerts/live', { timeoutMs: 6000 });

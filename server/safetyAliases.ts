@@ -21,8 +21,7 @@ import { HttpError, send, str, type Ctx, type DeviceAccess, type Router, type St
 import { plateKey } from '../src/lib/plate';
 import {
   ALERT_COLS, alertActions, event, officerCode1ForHit, officerOf, OPEN, raiseAlert, recordResponse, upsertHit,
-  consoleSeesSql, mayChange, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig,
-} from './safety';
+  consoleSeesSql, mayChange, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig, LINK_DEVICE, lockCode1, lockOfficerCode1, needUnlock, noteJoined, sentBefore } from './safety';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RISK_LEVELS = ['caution', 'high', 'extreme'];
@@ -235,6 +234,8 @@ export function registerSafetyAliases(
     const note = optionalText(b.note, 1000, 'Note must be at most 1000 characters');
     const now = h.now();
     return tx(db, async (q) => {
+      // Before the hit, as officerCode1ForHit does, so that the two routes cannot deadlock.
+      if (b.response === 'code1') await lockOfficerCode1(q, officer);
       const hit = await ownHit(q, id, { officer, keyId });
       if (!mayChange({ officer, keyId, proven: h.officerProven(c) }, hit)) throw new HttpError(404, 'not_found', 'Hit not found');
       if (hit.response) return { response: hit.response, recorded: false };
@@ -242,7 +243,7 @@ export function registerSafetyAliases(
         await recordResponse(q, id, { response: 'safe_clear', at: now, officer, ...(note ? { note } : {}) });
         return { response: 'safe_clear', recorded: true };
       }
-      const out = await officerCode1ForHit(q, cfg, { id: idempotencyKey(c), hitId: id, officer, keyId, at: now, now, location: hitLocation(hit), ...(note ? { note } : {}) });
+      const out = await officerCode1ForHit(q, cfg, { id: idempotencyKey(c), hitId: id, officer, keyId, at: now, now, location: hitLocation(hit), proven: h.officerProven(c), ...(note ? { note } : {}) });
       return { response: 'code1', recorded: true, alert: await readAlert(q, { officer, keyId }, out.id) };
     });
   });
@@ -274,10 +275,13 @@ export function registerSafetyAliases(
     const now = h.now();
     const out = await tx(db, async (q) => {
       // One officer's presses run one at a time, so two at once still make one alarm.
-      await q.query('select pg_advisory_xact_lock(hashtext($1))', [`platewatch.safety.code1:${officer === 'unknown' ? `key:${keyId}` : officer}`]);
+      await lockOfficerCode1(q, officer === 'unknown' ? `key:${keyId}` : officer);
+      const before = await sentBefore(q, officer, idempotencyKey(c));
+      if (before) return { alert: await readAlert(q, { officer, keyId }, before.id), created: false };
       const open = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and ${mineSql('$1', '$2')} and ${OPEN} order by a.raised_at limit 1 for update`, [officer, keyId])).rows[0];
       if (open) {
         await event(q, open.id, officer, 'officer', 'officer_duress_repeat', note);
+        await noteJoined(q, open.id, idempotencyKey(c));
         return { alert: await readAlert(q, { officer, keyId }, open.id), created: false };
       }
       const raised = await raiseAlert(q, cfg, { id: idempotencyKey(c), kind: 'code1', cause: 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at: now, location, now });
@@ -296,13 +300,13 @@ export function registerSafetyAliases(
     if (!location) throw bad('A location fix is required');
     const now = h.now();
     return tx(db, async (q) => {
-      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [id])).rows[0];
+      const a = await lockCode1(q, id, officer);
       if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id) || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(404, 'not_found', 'Code 1 not found');
-      if (['active', 'acknowledged'].includes(a.status)) {
-        await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [id, new Date(now), location.lat, location.lng, location.accuracyM ?? null]);
-        await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [id]);
+      if (['active', 'acknowledged'].includes(a.status) && a.device_key_id !== LINK_DEVICE) {
+        await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [a.id, new Date(now), location.lat, location.lng, location.accuracyM ?? null]);
+        await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [a.id]);
       }
-      return { alert: await readAlert(q, { officer, keyId }, id) };
+      return { alert: await readAlert(q, { officer, keyId }, a.id) };
     });
   });
 
@@ -315,12 +319,13 @@ export function registerSafetyAliases(
     const reason = typeof b.reason === 'string' && b.reason.length <= 300 ? b.reason.trim() : '';
     if (!reason) throw bad('Say why the Code 1 was raised in error');
     return tx(db, async (q) => {
-      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [id])).rows[0];
+      const a = await lockCode1(q, id, officer);
       if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id) || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(404, 'not_found', 'Code 1 not found');
       if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `This alert is already ${a.status}`);
-      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Raised in error: ${reason}`, `officer ${officer}`]);
-      await event(q, id, officer, 'officer', 'code1_cancelled', reason);
-      return { alert: await readAlert(q, { officer, keyId }, id) };
+      needUnlock(a, b);
+      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [a.id, `Raised in error: ${reason}`, `officer ${officer}`]);
+      await event(q, a.id, officer, 'officer', 'code1_cancelled', reason);
+      return { alert: await readAlert(q, { officer, keyId }, a.id) };
     });
   });
 

@@ -14,7 +14,7 @@ import { getHotEventsForEntry } from '../lib/db';
 import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, responseLabel } from '../lib/hotlist';
 import type { HotHitResponse } from '../lib/types';
 import type { HotProfile, LiveAlert } from '../lib/host';
-import { cancelCode1, currentOfficer, earlierCode1, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
+import { cancelCode1Unlocked, currentOfficer, earlierCode1, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
 import { setStatusIcons, statusIconsFor } from '../lib/statusBar';
 import { formatStamp } from '../lib/time';
 import { RISK_LEVEL_LABELS, RISK_TAG_LABELS, type HotListEvent, type RiskLevel, type RiskTag } from '../lib/types';
@@ -220,7 +220,7 @@ export function mountSafetyOverlay(app: App): void {
   /** The officer's own: what is happening, and cancelling one raised in error. */
   const code1Card = (b: Code1Bar): TemplateResult => cardShell(b.acknowledged, b.title,
     html`${cardTimer(b.since)}<p class="mt-2 font-bold">${b.line}</p><p>${b.detail}</p>`,
-    b.canCancel ? html`<button type="button" class="btn min-h-14 w-full bg-emergency font-bold text-white" data-testid="code1-cancel" @click=${() => { closeCard(); void cancelCode1('raised in error'); }}>Cancel: raised in error</button>` : nothing);
+    b.canCancel ? html`<button type="button" class="btn min-h-14 w-full bg-emergency font-bold text-white" data-testid="code1-cancel" @click=${() => void cancelCode1Unlocked('raised in error').then((done) => { if (done) closeCard(); })}>Cancel: raised in error</button>` : nothing);
 
   /** A colleague's: who, where and the way there. */
   const branchCard = (b: BranchBar): TemplateResult => cardShell(b.acknowledged, b.title, html`${cardTimer(b.since)}

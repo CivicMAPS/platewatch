@@ -35,6 +35,8 @@ export interface FrontContext {
   /** Shown on the council's Pay / Apply / Report page (GET /api/public/pay/<council>). */
   councilName?: string;
   branchName?: string;
+  /** Answers the Duress Alarm server (server/duressLink.ts), which proves itself with the branch's key. */
+  duressLink?: RequestHandler;
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
@@ -49,6 +51,8 @@ const PAY_SERVICES = /^\/api\/public\/pay\/([a-z][a-z0-9-]{1,15})\/?$/;
  * cancel its Code 1 or soft Code 1, report a hot-list hit and answer it.
  */
 const CODE1 = /^\/api\/(code1(\/[^/]+\/(location|cancel))?|alerts\/soft-code1|hot-hits(\/[^/]+\/response)?|safety\/code1(\/[^/]+\/(location|cancel))?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
+/** The Duress Alarm link: the context its path names. */
+const DURESS_LINK = /^\/api\/duress-link\/([a-z][a-z0-9-]{1,15})\/([a-z][a-z0-9-]{1,31})$/;
 /** Public answers, the same for every council: is the server there, and is there a newer app. */
 const PUBLIC_INFO = /^\/api\/(health|app\/release(\/(apk|web)\/[^/]+)?)$/;
 /** Where a handset reads the alerts it raised. */
@@ -163,6 +167,12 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
           return void res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
         }
         return refuse(res, 404, 'not_found', 'No such payment page.');
+      }
+      if (path.startsWith('/api/duress-link/')) {
+        const link = DURESS_LINK.exec(path);
+        const c = link && contexts.find((x) => x.councilCode === link[1] && x.branchKey === link[2]);
+        if (!c?.duressLink || req.method !== 'POST') return refuse(res, 404, 'not_found', 'No such endpoint.');
+        return await c.duressLink(req, res);
       }
       if (identity && (path.startsWith('/api/auth/') || path === '/api/accounts' || path.startsWith('/api/accounts/'))) {
         applyCors(corsOrigins, req, res);

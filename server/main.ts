@@ -26,7 +26,8 @@
  * `node server.mjs move-data --dry-run|--apply|--rollback` moves the data into its context's schema
  * (WS4 D26; server/moveCli.ts) instead of starting the server; `create-context` adds a council
  * branch and its context, `list-contexts` lists them (server/contextCli.ts); `create-account` creates
- * a council's first compliance lead (WS4 D33; server/accountCli.ts).
+ * a council's first compliance lead (WS4 D33; server/accountCli.ts); `duress-link` links a branch to
+ * Duress Alarm (server/duressLink.ts).
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -48,6 +49,7 @@ import { councilName } from '../src/lib/listIndex';
 import { S3Client } from '@aws-sdk/client-s3';
 import { developmentAuth, oidcAuth } from './auth';
 import { localPhotos, s3Photos } from './photoStorage';
+import { duressLink, duressLinkCli } from './duressLink';
 import { combinedProvider, gatewayProvider, gatewaysFromEnv, testPaymentProvider } from './paymentProvider';
 import { noteWatchdogPass, runWatchdog, type SafetyConfig, type WatchdogState } from './safety';
 import { settleStripeEvent } from './publicNotices';
@@ -59,6 +61,7 @@ const env = process.env;
 if (process.argv[2] === 'move-data') process.exit(await moveDataCli(process.argv.slice(3), env));
 if (process.argv[2] === 'create-account') process.exit(await createAccountCli(process.argv.slice(3), env));
 if (process.argv[2] === 'create-context') process.exit(await createContextCli(process.argv.slice(3), env));
+if (process.argv[2] === 'duress-link') process.exit(await duressLinkCli(process.argv.slice(3), env));
 if (process.argv[2] === 'list-contexts') process.exit(await listContextsCli(env));
 
 function required(name: string, minLength = 1): string {
@@ -223,6 +226,7 @@ const front = createFront(opened.map((o) => ({
   branchKey: o.branchKey,
   councilName: o.councilName,
   branchName: o.branchName,
+  duressLink: duressLink(o.db, o.safety),
   handler: createApp(o.db, {
     watchdog: () => watchdogState.get(o.id)!,
     locationAccess: identity?.locationAccess,

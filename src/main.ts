@@ -10,6 +10,7 @@ import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety, useSafetySettings } from './lib/safety';
 import { installHardwareSos } from './lib/hardwareSos';
+import { setStatusIcons } from './lib/statusBar';
 import { setAlarmOutput } from './lib/feedback';
 import { hasPatrol, patrol } from './lib/patrol';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
@@ -47,6 +48,8 @@ import { temporaryListsView } from './ui/views/temporaryLists';
 
 // A live web update that does not get this far is rolled back to the previous bundle.
 void markAppReady();
+// The phone's clock and icons, white on the navy bar (owner 01/01/2027); the safety overlay keeps them right after this.
+setStatusIcons('white');
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');

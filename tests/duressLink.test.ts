@@ -8,11 +8,11 @@ import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
-import type { Db } from '../server/db';
+import { tx, type Db } from '../server/db';
 import { duressLink, setLinkKey } from '../server/duressLink';
 import { createFront } from '../server/front';
 import { attachPrincipal } from '../server/principal';
-import type { SafetyConfig } from '../server/safety';
+import { lockOfficerCode1, type SafetyConfig } from '../server/safety';
 import { openContext } from '../server/tenancy';
 import { handsetFetch, newHandset } from './handset';
 
@@ -232,10 +232,10 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x', unlocked: true } })).json).toEqual({ status: 'cancelled' });
   }));
 
+  const hit = (plate: string) => ({ id: randomUUID(), plate, hotListId: 'l1', hotListEntryId: 'e1', listName: 'Test list', riskLevel: 'extreme', entry: {}, at: Date.now(), deadline: Date.now() + 60_000, officerNumber: '4471', location: null });
   it('CODE 1 on a hot-list pop-up joins it too: dispatch sees one Code 1, with the plate', async () => {
     const a = alarm();
     await sync({ alarms: [a] });
-    const hit = (plate: string) => ({ id: randomUUID(), plate, hotListId: 'l1', hotListEntryId: 'e1', listName: 'Test list', riskLevel: 'extreme', entry: {}, at: Date.now(), deadline: Date.now() + 60_000, officerNumber: '4471', location: null });
     const first = hit('TST 001'), second = hit('TST 002');
     await asSignedIn(async () => {
       await call('POST', '/api/alerts/soft-code1', { body: { hit: first, at: Date.now(), location: null } });
@@ -249,6 +249,33 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     expect((await db.query("select note from alert_events where alert_id = $1 and action = 'hot_list_code1' order by id", [a.id])).rows).toEqual([{ note: 'TST001' }, { note: 'TST002' }]);
     await sync({ ended: [ended(a, { alerts: [a.id] })] });
     expect((await sync()).open).toEqual([]);
+  });
+
+  it('an SOS from PlateWatch that Duress Alarm joined takes a later CODE 1 as well', async () => {
+    const mine = await raiseHere();
+    const a = alarm();
+    expect((await sync({ alarms: [a] })).linked).toEqual([{ alarm: a.id, alert: mine }]);
+    await asSignedIn(async () => {
+      expect((await call('POST', '/api/code1', { body: { id: randomUUID(), hit: hit('TST 003'), cause: 'hot_list_code1', at: Date.now(), location: null } })).json.id).toBe(mine);
+      expect(await raiseHere()).toBe(mine);
+    });
+    await sync({ ended: [ended(a, { alerts: [mine] })] });
+    expect((await sync()).open).toEqual([]);
+  });
+
+  it('the answer route waits for the officer before it holds the hit, as the CODE 1 route does', async () => {
+    const h = hit('TST 004');
+    await asSignedIn(async () => {
+      await call('POST', '/api/alerts/soft-code1', { body: { hit: h, at: Date.now(), location: null } });
+      let answer!: ReturnType<typeof call>;
+      await tx(db, async (q) => {
+        await lockOfficerCode1(q, '4471');
+        answer = call('POST', `/api/safety/hot-list-hits/${h.id}/response`, { body: { response: 'code1' } });
+        await expect.poll(async () => (await db.query("select 1 from pg_locks where locktype = 'advisory' and not granted")).rowCount).toBe(1);
+        expect((await q.query('select 1 from hot_hits where id = $1 for no key update skip locked', [h.id])).rowCount).toBe(1);
+      });
+      expect(await answer).toMatchObject({ status: 200, json: { response: 'code1', recorded: true } });
+    });
   });
 
   it('a handset with only a typed officer number cannot cancel or move an alarm from Duress Alarm', async () => {

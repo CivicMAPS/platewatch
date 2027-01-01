@@ -234,6 +234,8 @@ export function registerSafetyAliases(
     const note = optionalText(b.note, 1000, 'Note must be at most 1000 characters');
     const now = h.now();
     return tx(db, async (q) => {
+      // Before the hit, as officerCode1ForHit does, so that the two routes cannot deadlock.
+      if (b.response === 'code1') await lockOfficerCode1(q, officer);
       const hit = await ownHit(q, id, { officer, keyId });
       if (!mayChange({ officer, keyId, proven: h.officerProven(c) }, hit)) throw new HttpError(404, 'not_found', 'Hit not found');
       if (hit.response) return { response: hit.response, recorded: false };

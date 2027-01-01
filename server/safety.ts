@@ -142,9 +142,9 @@ export async function lockOfficerCode1(q: Q, who: string): Promise<void> {
   await q.query('select pg_advisory_xact_lock(hashtext($1))', [`platewatch.safety.code1:${who}`]);
 }
 
-/** The officer's own Code 1 that Duress Alarm already raised: the same alarm, not a second one. */
+/** The officer's own Code 1 that is also open in Duress Alarm, whichever raised it: the same alarm, not a second one. */
 async function openFromLink(q: Q, officer: string): Promise<{ id: string; created: boolean } | undefined> {
-  const a = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.device_key_id = $2 and ${OPEN} limit 1 for update`, [officer, LINK_DEVICE])).rows[0];
+  const a = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.data->>'duressAlarm' is not null and ${OPEN} order by a.raised_at limit 1 for update`, [officer])).rows[0];
   return a && { id: a.id, created: false };
 }
 
@@ -194,7 +194,7 @@ export async function officerCode1ForHit(
   o: { hitId: string; officer: string; keyId: string | null; at: number; now: number; location: Location; id?: string; note?: string; proven?: boolean },
 ): Promise<{ id: string; created: boolean }> {
   await lockOfficerCode1(q, o.officer);
-  // Lock order: the hit, then its soft Code 1. The hit is locked FOR NO KEY UPDATE, which still
+  // Lock order: the officer, the hit, then its soft Code 1. The hit is locked FOR NO KEY UPDATE, which still
   // serialises the answer paths but never blocks the key-share lock a new Code 1's foreign key takes
   // on it: a console escalation (soft Code 1 locked, then a Code 1 for the hit) cannot deadlock this.
   const hit = (await q.query<{ plate: string; response: string | null }>('select plate, response from hot_hits where id = $1 for no key update', [o.hitId])).rows[0];

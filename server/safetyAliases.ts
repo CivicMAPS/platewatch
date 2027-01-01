@@ -241,7 +241,7 @@ export function registerSafetyAliases(
         await recordResponse(q, id, { response: 'safe_clear', at: now, officer, ...(note ? { note } : {}) });
         return { response: 'safe_clear', recorded: true };
       }
-      const out = await officerCode1ForHit(q, cfg, { id: idempotencyKey(c), hitId: id, officer, keyId, at: now, now, location: hitLocation(hit), ...(note ? { note } : {}) });
+      const out = await officerCode1ForHit(q, cfg, { id: idempotencyKey(c), hitId: id, officer, keyId, at: now, now, location: hitLocation(hit), proven: h.officerProven(c), ...(note ? { note } : {}) });
       return { response: 'code1', recorded: true, alert: await readAlert(q, { officer, keyId }, out.id) };
     });
   });

@@ -42,8 +42,9 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     return { status: res.status, json: (await res.json()) as Record<string, any> };
   };
+  let front0 = '';
   const post = async (body: unknown, key = KEY, branch = 'parking') => {
-    const res = await fetch(`${base}/api/duress-link/com/${branch}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(`${front0}/api/duress-link/com/${branch}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json()) as Record<string, any> };
   };
   const alarm = (patch: Record<string, unknown> = {}) => ({ id: randomUUID(), officerNumber: '4471', officerName: 'TEST ONE', raisedAt: Date.now(), alerts: [], position: null, ...patch });
@@ -69,7 +70,7 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     })));
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    base = front0 = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     for (const body of [{ id: 'S1', name: 'Sgt Test', role: 'team_supervisor' }, { id: 'D1', name: 'Dispatch Test', role: 'dispatch' }, { id: 'O1', name: 'Officer Test', role: 'officer', officerNumber: '4471' }]) {
       await db.query('insert into staff (id, name, role, officer_number) values ($1,$2,$3,$4)', [body.id, body.name, body.role, body.officerNumber ?? null]);
     }
@@ -203,7 +204,8 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     expect((await call('POST', `/api/code1/${mine}/cancel`, { body: { reason: 'raised in error' } })).json).toEqual({ status: 'cancelled' });
   });
 
-  it('an SOS pressed in PlateWatch by the signed-in officer joins the one from Duress Alarm', async () => {
+  /** The same requests from a handset whose officer has signed in. */
+  const asSignedIn = async (work: () => Promise<void>) => {
     const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
     const signedIn = createServer((req, res) => {
       attachPrincipal(req, { userId: randomUUID(), contextId: 'c0', name: 'Officer Test', officerNumber: '4471', role: 'OFFICER' });
@@ -211,19 +213,42 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     });
     await new Promise<void>((r) => signedIn.listen(0, r));
     const was = base;
+    base = `http://127.0.0.1:${(signedIn.address() as AddressInfo).port}`;
     try {
-      const a = alarm();
-      await sync({ alarms: [a] });
-      base = `http://127.0.0.1:${(signedIn.address() as AddressInfo).port}`;
-      expect(await raiseHere()).toBe(a.id);
-      expect((await call('POST', `/api/code1/${a.id}/location`, { body: { lat: 0.001, lng: 0.001 } })).json).toEqual({ status: 'active' });
-      expect(await places(a.id)).toEqual([]);
-      expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x' } })).status).toBe(409);
-      expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x', unlocked: true } })).json).toEqual({ status: 'cancelled' });
+      await work();
     } finally {
       base = was;
       await new Promise((r) => signedIn.close(r));
     }
+  };
+
+  it('an SOS pressed in PlateWatch by the signed-in officer joins the one from Duress Alarm', () => asSignedIn(async () => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    expect(await raiseHere()).toBe(a.id);
+    expect((await call('POST', `/api/code1/${a.id}/location`, { body: { lat: 0.001, lng: 0.001 } })).json).toEqual({ status: 'active' });
+    expect(await places(a.id)).toEqual([]);
+    expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x' } })).status).toBe(409);
+    expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x', unlocked: true } })).json).toEqual({ status: 'cancelled' });
+  }));
+
+  it('CODE 1 on a hot-list pop-up joins it too: dispatch sees one Code 1, with the plate', async () => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    const hit = (plate: string) => ({ id: randomUUID(), plate, hotListId: 'l1', hotListEntryId: 'e1', listName: 'Test list', riskLevel: 'extreme', entry: {}, at: Date.now(), deadline: Date.now() + 60_000, officerNumber: '4471', location: null });
+    const first = hit('TST 001'), second = hit('TST 002');
+    await asSignedIn(async () => {
+      await call('POST', '/api/alerts/soft-code1', { body: { hit: first, at: Date.now(), location: null } });
+      for (const h of [first, second, first]) {
+        expect((await call('POST', '/api/code1', { body: { id: randomUUID(), hit: h, cause: 'hot_list_code1', at: Date.now(), location: null } })).json).toEqual({ id: a.id, status: 'raised' });
+      }
+    });
+    expect((await db.query(`select id, hit_id from alerts where officer_number = '4471' and status in ('active', 'radio_requested', 'acknowledged')`)).rows).toEqual([{ id: a.id, hit_id: first.id }]);
+    expect((await db.query('select response from hot_hits where id = any($1)', [[first.id, second.id]])).rows).toEqual([{ response: 'code1' }, { response: 'code1' }]);
+    expect((await db.query("select status, escalated_to from alerts where hit_id = $1 and kind = 'soft_code1'", [first.id])).rows).toEqual([{ status: 'escalated', escalated_to: a.id }]);
+    expect((await db.query("select note from alert_events where alert_id = $1 and action = 'hot_list_code1' order by id", [a.id])).rows).toEqual([{ note: 'TST001' }, { note: 'TST002' }]);
+    await sync({ ended: [ended(a, { alerts: [a.id] })] });
+    expect((await sync()).open).toEqual([]);
   });
 
   it('a handset with only a typed officer number cannot cancel or move an alarm from Duress Alarm', async () => {

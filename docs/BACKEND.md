@@ -176,7 +176,7 @@ A client licensed for both has one Code 1 in both apps. `server/duressLink.ts`.
 - **The Duress Alarm server does all the talking:** every 2 seconds, and at once on a change, it sends
   its active and ended alarms and reads the open Code 1s. Sending again changes nothing.
 - An alarm raised there is a Code 1 here with cause `duress_alarm`. The officer's Code 1 that is already
-  open is joined instead. Closing it on either side closes both. A soft Code 1 never crosses.
+  open is joined instead, and CODE 1 on a hot-list pop-up adds its hit to it. Closing it on either side closes both. A soft Code 1 never crosses.
 - **Position:** dispatch sees the newest one while the Code 1 is open. No trail is kept, and the database
   deletes it when the Code 1 closes (migration 035). No position is added to a Code 1 raised here.
 - **Cancelling:** the officer unlocks the phone first, on every Code 1 (a phone with no screen lock has

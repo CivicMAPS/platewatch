@@ -142,6 +142,12 @@ export async function lockOfficerCode1(q: Q, who: string): Promise<void> {
   await q.query('select pg_advisory_xact_lock(hashtext($1))', [`platewatch.safety.code1:${who}`]);
 }
 
+/** The officer's own Code 1 that Duress Alarm already raised: the same alarm, not a second one. */
+async function openFromLink(q: Q, officer: string): Promise<{ id: string; created: boolean } | undefined> {
+  const a = (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.device_key_id = $2 and ${OPEN} limit 1 for update`, [officer, LINK_DEVICE])).rows[0];
+  return a && { id: a.id, created: false };
+}
+
 /**
  * A Code 1 that is also open in Duress Alarm ends there too, and there its officer must unlock the
  * phone to cancel. So here as well: an attacker holding the phone must not silence it from PlateWatch.
@@ -185,15 +191,24 @@ export async function recordResponse(q: Q, hitId: string, r: { response: string;
 export async function officerCode1ForHit(
   q: Q,
   cfg: SafetyConfig,
-  o: { hitId: string; officer: string; keyId: string | null; at: number; now: number; location: Location; id?: string; note?: string },
+  o: { hitId: string; officer: string; keyId: string | null; at: number; now: number; location: Location; id?: string; note?: string; proven?: boolean },
 ): Promise<{ id: string; created: boolean }> {
+  await lockOfficerCode1(q, o.officer);
   // Lock order: the hit, then its soft Code 1. The hit is locked FOR NO KEY UPDATE, which still
   // serialises the answer paths but never blocks the key-share lock a new Code 1's foreign key takes
   // on it: a console escalation (soft Code 1 locked, then a Code 1 for the hit) cannot deadlock this.
-  await q.query('select 1 from hot_hits where id = $1 for no key update', [o.hitId]);
+  const hit = (await q.query<{ plate: string; response: string | null }>('select plate, response from hot_hits where id = $1 for no key update', [o.hitId])).rows[0];
   const soft = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested') for update", [o.hitId])).rows[0];
   await recordResponse(q, o.hitId, { response: 'code1', at: o.at, officer: o.officer, note: o.note });
-  const out = await raiseAlert(q, cfg, { id: o.id, kind: 'code1', hitId: o.hitId, cause: 'hot_list_code1', raisedBy: 'officer', officerNumber: o.officer, keyId: o.keyId, at: o.at, location: o.location, now: o.now });
+  // The officer's alarm from Duress Alarm is the same emergency: it gets the hit, and no second Code 1 is raised.
+  const linked = o.proven ? await openFromLink(q, o.officer) : undefined;
+  if (linked) {
+    await q.query(
+      `update alerts set hit_id = coalesce(hit_id, $2), version = version + 1, updated_at = now(), change_no = nextval('change_seq')
+        where id = $1 and not exists (select 1 from alerts x where x.hit_id = $2 and x.kind = 'code1' and x.status in ('active', 'radio_requested', 'acknowledged'))`, [linked.id, o.hitId]);
+    if (hit?.response !== 'code1') await event(q, linked.id, o.officer, 'officer', 'hot_list_code1', hit?.plate);
+  }
+  const out = linked ?? await raiseAlert(q, cfg, { id: o.id, kind: 'code1', hitId: o.hitId, cause: 'hot_list_code1', raisedBy: 'officer', officerNumber: o.officer, keyId: o.keyId, at: o.at, location: o.location, now: o.now });
   if (soft) {
     await q.query(
       `update alerts set version = version + 1, status = 'escalated', escalated_to = $2, outcome = 'Officer answered CODE 1', closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq')
@@ -527,11 +542,9 @@ export function registerSafety(
     });
   });
 
-  /** The officer's own Code 1 that Duress Alarm already raised: the same alarm, not a second one. */
-  const openFromLink = async (q: Q, c: Ctx, officer: string): Promise<{ id: string } | undefined> => {
+  const sosFromLink = async (q: Q, c: Ctx, officer: string) => {
     await lockOfficerCode1(q, officer);
-    if (!h.officerProven(c)) return undefined;
-    return (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and a.device_key_id = $2 and ${OPEN} limit 1`, [officer, LINK_DEVICE])).rows[0];
+    return h.officerProven(c) ? openFromLink(q, officer) : undefined;
   };
 
   /** Officer duress (from the hot-list pop-up, or any Code 1 the handset raises). */
@@ -547,8 +560,8 @@ export function registerSafety(
       const at = num(b.at) ?? now;
       const hitId = b.hit ? await upsertHit(q, keyId, b.hit, cfg) : null;
       const out = hitId
-        ? await officerCode1ForHit(q, cfg, { id, hitId, officer, keyId, at, now, location: loc(b.location) })
-        : await openFromLink(q, c, officer) ?? await raiseAlert(q, cfg, { id, kind: 'code1', cause: str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at, location: loc(b.location), now });
+        ? await officerCode1ForHit(q, cfg, { id, hitId, officer, keyId, at, now, location: loc(b.location), proven: h.officerProven(c) })
+        : await sosFromLink(q, c, officer) ?? await raiseAlert(q, cfg, { id, kind: 'code1', cause: str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at, location: loc(b.location), now });
       return { id: out.id, status: 'raised' };
     });
   });

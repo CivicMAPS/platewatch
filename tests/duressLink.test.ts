@@ -1,0 +1,212 @@
+/**
+ * The Duress Alarm link (owner 1/1/2027): one Code 1 in both apps. The Duress Alarm server sends what
+ * is active and what ended there, and reads which Code 1s are open here. Against a real PostgreSQL.
+ */
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../server/app';
+import type { Db } from '../server/db';
+import { duressLink, setLinkKey } from '../server/duressLink';
+import { createFront } from '../server/front';
+import type { SafetyConfig } from '../server/safety';
+import { openContext } from '../server/tenancy';
+import { handsetFetch, newHandset } from './handset';
+
+const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
+const DEVICE = 'device-token-for-tests-0123456789';
+const CONSOLE = 'console-token-for-tests-0123456789';
+const SAFETY: SafetyConfig = { timeZone: 'Australia/Melbourne', defaultBranch: 'parking', hotAckSeconds: 60, watchdogGraceSeconds: 20, radioEscalateSeconds: 0 };
+const KEY = 'k'.repeat(43);
+const OTHER_KEY = 'o'.repeat(43);
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
+  const admin = URL_ ? new pg.Pool({ connectionString: URL_, max: 1 }) : (undefined as unknown as pg.Pool);
+  const names = ['parking', 'local-laws'] as const;
+  const schemas = names.map(() => `platewatch_link_${randomBytes(5).toString('hex')}`);
+  const dbs: Db[] = [];
+  let db: Db;
+  let server: Server;
+  let base = '';
+  let keyId = '';
+
+  const call = async (method: string, path: string, o: { body?: unknown; staff?: string; console?: boolean } = {}) => {
+    const headers: Record<string, string> = o.staff || o.console
+      ? { Authorization: `Bearer ${CONSOLE}`, ...(o.staff ? { 'X-Staff-Id': o.staff } : {}) }
+      : { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'X-Officer-Number': '4471' };
+    if (o.body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+    return { status: res.status, json: (await res.json()) as Record<string, any> };
+  };
+  const post = async (body: unknown, key = KEY, branch = 'parking') => {
+    const res = await fetch(`${base}/api/duress-link/com/${branch}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as Record<string, any> };
+  };
+  const alarm = (patch: Record<string, unknown> = {}) => ({ id: randomUUID(), officerNumber: '4471', officerName: 'TEST ONE', raisedAt: Date.now(), alerts: [], position: null, ...patch });
+  const ended = (a: { id: string; officerNumber: string }, patch: Record<string, unknown> = {}) => ({ id: a.id, officerNumber: a.officerNumber, alerts: [], status: 'cleared', outcome: 'Threat resolved', by: 'TEST ONE', ...patch });
+  const sync = async (b: { alarms?: unknown[]; ended?: unknown[]; received?: unknown[] } = {}) => {
+    const r = await post({ alarms: [], ended: [], received: [], ...b });
+    expect(r.status).toBe(200);
+    return r.json;
+  };
+  const row = async (id: string) => (await db.query('select * from alerts where id = $1', [id])).rows[0]!;
+  const places = async (id: string) => (await db.query('select lat, lng from alert_locations where alert_id = $1 order by id', [id])).rows;
+  const raiseHere = async () => (await call('POST', '/api/code1', { body: { id: randomUUID(), cause: 'officer_duress', at: Date.now() } })).json.id as string;
+
+  beforeAll(async () => {
+    for (const s of schemas) dbs.push((await openContext({ url: URL_! }, s)).db);
+    db = dbs[0]!;
+    await setLinkKey(dbs[0]!, sha(KEY));
+    await setLinkKey(dbs[1]!, sha(OTHER_KEY));
+    const front = createFront(names.map((branchKey, i) => ({
+      id: `c${i}`, legacy: i === 0, db: dbs[i]!, councilCode: 'com', branchKey,
+      handler: createApp(dbs[i]!, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY }),
+      duressLink: duressLink(dbs[i]!, SAFETY),
+    })));
+    server = createServer((req, res) => void front(req, res));
+    await new Promise<void>((r) => server.listen(0, r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const body of [{ id: 'S1', name: 'Sgt Test', role: 'team_supervisor' }, { id: 'D1', name: 'Dispatch Test', role: 'dispatch' }, { id: 'O1', name: 'Officer Test', role: 'officer', officerNumber: '4471' }]) {
+      await db.query('insert into staff (id, name, role, officer_number) values ($1,$2,$3,$4)', [body.id, body.name, body.role, body.officerNumber ?? null]);
+    }
+    const key = await newHandset();
+    keyId = key.keyId;
+    expect((await call('POST', '/api/devices/register', { body: { publicJwk: key.publicJwk, label: 'test', officerNumber: '4471' } })).status).toBe(200);
+    expect((await call('POST', `/api/console/devices/${keyId}/decision`, { staff: 'S1', body: { approve: true } })).json).toEqual({ status: 'approved' });
+  });
+  beforeEach(async () => { await db.query("update alerts set status = 'cleared', closed_at = now() where status in ('active', 'acknowledged')"); });
+  afterAll(async () => {
+    await new Promise((r) => server?.close(r));
+    for (const d of dbs) await d.end();
+    for (const s of schemas) await admin.query(`drop schema if exists "${s}" cascade`);
+    await admin.end();
+  });
+
+  it('refuses a missing key, a wrong key and the key of another branch, and is off without a key', async () => {
+    expect((await post({}, '')).status).toBe(401);
+    expect((await post({}, 'x'.repeat(43))).status).toBe(401);
+    expect((await post({}, OTHER_KEY)).status).toBe(401);
+    expect((await post({}, KEY, 'nowhere')).status).toBe(404);
+    await setLinkKey(dbs[1]!, null);
+    expect((await post({}, OTHER_KEY, 'local-laws')).status).toBe(401);
+  });
+
+  it('raises the Code 1 once, for dispatch, however often it is sent', async () => {
+    const a = alarm();
+    const [one, two] = await Promise.all([sync({ alarms: [a] }), sync({ alarms: [a] })]);
+    expect(one.linked).toEqual([{ alarm: a.id, alert: a.id }]);
+    expect(two.linked).toEqual(one.linked);
+    expect(one.open).toMatchObject([{ id: a.id, officerNumber: '4471', alarm: a.id }]);
+    const feed = (await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts;
+    expect(feed).toMatchObject([{ id: a.id, kind: 'code1', status: 'active', cause: 'duress_alarm', officerNumber: '4471', officerName: 'Officer Test' }]);
+  });
+
+  it('raises it for an officer who is not on the roster, with the name sent', async () => {
+    const a = alarm({ officerNumber: '7001', officerName: 'TEST SEVEN' });
+    await sync({ alarms: [a] });
+    expect(await row(a.id)).toMatchObject({ status: 'active', officer_number: '7001', officer_name: 'TEST SEVEN' });
+  });
+
+  it('joins a Code 1 the officer already raised here, and knows it again if the answer was lost', async () => {
+    const mine = await raiseHere();
+    const a = alarm();
+    expect((await sync({ alarms: [a] })).linked).toEqual([{ alarm: a.id, alert: mine }]);
+    await call('POST', `/api/console/alerts/${mine}/clear`, { staff: 'D1', body: { outcome: 'Officer safe' } });
+    const again = await sync({ alarms: [a] });
+    expect(again.linked).toEqual([{ alarm: a.id, alert: mine }]);
+    expect(again.closed).toMatchObject([{ id: mine, status: 'cleared', outcome: 'Officer safe' }]);
+    expect(again.open).toEqual([]);
+  });
+
+  it('reports a Code 1 raised here, and never a soft Code 1', async () => {
+    const mine = await raiseHere();
+    await db.query(`insert into alerts (id, kind, cause, raised_by, officer_number, branch, raised_at, recipients, status) values ($1, 'soft_code1', 'hot_list_timeout', 'handset', '5123', 'parking', now(), '{}', 'active')`, [randomUUID()]);
+    expect((await sync()).open).toMatchObject([{ id: mine, officerNumber: '4471', alarm: null }]);
+  });
+
+  it('keeps only the newest position, and none once the Code 1 closes', async () => {
+    const at = Date.now();
+    const a = alarm({ position: { lat: 0.001, lng: 0.001, accuracyM: 5, at } });
+    await sync({ alarms: [a] });
+    await sync({ alarms: [{ ...a, alerts: [a.id], position: { lat: 0.002, lng: 0.002, accuracyM: 5, at: at + 1000 } }] });
+    await sync({ alarms: [{ ...a, alerts: [a.id], position: { lat: 0.001, lng: 0.001, accuracyM: 5, at } }] });
+    expect(await places(a.id)).toEqual([{ lat: 0.002, lng: 0.002 }]);
+    const shown = (await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts[0];
+    expect(shown.location).toMatchObject({ lat: 0.002, lng: 0.002 });
+    await call('POST', `/api/console/alerts/${a.id}/clear`, { staff: 'D1', body: { outcome: 'Officer safe' } });
+    expect(await places(a.id)).toEqual([]);
+    expect(await row(a.id)).toMatchObject({ lat: null, lng: null });
+    await sync({ alarms: [{ ...a, alerts: [a.id], position: { lat: 0.003, lng: 0.003, accuracyM: 5, at: at + 2000 } }] });
+    expect(await places(a.id)).toEqual([]);
+  });
+
+  it('adds no position to a Code 1 raised here', async () => {
+    const mine = await raiseHere();
+    await sync({ alarms: [alarm({ position: { lat: 0.001, lng: 0.001, accuracyM: 5, at: Date.now() } })] });
+    expect(await places(mine)).toEqual([]);
+  });
+
+  it('closes the Code 1 when the alarm ends, before raising the officer\'s next one', async () => {
+    const mine = await raiseHere();
+    const a = alarm();
+    await sync({ alarms: [a] });
+    const next = alarm();
+    const out = await sync({ ended: [ended(a)], alarms: [next] });
+    expect(await row(mine)).toMatchObject({ status: 'cleared', outcome: 'Threat resolved', closed_by: 'TEST ONE (Duress Alarm)' });
+    expect(out.linked).toEqual([{ alarm: next.id, alert: next.id }]);
+    await sync({ ended: [ended(next, { alerts: [next.id], status: 'cancelled', outcome: 'False alarm' })] });
+    expect(await row(next.id)).toMatchObject({ status: 'cancelled', outcome: 'False alarm' });
+  });
+
+  it('never closes another officer\'s Code 1, nor changes one dispatch closed', async () => {
+    const mine = await raiseHere();
+    await sync({ ended: [ended({ id: randomUUID(), officerNumber: '5123' }, { alerts: [mine] })] });
+    expect((await row(mine)).status).toBe('active');
+    await call('POST', `/api/console/alerts/${mine}/clear`, { staff: 'D1', body: { outcome: 'Officer safe' } });
+    await sync({ ended: [ended({ id: randomUUID(), officerNumber: '4471' }, { alerts: [mine] })] });
+    expect((await row(mine)).outcome).toBe('Officer safe');
+  });
+
+  it('one bad item never stops the others', async () => {
+    const good = alarm();
+    const out = await sync({ alarms: [{ ...alarm(), raisedAt: 'never' }, null, good], received: [{ alert: 'nothing', officerNumber: '5123' }] });
+    expect(out.linked).toEqual([{ alarm: good.id, alert: good.id }]);
+    expect(out.failed).toBe(2);
+  });
+
+  it('silences the Code 1 for an officer who acknowledged it in Duress Alarm', async () => {
+    const mine = await raiseHere();
+    await sync({ received: [{ alert: mine, officerNumber: '5123' }] });
+    await sync({ received: [{ alert: mine, officerNumber: '5123' }] });
+    expect((await db.query('select officer_number from alert_receipts where alert_id = $1', [mine])).rows).toEqual([{ officer_number: '5123' }]);
+    expect((await db.query("select count(*)::int n from alert_events where alert_id = $1 and action = 'alarm_received'", [mine])).rows[0]).toEqual({ n: 1 });
+  });
+
+  for (const path of ['/api/code1', '/api/safety/code1']) {
+    it(`a linked Code 1 is cancelled from a handset only after its unlock (${path})`, async () => {
+      const mine = await raiseHere();
+      expect((await sync({ alarms: [alarm()] })).linked).toMatchObject([{ alert: mine }]);
+      const no = await call('POST', `${path}/${mine}/cancel`, { body: { reason: 'raised in error' } });
+      expect(no).toMatchObject({ status: 409, json: { error: 'unlock_required' } });
+      expect((await row(mine)).status).toBe('active');
+      expect((await call('POST', `${path}/${mine}/cancel`, { body: { reason: 'raised in error', unlocked: true } })).status).toBe(200);
+      expect((await row(mine)).status).toBe('cancelled');
+    });
+  }
+
+  it('a Code 1 that is not linked is cancelled as before', async () => {
+    const mine = await raiseHere();
+    expect((await call('POST', `/api/code1/${mine}/cancel`, { body: { reason: 'raised in error' } })).json).toEqual({ status: 'cancelled' });
+  });
+
+  it('a handset with only a typed officer number cannot cancel or move an alarm from Duress Alarm', async () => {
+    const a = alarm();
+    await sync({ alarms: [a] });
+    expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x', unlocked: true } })).status).toBe(403);
+    expect((await call('POST', `/api/code1/${a.id}/location`, { body: { lat: 0.001, lng: 0.001 } })).status).toBe(404);
+    expect(await places(a.id)).toEqual([]);
+  });
+});

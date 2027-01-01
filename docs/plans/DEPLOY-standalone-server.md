@@ -1155,3 +1155,37 @@ native code changed, so 1.14.0 is a **new APK**.
 
 **Rollback.** Set the service back to task definition `:36`: that image runs on this schema (R3). Or restore
 `pre-v1140-20261229`, losing later writes.
+
+## 35. Deploy log, 01/01/2027: `7aeca77` (1.15.0)
+
+Agent-run (Claude Code) on the owner's word (01/01/2027: "Approved to proceed", in answer to merging #207 and deploying
+1.15.0 to the live server). It deploys `main` at `7aeca778f63355bf33b4092223a5d3b362b9113a`.
+
+**What it contains (#207):** an overstay, a 621 or a 728 issued from its record; list search, filters, one-step Back and
+swipes; tags that prompt a check in permit zones, with visitor permit tags; notifications that open what they are about; the
+console's Tagged vehicles page; reported signs read from the photo in the manager's browser. Nothing under `deploy/` changed.
+The native code changed (Capacitor's App plugin), so 1.15.0 is a **new APK**.
+
+**Migrations:** none.
+
+**How it was run:** as in §33.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `7aeca77` (test, backend, infrastructure, apk). #207's head `53c029f`: CI green, Codex completed with no findings, no open threads | Green |
+| P2 | The owner was told that sync may pause and to stay off patrol, then signed in for the deploy | Told before P5; no separate confirmation asked |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:37` (image `cd394a46…`, rollout `COMPLETED`, 1.14.0); manual snapshot `pre-v1150-20270101` | Available |
+| P4 | `cdk deploy --method=prepare-change-set` (`pw-7aeca77-v1150`) to publish the image, a field-by-field template comparison, and `cdk diff PlateWatchApp PlateWatchDns` | `PlateWatchApp`: image `cd394a46…` → `ed86586670ba0fc808ca4b2bc8cba68ac250e4274771143cb70c6c980b6133c1`, nothing else; `cdk diff` counted 1 stack with differences and omitted 3 changes as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1150-20270101` to `platewatch-rehearsal-v1150` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `ed865866…`, live configuration with `PGHOST` pointed at the copy | `listening`; no migrations to apply, no error lines |
+| R3 | One-off task, previous image `cd394a46…`, against the same copy, at the same time as R2 (there is no migration for it to follow) | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:37` and the synthesised template holds `ed865866…` | Stack updated |
+| P6 | Rollout | Task definition `:38`, rollout `COMPLETED`, 1 of 1 running on `ed865866…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks (11:27 UTC) | `GET /api/health` ok, 1.15.0, new feature `visitor-tags`, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/console/reports`, `/console/tags`, `/notices/`, `/api/app/release` 200; list summaries carry road segment IDs |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: the 1.15.0 APK installs over the version on the handset; an overstay is issued from its record; Back, swipes and the list search; a notification opens its list or record; a visitor permit tag prompts at the next 728; a reported sign is read and published from the console; and the checks still open in §34 | Open |
+| P10 | Tag `v1.15.0` on `7aeca77`, by the owner | Open |
+
+**Rollback.** Set the service back to task definition `:37`: that image runs on this schema (R3). Or restore
+`pre-v1150-20270101`, losing later writes.

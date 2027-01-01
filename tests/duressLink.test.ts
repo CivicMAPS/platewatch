@@ -312,6 +312,14 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     });
   });
 
+  it('a delayed message from before the end raises nothing', async () => {
+    const a = alarm();
+    await sync({ ended: [ended(a)] });
+    expect(await sync({ alarms: [a] })).toMatchObject({ linked: [], open: [], failed: 0 });
+    const next = alarm();
+    expect((await sync({ alarms: [next] })).open).toMatchObject([{ id: next.id }]);
+  });
+
   it('the answer route waits for the officer before it holds the hit, as the CODE 1 route does', async () => {
     const h = hit('TST 004');
     await asSignedIn(async () => {

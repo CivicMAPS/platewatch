@@ -6,6 +6,12 @@ create table if not exists duress_link (
   set_at     timestamptz not null default now()
 );
 
+-- Alarms that ended in Duress Alarm before they arrived here, for a day: a delayed message must not raise one.
+create table if not exists duress_ended (
+  alarm_id text primary key,
+  ended_at timestamptz not null default now()
+);
+
 -- A position that came over the link is shown while its Code 1 is open and deleted when it closes,
 -- however it closes.
 create or replace function forget_duress_position() returns trigger language plpgsql as $$

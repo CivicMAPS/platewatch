@@ -56,6 +56,7 @@ async function take(q: Tx, cfg: SafetyConfig, sent: Item): Promise<{ alarm: stri
   const added: { alarm: string; alert: string }[] = [];
   if (!alerts.length) {
     await lockOfficerCode1(q, a.officer);
+    if ((await q.query('select 1 from duress_ended where alarm_id = $1', [a.id])).rowCount) return added;
     const id = await knownAs(q, a)
       ?? (await q.query<{ id: string }>(`select a.id from alerts a where a.kind = 'code1' and a.officer_number = $1 and ${OPEN} order by a.raised_at limit 1`, [a.officer])).rows[0]?.id
       ?? (await raiseAlert(q, cfg, { id: a.id, kind: 'code1', cause: 'duress_alarm', raisedBy: 'officer', officerNumber: a.officer, keyId: LINK_DEVICE, at: need(num(sent.raisedAt), 'raisedAt'), location: null, now: Date.now() })).id;
@@ -90,6 +91,10 @@ async function end(q: Tx, sent: Item): Promise<void> {
   const outcome = str(sent.outcome, 500).trim() || 'Ended in Duress Alarm';
   await lockOfficerCode1(q, a.officer);
   const known = await knownAs(q, a);
+  if (!known && !a.alerts.length) {
+    await q.query("delete from duress_ended where ended_at < now() - interval '1 day'");
+    await q.query('insert into duress_ended (alarm_id) values ($1) on conflict do nothing', [a.id]);
+  }
   const closed = await q.query<{ id: string }>(
     `update alerts a set version = version + 1, status = $3, outcome = $4, closed_by = $5, closed_at = now(), updated_at = now(), change_no = nextval('change_seq')
       where a.id = any($1) and a.kind = 'code1' and a.officer_number = $2 and ${OPEN} returning a.id`,

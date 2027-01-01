@@ -5,7 +5,7 @@
  */
 import { controlLine, restrictionLine } from './displayText';
 import { draftFromList, newRestrictionId, rowLimit, type KerbDraft, type RestrictionDraft, type SignDraft } from './kerbForm';
-import { isPermitZoneCode, minutesFromCode } from './restriction';
+import { isPermitZoneCode, minutesFromCode, noParkingTimes, spaceTypeOf } from './restriction';
 import type { SignReading } from './signText';
 import type { PermitZoneList, PermitZonePeriod, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
@@ -21,7 +21,17 @@ export interface SignRows {
 }
 
 /** A reported sign for the kerb form: being read, or what was read and which of it the list already has. */
-export type SignForForm = { state: 'reading' } | { state: 'failed' } | { state: 'read'; rows: SignRows; already: string[] };
+export type SignForForm = { state: 'reading' } | { state: 'failed' } | { state: 'read'; rows: SignRows; already: string[]; differs: SignDifference[] };
+
+/** A row the kerb already has for the sign that says something else: one of them is wrong. */
+export interface SignDifference {
+  /** The list's row, and the change that makes it the sign's. */
+  id: string;
+  fix: { minutes: string } | { spaceType: 'ticket' | 'meter' };
+  /** In words: the list's row, and the sign. */
+  was: string;
+  sign: string;
+}
 
 const ARROW = { left: 'Arrow left', right: 'Arrow right', both: 'Arrows both ways' } as const;
 
@@ -61,15 +71,50 @@ type Period = { days?: Weekday[]; allDay?: boolean; startTime?: string; endTime?
 const agrees = (p: Period, r: SignReading) =>
   (!r.days || sameDays(p.days ?? [], r.days)) && (!r.startTime || (p.allDay !== true && p.startTime === r.startTime && p.endTime === r.endTime));
 
+type KerbRows = Pick<KerbDraft, 'restrictions' | 'signs'>;
+/** The time a sign's row gives: a No Parking sign without one is the standard 2 minutes. */
+const effective = (x: SignDraft): number | null => {
+  const typed = Number(x.minutes) || undefined;
+  return x.control === 'no_parking' ? noParkingTimes(typed).limitMinutes : typed ?? null;
+};
+/** Whether the row gives the sign's minutes. A whole-kerb loading zone has no time of its own to compare. */
+const sameMinutes = (x: SignDraft, r: SignReading) =>
+  !r.minutes || effective(x) === r.minutes || (x.control !== 'no_parking' && x.extent === 'whole' && !x.minutes);
+
+/**
+ * The kerb's row for this sign when it gives another time or payment type: No Parking for 2 minutes where
+ * the sign says 10, or an unpaid 2P where it says ticket. Adding the sign beside it would leave the wrong
+ * row in force. Time limits of other lengths are different signs, as a kerb may have both.
+ */
+export function signDifference(d: KerbRows, r: SignReading): SignDifference | null {
+  if (r.kind === 'limit') {
+    if (!r.paid || !r.minutes) return null;
+    const same = d.restrictions.filter((x) => !isPermitZoneCode(x.code) && rowLimit(x) === r.minutes && agrees(x, r));
+    if (!same.length || same.some((x) => x.spaceType === r.paid)) return null;
+    const x = same[0]!;
+    return { id: x.id, fix: { spaceType: r.paid }, was: lineOf(`${x.code || `${r.minutes} min`} ${x.spaceType === 'timed' ? '(no payment)' : x.spaceType}`, x), sign: readingLine(r) };
+  }
+  if (!r.minutes || (r.kind !== 'no_parking' && r.kind !== 'loading_zone')) return null;
+  const same = (d.signs ?? []).filter((x) => x.control === r.kind && agrees(x, r));
+  const x = r.kind === 'no_parking'
+    // The shortest time on the kerb is the one that counts.
+    ? same.find((y) => !sameMinutes(y, r) && (effective(y)! < r.minutes! || !same.some((z) => sameMinutes(z, r))))
+    : same.some((y) => sameMinutes(y, r)) ? undefined : same.find((y) => !y.minutes);
+  const mins = x && effective(x);
+  return x ? { id: x.id, fix: { minutes: String(r.minutes) }, was: lineOf(`${KIND[r.kind]}${mins ? ` ${mins} min` : ' (no time)'}`, x), sign: readingLine(r) } : null;
+}
+export const listDifference = (l: KerbBody, r: SignReading): SignDifference | null => signDifference(draftFromList(l as Partial<TimedList>), r);
+
 /** Whether a kerb already has the sign, as far as it was read. */
-export function kerbHasSign(d: Pick<KerbDraft, 'restrictions' | 'signs'>, r: SignReading): boolean {
+export function kerbHasSign(d: KerbRows, r: SignReading): boolean {
+  if (signDifference(d, r)) return false;
   const signs = d.signs ?? [];
   if (r.kind === 'permit') return d.restrictions.some((x) => isPermitZoneCode(x.code) && agrees(x, r));
   if (r.kind === 'limit') {
-    return d.restrictions.some((x) => !isPermitZoneCode(x.code) && (!r.minutes || rowLimit(x) === r.minutes) && agrees(x, r))
-      || signs.some((x) => x.control === 'time_limit' && (!r.minutes || Number(x.minutes) === r.minutes) && agrees(x, r));
+    return d.restrictions.some((x) => !isPermitZoneCode(x.code) && (!r.minutes || rowLimit(x) === r.minutes) && (!r.paid || x.spaceType === r.paid) && agrees(x, r))
+      || signs.some((x) => x.control === 'time_limit' && !r.paid && (!r.minutes || Number(x.minutes) === r.minutes) && agrees(x, r));
   }
-  return signs.some((x) => x.control === r.kind && (!r.minutes || !x.minutes || Number(x.minutes) === r.minutes) && agrees(x, r));
+  return signs.some((x) => x.control === r.kind && sameMinutes(x, r) && agrees(x, r));
 }
 
 /** A published kerb list as it comes: lists from files may leave fields out. */
@@ -82,6 +127,9 @@ const zonePeriods = (l: KerbBody): PermitZonePeriod[] => (l.type === 'permit_zon
 export function listHasSign(l: KerbBody, r: SignReading): boolean {
   const zones = [...zonePeriods(l), ...(l.untimedControls ?? []).filter((c) => c.control === 'permit_zone')];
   if (r.kind === 'permit' && zones.some((p) => agrees(p, r))) return true;
+  // A time limit on part of the kerb keeps its payment type on the sign; the form's row does not show it.
+  if (r.kind === 'limit' && r.paid && (l.untimedControls ?? []).some((c) => c.control === 'time_limit' && (!r.minutes || c.signMinutes === r.minutes)
+    && spaceTypeOf({ spaceType: c.spaceType, description: c.description ?? '' }) === r.paid && agrees(c, r))) return true;
   return kerbHasSign(draftFromList(l as Partial<TimedList>), r);
 }
 
@@ -95,7 +143,7 @@ const lineOf = (name: string, p: Period) => {
 };
 /** "LOADING ZONE 15 MIN / Mon-Sat / 0800-1800": only what was read. */
 export const readingLine = (r: SignReading): string =>
-  lineOf(`${r.kind === 'limit' ? r.code ?? 'Time limit' : r.kind ? KIND[r.kind] ?? r.kind : 'Sign'}${r.minutes && !r.code ? ` ${r.minutes} min` : ''}`, r);
+  lineOf(`${r.kind === 'limit' ? r.code ?? 'Time limit' : r.kind ? KIND[r.kind] ?? r.kind : 'Sign'}${r.minutes && !r.code ? ` ${r.minutes} min` : ''}${r.paid ? ` ${r.paid}` : ''}`, r);
 
 /** What a published kerb list holds, a line for each restriction and sign. */
 export function kerbLines(l: KerbBody | null | undefined): string[] {

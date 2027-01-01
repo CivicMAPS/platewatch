@@ -39,8 +39,11 @@ function clock(h: string, m: string | undefined, half: string): string | null {
 }
 
 export function readTimes(line: string): { startTime: string; endTime: string } | null {
-  const m = TIME.exec(squash(line).replace(/'/g, ''));
+  const s = squash(line).replace(/'/g, '');
+  const m = TIME.exec(s);
   if (!m) return null;
+  // A second period on the line: one of them alone is not when the sign applies.
+  if (/[0-9]\s?[AP]M|&/.test(s.replace(m[0], ' '))) return null;
   const startTime = clock(m[1]!, m[2], m[3]!), endTime = clock(m[4]!, m[5], m[6]!);
   // No sign starts at 1 to 5 am: that is an 8 misread.
   if (/^0[1-5]/.test(startTime ?? '')) return null;
@@ -56,17 +59,30 @@ function dayOf(w: string): string | null {
   return best <= 1 && off.filter((n) => n === best).length === 1 ? DAYS[off.indexOf(best)]! : null;
 }
 
+const RANGE = /(?:^|[^A-Z0-9])([A-Z0-9]{3,4})\s?-+\s?([A-Z0-9]{3,4})(?![A-Z0-9])/;
+const isDay = (w: string) => (DAYS as readonly string[]).includes(w);
+
+/** Every day on the line ("MON-FRI & SUN"), or null: part of a schedule would pass for all of it. */
 export function readDays(line: string): Weekday[] | null {
-  const s = squash(line);
-  const range = /(?:^|[^A-Z0-9])([A-Z0-9]{3,4})\s?-+\s?([A-Z0-9]{3,4})(?![A-Z0-9])/.exec(s);
-  if (range) {
-    const a = dayOf(range[1]!), b = dayOf(range[2]!);
-    return a && b && a !== b ? parseDays(`${a}-${b}`) : null;
+  // The hours may share the line.
+  const s = squash(line).replace(TIME, ' ').trim();
+  const groups = s.split(/\s*(?:&|,|\bAND\b)\s*/).map((w) => w.trim());
+  const out: Weekday[] = [];
+  for (const g of groups) {
+    const range = RANGE.exec(g);
+    const a = range && dayOf(range[1]!), b = range && dayOf(range[2]!);
+    // Specks beside a lone range are read as single marks; any word or second day is not ignored.
+    const rest = range ? g.replace(range[0], ' ').split(/[^A-Z0-9]+/).filter(Boolean) : [];
+    const days = range ? (a && b && a !== b && (groups.length > 1 ? !rest.length : rest.every((w) => w.length === 1)) ? parseDays(`${a}-${b}`) : null)
+      // Whole words only: one misread letter in a lone day is not worth the risk.
+      : isDay(g) ? parseDays(g) : null;
+    if (!days) return null;
+    out.push(...days);
   }
-  const words = s.split(/\s*(?:&|,|\bAND\b)\s*/).map((w) => w.trim());
-  // Whole words only: one misread letter in a lone day is not worth the risk.
-  return words.length && words.every((w) => (DAYS as readonly string[]).includes(w)) ? parseDays(words.join(',')) : null;
+  return out.length ? [...new Set(out)].sort((x, y) => x - y) : null;
 }
+/** Says something about days, read or not: "& SUN" under "MON-FRI", or "SCHOOL DAYS". */
+const aboutDays = (l: ReadLine) => [l.text, l.again].some((t) => /\b(?:SUN|MON|TUES?|WED|THUR?S?|FRI|SAT|DAYS?|HOLIDAYS?|EXCEPT|EXCLUDING)\b/.test(squash(t)));
 
 /** The minutes that signs carry: any other number is a misreading. */
 const SIGN_MINUTES = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
@@ -126,8 +142,9 @@ export function readPanelText(lines: readonly ReadLine[]): PanelText {
   if (head === 'permit') out.permitZone = true; else if (head) out.control = head;
   const times = once(lines.map((l) => agreed(l, readTimes)));
   if (times) Object.assign(out, times);
-  const days = once(lines.map((l) => agreed(l, readDays)));
-  if (days) out.days = days;
+  const dayLines = lines.map((l) => agreed(l, readDays));
+  const days = once(dayLines);
+  if (days && lines.every((l, i) => dayLines[i] || !aboutDays(l))) out.days = days;
   const limits = lines.map((l) => agreed(l, (s) => readLimit(s, l.fraction))).filter((x) => !!x);
   const minutes = [...new Set(limits.map((x) => x.minutes))];
   if (minutes.length === 1) {

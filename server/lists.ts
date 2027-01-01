@@ -20,7 +20,7 @@ import { parsePermitNumber, validPermitDate } from '../src/lib/permit';
 import { isValidPlate, normalisePlate, plateKey } from '../src/lib/plate';
 import type { SharedHotGroup } from '../src/lib/sharedHotLists';
 import { RISK_TAGS, type TimedList } from '../src/lib/types';
-import { buildKerbList, directionProblem, kerbKey, kerbProblems, paymentProblem, readKerbDraft } from '../src/lib/kerbForm';
+import { buildKerbList, directionProblem, kerbKey, otherSuburb, kerbProblems, paymentProblem, readKerbDraft } from '../src/lib/kerbForm';
 import { tx, type Db, type Tx } from './db';
 import { councilDay } from './safety';
 import { HttpError, MANAGER_ROLES, num, str, type Ctx, type Router, type StaffRole } from './http';
@@ -265,12 +265,12 @@ export function registerLists(
     // street, cross streets, suburb, side and part, PEA, RPA, payment numbers, sign codes, permits).
     const { rows } = await db.query<Row & {
       entries: number | null; name: string | null; segment: Record<string, unknown> | null; external_id: string | null; display_id: string | null;
-      patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; accepted_areas: unknown[] | null; council_code: string | null;
+      road_segment_id: string | null; patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; accepted_areas: unknown[] | null; council_code: string | null;
       pay_stay: unknown[]; meters: unknown[]; codes: unknown[]; controls: unknown[]; plates: unknown[]; permit_nos: unknown[];
     }>(
       `select id, type, source, owner_officer, updated_at, deleted_at, updated_by, change_no,
               body->>'name' as name, jsonb_array_length(coalesce(body->'entries', '[]'::jsonb)) as entries,
-              body->'segment' as segment, body->>'externalId' as external_id, body->>'displayId' as display_id,
+              body->'segment' as segment, body->>'externalId' as external_id, body->>'displayId' as display_id, body->>'roadSegmentId' as road_segment_id,
               body->>'patrolZone' as patrol_zone, body->>'patrolZoneName' as patrol_zone_name, body->>'rpa' as rpa, body->'acceptedAreas' as accepted_areas, body->>'councilCode' as council_code,
               jsonb_path_query_array(body, '$.payment.payStay[*].zone') as pay_stay, jsonb_path_query_array(body, '$.payment.meters[*].id') as meters,
               jsonb_path_query_array(body, '$.restrictions[*].code') as codes, jsonb_path_query_array(body, '$.untimedControls[*].control') as controls,
@@ -308,7 +308,7 @@ export function registerLists(
       lists: rows.map((l) => ({
         id: l.id, type: l.type, source: l.source, ownerOfficer: l.owner_officer, name: l.name, entries: l.entries, updatedAt: l.updated_at.getTime(), updatedBy: l.updated_by,
         ...(l.segment ? { segment: seg(l.segment) } : {}),
-        ...(l.external_id ? { externalId: l.external_id } : {}), ...(l.display_id ? { displayId: l.display_id } : {}),
+        ...(l.external_id ? { externalId: l.external_id } : {}), ...(l.display_id ? { displayId: l.display_id } : {}), ...(l.road_segment_id ? { roadSegmentId: l.road_segment_id } : {}),
         ...(l.patrol_zone ? { patrolZone: l.patrol_zone } : {}), ...(l.patrol_zone_name ? { patrolZoneName: l.patrol_zone_name } : {}),
         ...(l.rpa ? { rpa: l.rpa } : {}), ...(Array.isArray(l.accepted_areas) && strs(l.accepted_areas).length ? { acceptedAreas: strs(l.accepted_areas) } : {}), ...(l.council_code ? { councilCode: l.council_code } : {}),
         payStay: strs(l.pay_stay), meters: strs(l.meters), codes: strs([...(l.codes ?? []), ...(l.controls ?? [])]),
@@ -650,7 +650,7 @@ export function registerLists(
   /**
    * Decisions 3e and 3f (owner 19/12/2026): one kerb list from the console's kerb form, published as a
    * system list to every handset. The server builds the list from the form again (`kerbForm.ts`) and
-   * applies the publish checks: the same kerb (street, cross streets in either order, side) is never
+   * applies the publish checks: the same kerb (street, cross streets in either order, side, in one suburb) is never
    * published twice, and a segment runs east to west or south to north, so From is its east or
    * south end where both end points are known. Each write and its trail entries are one transaction.
    */
@@ -663,7 +663,7 @@ export function registerLists(
     const key = kerbKey(list.segment);
     const { rows } = await q.query<{ id: string; name: string | null; source: 'system' | 'officer'; segment: TimedList['segment'] | null }>(
       "select id, body->>'name' as name, source, body->'segment' as segment from lists where deleted_at is null and type = 'timed' and id <> $1", [exceptId]);
-    const twins = rows.filter((r) => r.segment && consoleMayEdit(r) && kerbKey(r.segment) === key);
+    const twins = rows.filter((r) => r.segment && consoleMayEdit(r) && kerbKey(r.segment) === key && !otherSuburb(r.segment, list.segment));
     if (twins.length) {
       throw new HttpError(409, 'duplicate_name', `"${twins[0]!.name ?? twins[0]!.id}" is already published for this kerb. Open it and edit it instead.`,
         { lists: twins.map((t) => ({ id: t.id, name: t.name ?? '' })) });

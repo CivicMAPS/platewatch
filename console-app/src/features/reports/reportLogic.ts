@@ -4,7 +4,7 @@
  * the list published for it or to close with a reason.
  */
 import { kerbKey, type ListSummary } from '../lists/listLogic';
-import { kerbLines, listHasSign, readingLine, rowsFromSigns, type KerbBody, type SignForForm } from '../../../../src/lib/signForm';
+import { kerbLines, listDifference, listHasSign, readingLine, rowsFromSigns, type KerbBody, type SignForForm } from '../../../../src/lib/signForm';
 import type { SignReading } from '../../../../src/lib/signText';
 
 export type ReportStatus = 'open' | 'published' | 'closed';
@@ -13,6 +13,7 @@ export type Report = {
   id: string; kind: 'restrictions' | 'missing_list'; officerNumber: string | null;
   listId: string | null; displayId: string | null; street: string; fromStreet: string; toStreet: string; suburb: string | null;
   listedSide: string | null; side: string; sideCorrected: boolean; note: string | null;
+  roadSegmentId: string | null;
   location: { lat: number; lng: number; accuracyM: number | null } | null;
   reportedAt: number; receivedAt: number; status: ReportStatus;
   resolvedAt: number | null; resolvedBy: string | null; publishedListId: string | null; publishedListName: string | null;
@@ -81,16 +82,25 @@ export const isKerbType = (type: string | null | undefined) => type === 'timed' 
 /**
  * The published list of the reported kerb, for its sign to be added to. Where the officer corrected the
  * side, a list of that side comes first; else the list they had open, whose side is then wrong.
+ *
+ * Streets share names across suburbs: a list in another suburb, or of another road segment, is never
+ * chosen. Where neither says which list it is, or several fit, the manager chooses (`choose`).
  */
-export function kerbListFor<L extends Pick<ListSummary, 'id' | 'type' | 'source' | 'segment' | 'externalId'>>(
-  r: Pick<Report, 'street' | 'fromStreet' | 'toStreet' | 'side' | 'listId' | 'sideCorrected'>, lists: readonly L[],
-): { list: L; sideWrong: boolean } | null {
+export function kerbListFor<L extends Pick<ListSummary, 'id' | 'type' | 'source' | 'segment' | 'externalId' | 'roadSegmentId'>>(
+  r: Pick<Report, 'street' | 'fromStreet' | 'toStreet' | 'side' | 'suburb' | 'roadSegmentId' | 'listId' | 'sideCorrected'>, lists: readonly L[],
+): { list: L; sideWrong: boolean } | { choose: L[] } | null {
   const kerbs = lists.filter((l) => l.source === 'system' && l.type === 'timed');
   const named = r.listId ? kerbs.find((l) => l.id === r.listId) : undefined;
   if (named && !r.sideCorrected) return { list: named, sideWrong: false };
   const at = { type: 'timed', segment: { street: r.street, fromStreet: r.fromStreet, toStreet: r.toStreet, side: r.side } } as ListSummary;
-  const same = kerbs.find((l) => l.id !== named?.id && kerbKey(l as unknown as ListSummary) === kerbKey(at));
-  return same ? { list: same, sideWrong: false } : named ? { list: named, sideWrong: true } : null;
+  const alike = (x: string | null | undefined, y: string | null | undefined) => (x?.trim() && y?.trim() ? streetKey(x) === streetKey(y) : null);
+  const same = kerbs.filter((l) => l.id !== named?.id && kerbKey(l as unknown as ListSummary) === kerbKey(at))
+    .map((l) => ({ l, suburb: alike(l.segment?.suburb, r.suburb), road: alike(l.roadSegmentId, r.roadSegmentId) }))
+    .filter((x) => x.suburb !== false && x.road !== false);
+  const sure = same.filter((x) => x.suburb || x.road);
+  if (sure.length === 1) return { list: sure[0]!.l, sideWrong: false };
+  if (same.length) return { choose: (sure.length ? sure : same).map((x) => x.l) };
+  return named ? { list: named, sideWrong: true } : null;
 }
 
 /** The sign as read, for the kerb form: rows for what the list does not have yet. */
@@ -98,14 +108,20 @@ export function signForForm(q: { data?: SignReading[]; isError: boolean }, list?
   if (q.isError) return { state: 'failed' };
   if (!q.data) return { state: 'reading' };
   const on = q.data.filter((s) => s.kind && list && listHasSign(list, s));
-  return { state: 'read', rows: rowsFromSigns(q.data.filter((s) => !on.includes(s))), already: on.map(readingLine) };
+  const other = new Map(q.data.flatMap((s) => { const x = s.kind && list ? listDifference(list, s) : null; return x ? [[s, x] as const] : []; }));
+  return { state: 'read', rows: rowsFromSigns(q.data.filter((s) => !on.includes(s) && !other.has(s))), already: on.map(readingLine), differs: [...other.values()] };
 }
 
 /** What a manager is told before linking a report to a list; null when the list has every sign that was read. */
 export function linkWarning(list: KerbBody, signs: readonly SignReading[]): string | null {
   if (!kerbLines(list).length) return 'This list has no restrictions on it. Linking it leaves the kerb without them.';
-  const missing = signs.filter((s) => s.kind && !listHasSign(list, s)).map(readingLine);
-  return missing.length ? `This list does not have: ${missing.join('; ')}.` : null;
+  const lacking = signs.filter((s) => s.kind && !listHasSign(list, s));
+  const differs = lacking.flatMap((s) => listDifference(list, s) ?? []);
+  const missing = lacking.filter((s) => !listDifference(list, s)).map(readingLine);
+  return [
+    ...(missing.length ? [`This list does not have: ${missing.join('; ')}.`] : []),
+    ...differs.map((x) => `This list has ${x.was}, but the sign shows ${x.sign}.`),
+  ].join(' ') || null;
 }
 
 /** Published lists that could be the one for this report: the street's lists first, then by name. */

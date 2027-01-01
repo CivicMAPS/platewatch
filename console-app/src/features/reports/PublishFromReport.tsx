@@ -13,7 +13,7 @@ import { KerbForm } from '../lists/KerbForm';
 import { fetchAllLists, type ListsResponse, type ListSummary } from '../lists/listLogic';
 import type { RosterResponse } from '../roster/rosterLogic';
 import { useSign } from './readSign';
-import { alsoReported, kerbListFor, kindLabel, outcomeLine, photoPath, signForForm, type ReportsResponse } from './reportLogic';
+import { alsoReported, kerbListFor, kindLabel, outcomeLine, photoPath, sideText, signForForm, type ReportsResponse } from './reportLogic';
 
 type Published = { id: string; name: string };
 
@@ -40,9 +40,12 @@ export default function PublishFromReport() {
   const open = r?.status === 'open' && isManager(auth);
   const lists = useQuery({ queryKey: ['lists'], enabled: open, queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   // Chosen once: the list being added to must not change under what the manager has typed.
-  const chosen = useRef<{ list: ListSummary; sideWrong: boolean } | null>(undefined);
+  const chosen = useRef<ReturnType<typeof kerbListFor<ListSummary>>>(undefined);
+  /** Where several lists may be this kerb's: the manager's choice, or none of them. */
+  const [picked, setPicked] = useState<ListSummary | 'new' | null>(null);
   if (chosen.current === undefined && r && lists.data) chosen.current = kerbListFor(r, lists.data.lists);
-  const found = chosen.current;
+  const choose = chosen.current && 'choose' in chosen.current ? chosen.current.choose : null;
+  const found = choose ? (picked && picked !== 'new' ? { list: picked, sideWrong: false } : null) : chosen.current as { list: ListSummary; sideWrong: boolean } | null | undefined;
   const kerb = useQuery({
     queryKey: ['report-kerb', id, found?.list.id], enabled: !!found, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
     queryFn: () => api<OpenedKerb>('GET', `/api/console/lists/${encodeURIComponent(found!.list.id)}`),
@@ -80,6 +83,17 @@ export default function PublishFromReport() {
   if (!isManager(auth)) return shell(<Card><Muted>Team supervisors and the compliance lead publish lists.</Muted></Card>);
   if (r.status !== 'open') return shell(<Card testId="kerb-publish-settled"><Muted>This report is already settled: {outcomeLine(r, q.data?.closeReasons ?? {})}.</Muted> <Button onClick={back}>Back to Reports</Button></Card>);
 
+  if (choose && !picked) {
+    return shell(
+      <Card testId="kerb-choose">
+        <div className="grid justify-items-start gap-2.5 text-sm">
+          <b>{choose.length === 1 ? 'Is this list for the reported kerb?' : 'Which list is for the reported kerb?'}</b>
+          <span>Reported: {[r.street, `${r.fromStreet} – ${r.toStreet}`, sideText(r), r.suburb || 'suburb not given'].join(' · ')}</span>
+          {choose.map((l) => <Button key={l.id} data-testid="kerb-choose-list" onClick={() => setPicked(l)}>{[l.name ?? l.id, l.segment?.suburb || 'suburb not given', l.displayId].filter(Boolean).join(' · ')}</Button>)}
+          <Button data-testid="kerb-choose-new" onClick={() => setPicked('new')}>{choose.length === 1 ? 'No, publish a new list' : 'None of these, publish a new list'}</Button>
+        </div>
+      </Card>);
+  }
   // Without the lists, or the kerb's own, the sign could only go on a second list for the kerb.
   if (!lists.data) return shell(<Card><span className="text-sm text-status-emergency">{(lists.error as Error | null)?.message ?? 'The lists could not be loaded.'}</span> <Button onClick={() => void lists.refetch()}>Try again</Button></Card>);
   if (found && !list) return shell(<Card><span className="text-sm text-status-emergency">{(kerb.error as Error | null)?.message ?? 'The list could not be opened.'}</span> <Button onClick={() => void kerb.refetch()}>Try again</Button></Card>);

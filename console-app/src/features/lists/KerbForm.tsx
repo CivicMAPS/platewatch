@@ -7,7 +7,7 @@ import {
   KERB_SIDES, SPACE_TYPES, emptyRestriction, emptySign, kerbName, kerbProblems, rowLimit,
   type KerbDraft, type RestrictionDraft, type SignDraft,
 } from '../../../../src/lib/kerbForm';
-import { blankRestriction, type ReadFields, type SignForForm } from '../../../../src/lib/signForm';
+import { blankRestriction, type ReadFields, type SignDifference, type SignForForm } from '../../../../src/lib/signForm';
 import { redSignOf, RED_SIGNS } from '../../../../src/lib/restriction';
 import { SectionPanel } from './SectionPanel';
 import { SignStatus } from './SignStatus';
@@ -67,6 +67,15 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
       return { ...x, ...(rows.restrictions.length ? { noTimedRestrictions: false } : {}), restrictions: [...typed, ...rows.restrictions], signs: [...(x.signs ?? []), ...rows.signs] };
     });
   }, [rows]);
+  // A row that says something else than the sign: the manager corrects it or says to leave it, before publishing.
+  const [left, setLeft] = useState<string[]>([]);
+  const differs = sign?.state === 'read' ? sign.differs : [];
+  const valueOf = (x: KerbDraft, c: SignDifference) =>
+    'minutes' in c.fix ? x.signs?.find((s) => s.id === c.id)?.minutes : x.restrictions.find((r) => r.id === c.id)?.spaceType;
+  const undecided = differs.filter((c) => !left.includes(c.id) && valueOf(d, c) !== undefined && valueOf(d, c) === valueOf(initial, c));
+  const correct = (c: SignDifference) => setD((x) => ('minutes' in c.fix
+    ? { ...x, signs: x.signs?.map((s) => (s.id === c.id ? { ...s, ...c.fix } : s)) }
+    : { ...x, restrictions: x.restrictions.map((r) => (r.id === c.id ? { ...r, ...c.fix } as RestrictionDraft : r)) }));
   /** Ends of a section whose text is not a coordinate, by sign and end. */
   const [badEnds, setBadEnds] = useState<Record<string, boolean>>({});
   const badEnd = Object.values(badEnds).some(Boolean);
@@ -79,14 +88,14 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
   const name = kerbName(d);
   const submit = () => {
     setTried(true);
-    if (!Object.keys(problems).length && !badEnd) onSubmit(d);
+    if (!Object.keys(problems).length && !badEnd && !undecided.length) onSubmit(d);
   };
 
   const pre = (k: keyof KerbDraft) => prefilled[k] !== undefined && prefilled[k] !== '' && String(d[k]) === prefilled[k];
   const cls = (k: keyof KerbDraft) => `${input} ${pre(k) ? '!border-civic-accent bg-civic-accent/10' : ''} ${shown[k] ? '!border-status-emergency' : ''}`;
   /** A row's field that still holds what was read from the photo, outlined like the report's own. */
   const isRead = (r: RestrictionDraft | SignDraft, ...keys: string[]) => {
-    const was: ReadFields | undefined = rows?.read[r.id];
+    const was: ReadFields | undefined = rows?.read[r.id] ?? differs.find((c) => c.id === r.id)?.fix;
     const now = r as unknown as ReadFields;
     return !!was && keys.every((k) => k in was && JSON.stringify(Array.isArray(was[k]) ? [...was[k]].sort() : was[k]) === JSON.stringify(Array.isArray(now[k]) ? [...now[k]].sort() : now[k]));
   };
@@ -243,6 +252,15 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
             </div>
           ))}
           {sign ? <SignStatus sign={sign} /> : null}
+          {undecided.map((c) => (
+            <div key={c.id} role="alert" data-testid="kerb-sign-differs" className="grid gap-2 rounded-lg border border-status-emergency bg-status-emergency/10 px-4 py-2.5 text-sm">
+              <span>This list has <b>{c.was}</b>, but the sign shows <b>{c.sign}</b>.</span>
+              <span className="flex flex-wrap gap-2">
+                <Button kind="primary" data-testid="kerb-differs-fix" onClick={() => correct(c)}>Change it to match the sign</Button>
+                <Button data-testid="kerb-differs-leave" onClick={() => setLeft((xs) => [...xs, c.id])}>Leave it as it is</Button>
+              </span>
+            </div>
+          ))}
           {d.noTimedRestrictions ? null : section('Parking restrictions', (
             <div>
               <div className="hidden gap-2 pb-1 text-xs font-semibold text-civic-neutral-500 xl:grid xl:grid-cols-[3.75rem_4.5rem_17rem_9.75rem_3.25rem_minmax(6.5rem,1fr)_auto]">
@@ -305,7 +323,8 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
         </div>
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-civic-neutral-200 bg-civic-surface px-1 py-3" data-testid="kerb-bar">
-        <span className="mr-auto text-[13px] text-civic-neutral-600">{tried && (badEnd || Object.keys(problems).length) ? <span className="text-status-emergency">Check the fields marked in red.</span>
+        <span className="mr-auto text-[13px] text-civic-neutral-600">{tried && undecided.length && !badEnd && !Object.keys(problems).length ? <span className="text-status-emergency" data-testid="kerb-differs-first">First decide about the sign that differs.</span>
+          : tried && (badEnd || Object.keys(problems).length) ? <span className="text-status-emergency">Check the fields marked in red.</span>
           : mode === 'publish' ? 'Officers get it at their next sync. The report is marked published.' : `Officers get the change at their next sync.${sign ? ' The report is marked published.' : ''}`}</span>
         <Button data-testid="kerb-cancel" onClick={onCancel}>Cancel</Button>
         <Button kind="primary" data-testid="kerb-submit" disabled={busy} onClick={submit}>{busy ? 'Publishing…' : mode === 'publish' ? 'Publish list' : 'Save and publish'}</Button>

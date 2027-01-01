@@ -92,7 +92,8 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 - **Reading:** `src/lib/signRead.ts` finds each panel, reads it line by line and keeps a field only when two readings agree or one is sure. `readSign.ts` (console) runs it in the manager's browser with the handset's own text reader, served at `/console/ocr/`. The photo goes to no other service.
 - **Form:** one row for each panel, each read field outlined in gold until it is changed. Unclear fields stay empty, and nothing is published before the manager presses Publish.
-- **A kerb that already has a list:** only the signs it lacks are added to that list (`kerbListFor`, `reportLogic.ts`).
+- **A kerb that already has a list:** only the signs it lacks are added to that list (`kerbListFor`, `reportLogic.ts`). A list in another suburb or of another road segment is never chosen; where it is unclear, the manager chooses.
+- **A row that differs from the sign** (No Parking with another time, or a time limit with another payment type) must be corrected or deliberately left before publishing (`signDifference`, `signForm.ts`).
 - **Linking:** only kerb lists, in the console and on the server. A list without the sign in the photo gives a warning first.
 - **Settled reports:** show what is on the list, open it, and can be reopened (`report_reopened` in the audit). One linked to a vehicle list, or to a list since deleted, says so.
 - **Tried on real photos** (kept out of the repository). Four signs the reader was not tuned on: 21 of 29 fields right, 8 left empty, none wrong, after one wrong hour in the first run was fixed. Six held-back signs: about 32 of 46 right, none wrong. 79 photos without a sign: nothing filled in.

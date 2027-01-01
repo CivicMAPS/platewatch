@@ -12,7 +12,7 @@ export type Segment = { street: string; fromStreet: string; toStreet: string; si
 export type ListSummary = {
   id: string; type: ListType | string; source: 'system' | 'officer' | string; ownerOfficer?: string | null; name: string | null;
   entries: number | null; updatedAt: number; updatedBy?: string | null; segment?: Segment;
-  externalId?: string; displayId?: string; patrolZone?: string; patrolZoneName?: string; rpa?: string; acceptedAreas?: string[]; councilCode?: string;
+  externalId?: string; displayId?: string; roadSegmentId?: string; patrolZone?: string; patrolZoneName?: string; rpa?: string; acceptedAreas?: string[]; councilCode?: string;
   payStay: string[]; meters: string[]; codes: string[]; plates?: string[]; permitNos?: string[];
 };
 export type NameGroup = { type: string; key?: string; ids: string[] };

@@ -6,7 +6,7 @@ import {
 // Decision 3c/3d: the console's Lists › Reports page. Made-up streets only.
 const rep = (p: Partial<Report>): Report => ({
   id: 'r1', kind: 'missing_list', officerNumber: '4471', listId: null, displayId: null, street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde',
-  suburb: 'Testville', listedSide: null, side: 'north', sideCorrected: false, note: null, location: null, reportedAt: 1, receivedAt: 1, status: 'open',
+  suburb: 'Testville', listedSide: null, side: 'north', sideCorrected: false, note: null, roadSegmentId: null, location: null, reportedAt: 1, receivedAt: 1, status: 'open',
   resolvedAt: null, resolvedBy: null, publishedListId: null, publishedListName: null, publishedListType: null, publishedSigns: [], closeReason: null, closeNote: null, ...p,
 });
 
@@ -52,9 +52,9 @@ describe('console reports', () => {
   });
 
   it('finds the list the reported kerb already has', () => {
-    const list = (id: string, side: string, o: object = {}) => ({ id, type: 'timed', source: 'system', segment: { street: 'Sample St', fromStreet: 'Example Parade', toStreet: 'Demo Road', side, suburb: '', subFrom: '', subTo: '', placed: true }, ...o });
+    const list = (id: string, side: string, o: object = {}) => ({ id, type: 'timed', source: 'system', segment: { street: 'Sample St', fromStreet: 'Example Parade', toStreet: 'Demo Road', side, suburb: 'Testville', subFrom: '', subTo: '', placed: true }, ...o });
     const lists = [list('hot', 'north', { type: 'hot' }), list('own', 'north', { source: 'officer' }), list('bay', 'north', { externalId: 's1:north:2' }), list('n', 'north'), list('s', 'south')];
-    const found = (p: Partial<Report>, ls = lists) => { const f = kerbListFor(rep(p), ls); return f && [f.list.id, f.sideWrong]; };
+    const found = (p: Partial<Report>, ls = lists) => { const f = kerbListFor(rep(p), ls); return f && ('choose' in f ? ['choose', ...f.choose.map((l) => l.id)] : [f.list.id, f.sideWrong]); };
     expect(found({})).toEqual(['n', false]);
     expect(found({ kind: 'restrictions', listId: 'bay', listedSide: 'north' })).toEqual(['bay', false]);
     expect(found({ side: 'east' })).toBeNull();
@@ -63,6 +63,19 @@ describe('console reports', () => {
     expect(found(corrected)).toEqual(['n', false]);
     expect(found(corrected, [list('s', 'south')])).toEqual(['s', true]);
     expect(found({ listId: 'hot' })).toEqual(['n', false]);
+    // The same street names in another suburb are another kerb, whichever list comes first.
+    const inSuburb = (id: string, suburb: string, o: object = {}) => { const l = list(id, 'north', o); return { ...l, segment: { ...l.segment, suburb } }; };
+    const here = inSuburb('here', 'TESTVILLE'), away = inSuburb('away', 'Farville'), unsaid = inSuburb('unsaid', '');
+    expect([found({}, [away, here]), found({}, [here, away])]).toEqual([['here', false], ['here', false]]);
+    expect(found({}, [away])).toBeNull();
+    expect(found({ ...corrected, suburb: 'Farville' }, [list('s', 'south'), here])).toEqual(['s', true]);
+    // Nothing says which: the manager chooses.
+    expect(found({}, [unsaid])).toEqual(['choose', 'unsaid']);
+    expect(found({ suburb: null }, [away, here])).toEqual(['choose', 'away', 'here']);
+    expect(found({}, [here, inSuburb('twin', 'Testville')])).toEqual(['choose', 'here', 'twin']);
+    expect(found({}, [unsaid, here])).toEqual(['here', false]);
+    // Another road segment is another kerb too.
+    expect(found({ roadSegmentId: '77' }, [inSuburb('r1', 'Testville', { roadSegmentId: '78' }), inSuburb('r2', '', { roadSegmentId: '77' })])).toEqual(['r2', false]);
   });
 
   it('fills in only the signs the list does not have, and warns before linking a list without them', () => {
@@ -78,6 +91,9 @@ describe('console reports', () => {
     expect(linkWarning(list, signs)).toMatch(/^This list does not have: LOADING ZONE/);
     expect(linkWarning(list, [signs[0]!])).toBeNull();
     expect(linkWarning(list, [{ arrow: 'left', green: true }])).toBeNull();
+    const ticket = { ...signs[0]!, paid: 'ticket' as const };
+    expect(linkWarning(list, [ticket])).toBe('This list has 2P (NO PAYMENT) / Mon-Fri / 0800-1800, but the sign shows 2P TICKET / Mon-Fri / 0800-1800.');
+    expect(signForForm({ data: [ticket], isError: false }, list)).toMatchObject({ already: [], rows: { restrictions: [], signs: [] }, differs: [{ id: 'r', fix: { spaceType: 'ticket' } }] });
     expect(linkWarning({ type: 'timed', restrictions: [] }, [])).toMatch(/no restrictions on it/);
     expect(linkWarning({ type: 'permit_zone' }, [{ kind: 'permit', arrow: 'left' }])).toBeNull();
   });

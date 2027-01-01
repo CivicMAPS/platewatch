@@ -357,6 +357,9 @@ export const kerbName = (d: Pick<KerbDraft, 'street' | 'fromStreet' | 'toStreet'
 export const kerbKey = (g: { street?: string; fromStreet?: string; toStreet?: string; side?: string; subFrom?: string; subTo?: string }) =>
   `${segmentNameKey(g.street ?? '', g.fromStreet ?? '', g.toStreet ?? '')}|${g.side ?? ''}|${(g.subFrom ?? '').trim().toLowerCase()}|${(g.subTo ?? '').trim().toLowerCase()}`;
 
+/** Streets of the same names in two suburbs are two kerbs. Where either list gives no suburb, they may be one. */
+export const otherSuburb = (a: { suburb?: string }, b: { suburb?: string }) => !!a.suburb?.trim() && !!b.suburb?.trim() && !sameName(a.suburb, b.suburb);
+
 /**
  * The kerb list to publish: a new one (with `report`, decision 3f) or `base` as edited. Fields the
  * form does not show (bay positions, signs without an allowance, the release's IDs) are kept.

@@ -991,6 +991,31 @@ async function main() {
     const settled = (await read('/api/console/restriction-reports')).reports.find((x) => x.id === 'smk-add');
     check(added.list.restrictions.map((x) => x.code).join() === '2P,1P' && added.list.untimedControls.length === 1 && settled.status === 'published' && settled.publishedListId === kerbListId,
       'the sign is added to the kerb\'s list and the report marked published', `${settled.status} · ${settled.publishedSigns.length} restrictions`);
+    // The same street names in another suburb are another kerb: its sign is never added to this list.
+    await reportUp('smk-away', { kind: 'missing_list', street: 'Trial Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Farville' }, await drawSign([LIMIT('1P')]));
+    await p.goto(`${ORIGIN}/console/reports/smk-away/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-form][data-mode=publish]')), 'a new list for the other suburb');
+    check(!(await p.$('[data-testid=kerb-existing]')), 'a kerb of the same name in another suburb gets its own list', 'new list');
+    await api('/api/console/restriction-reports/smk-away/close', 'S1', { reason: 'duplicate' });
+    // A list whose No Parking row has no time is for 2 minutes: a 10 minute sign is not "already there".
+    const np = { kind: 'missing_list', street: 'Parking Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville' };
+    await api('/api/console/lists/publish', 'S1', { lists: [{ id: 'smk-np', type: 'timed', name: 'Parking St', notes: '', createdAt: Date.now() - 1000, updatedAt: Date.now(), source: { origin: 'system', importedFrom: 'smoke.json', importedAt: Date.now() }, allowListIds: [], restrictions: [],
+      untimedControls: [{ control: 'no_parking', label: 'No parking', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', description: '', extent: 'whole' }],
+      segment: { street: np.street, fromStreet: np.fromStreet, toStreet: np.toStreet, side: 'north', suburb: np.suburb, points: [{ lat: -37.835, lng: 144.957 }, { lat: -37.835, lng: 144.955 }] } }] });
+    await reportUp('smk-np', np, await drawSign([{ colour: '#c42026', arrow: 'left', lines: [['NO PARKING', 66], ['10 MINUTE', 62], ['8AM - 6PM', 62], ['MON - SAT', 62]] }]));
+    await p.goto(`${ORIGIN}/console/reports/smk-np/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-sign-differs]')), 'the list and the sign differing', 60_000);
+    const differs = await text('[data-testid=kerb-sign-differs]');
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(shown('[data-testid=kerb-differs-first]')), 'publishing held until the difference is decided');
+    await p.$eval('[data-testid=kerb-sign-differs]', (e) => e.scrollIntoView({ block: 'center' }));
+    await p.screenshot({ path: join(shots, 'console-next-kerb-differs.png') });
+    await p.click('[data-testid=kerb-differs-fix]');
+    check(/NO PARKING 2 MIN/.test(differs) && /NO PARKING 10 MIN/.test(differs) && (await field('kerb-s-minutes')) === '10*', 'a list with another time than the sign is corrected before publishing, in its own row', differs);
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(() => location.pathname === '/console/lists/smk-np'), 'the corrected list');
+    const npList = await read('/api/console/lists/smk-np');
+    check(npList.list.untimedControls.length === 1 && npList.list.untimedControls[0].signMinutes === 10, 'the corrected time is published, with no second row', JSON.stringify(npList.list.untimedControls.map((c) => c.signMinutes)));
     await reportUp('smk-blur', { kind: 'missing_list', street: 'Blur Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville' }, await drawSign([LOADING], 24));
     await p.goto(`${ORIGIN}/console/reports/smk-blur/publish`);
     await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the form for the blurred sign');

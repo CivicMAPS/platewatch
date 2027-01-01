@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findPanels, type Raster } from '../src/lib/signPhoto';
 import { pgmOf, readSign } from '../src/lib/signRead';
 import { readDays, readHeading, readLimit, readPanelText, readTimes, readingOf, type ReadLine } from '../src/lib/signText';
-import { blankRestriction, kerbHasSign, kerbLines, listHasSign, readingLine, rowsFromSigns } from '../src/lib/signForm';
+import { blankRestriction, kerbHasSign, kerbLines, listDifference, listHasSign, readingLine, rowsFromSigns, type KerbBody } from '../src/lib/signForm';
 import type { Weekday } from '../src/lib/types';
 import { kerbProblems, emptyKerbDraft } from '../src/lib/kerbForm';
 
@@ -29,6 +29,16 @@ describe('what the words on a sign mean', () => {
     expect(readTimes('8AM - 6PM')).toEqual({ startTime: '08:00', endTime: '18:00' });
     expect(readTimes('7:30AM-9:30AM')).toEqual({ startTime: '07:30', endTime: '09:30' });
     expect(readDays('MON - SAT')).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(readDays('MON-FRI')).toEqual([1, 2, 3, 4, 5]);
+    // The whole schedule, or nothing.
+    expect(readDays('MON-FRI & SUN')).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(readDays('MON-TUE, THU-FRI')).toEqual([1, 2, 4, 5]);
+    for (const part of ['MON-FRI &', 'MON-FRI & 5UN', 'MON-FRI SUN', 'MON-FRI EXCEPT PUBLIC HOLIDAYS', 'MON-FRI SCHOOL DAYS']) expect(readDays(part)).toBeNull();
+    expect(readDays('MON-FRI 8AM-6PM')).toEqual([1, 2, 3, 4, 5]);
+    for (const two of ['8AM-9AM & 4PM-6PM', '7AM-9AM 4PM-6PM']) expect(readTimes(two)).toBeNull();
+    const twoP = [line('2P'), line('8AM-6PM')];
+    expect(readPanelText([...twoP, line('MON-FRI & SUN')]).days).toEqual([0, 1, 2, 3, 4, 5]);
+    for (const more of ['& SUN', 'SCHOOL DAYS ONLY', 'EXCEPT PUBLIC HOLIDAYS']) expect(readPanelText([...twoP, line('MON-FRI'), line(more)])).not.toHaveProperty('days');
     expect(readLimit('2P')).toEqual({ code: '2P', minutes: 120 });
     expect(readLimit('15 MINUTE')).toEqual({ minutes: 15 });
     expect(readLimit('2P', true)).toEqual({ code: '1/2P', minutes: 30 });
@@ -95,6 +105,36 @@ describe('a sign read as rows of the kerb form', () => {
     expect(rows.restrictions).toMatchObject([{ code: '2P', limit: '', spaceType: 'ticket', description: 'Arrow right' }, { code: 'PZ', days: [1] }]);
     expect(Object.keys(rows.read[rows.signs[0]!.id]!)).toEqual(['control', 'minutes', 'days', 'startTime', 'endTime', 'description']);
     expect(rows.read[rows.restrictions[0]!.id]).not.toHaveProperty('days');
+  });
+
+  it('a list that gives another time or payment type does not have the sign, and the row to correct is named', () => {
+    const wk = { days: [1, 2, 3, 4, 5] as Weekday[], startTime: '08:00', endTime: '18:00' };
+    const np = { kind: 'no_parking', minutes: 10, ...wk, arrow: 'left' } as const;
+    const control = (o: object) => ({ type: 'timed', restrictions: [], untimedControls: [{ control: 'no_parking', label: 'No parking', allDay: false, description: '', extent: 'whole', ...wk, ...o }] }) as unknown as KerbBody;
+    // No time on the list's row is the standard 2 minutes.
+    expect(listHasSign(control({}), np)).toBe(false);
+    expect(listDifference(control({}), np)).toEqual({ id: 'u-0', fix: { minutes: '10' }, was: 'NO PARKING 2 MIN / Mon-Fri / 0800-1800', sign: 'NO PARKING 10 MIN / Mon-Fri / 0800-1800' });
+    expect(listHasSign(control({}), { ...np, minutes: 2 })).toBe(true);
+    expect(listHasSign(control({}), { ...np, minutes: undefined })).toBe(true);
+    expect(listHasSign(control({ signMinutes: 10 }), np)).toBe(true);
+    // Beside the right row, a shorter one still counts first.
+    const both = { ...control({ signMinutes: 10 }) }; both.untimedControls = [...both.untimedControls!, ...control({}).untimedControls!];
+    expect(listDifference(both, np)).toMatchObject({ id: 'u-1' });
+    // Another period is another sign, to add.
+    expect(listDifference(control({ days: [6] }), np)).toBeNull();
+
+    const limit = (o: object = {}) => ({ type: 'timed', restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, allDay: false, description: '', ...wk, ...o }] }) as unknown as KerbBody;
+    const read = { kind: 'limit', code: '2P', minutes: 120, ...wk, green: true, arrow: 'left' } as const;
+    for (const on of ['timed', 'meter', 'ticket'] as const) for (const paid of ['meter', 'ticket'] as const) {
+      expect(listHasSign(limit({ spaceType: on }), { ...read, paid })).toBe(on === paid);
+      expect(listDifference(limit({ spaceType: on }), { ...read, paid })).toEqual(on === paid ? null : expect.objectContaining({ id: 'r1', fix: { spaceType: paid } }));
+    }
+    expect(listDifference(limit(), { ...read, paid: 'ticket' })).toMatchObject({ was: '2P (NO PAYMENT) / Mon-Fri / 0800-1800', sign: '2P TICKET / Mon-Fri / 0800-1800' });
+    expect(listHasSign(limit({ description: 'Ticket' }), { ...read, paid: 'ticket' })).toBe(true);
+    // No payment seen on the sign says nothing against a paid row.
+    expect(listHasSign(limit({ spaceType: 'ticket' }), read)).toBe(true);
+    // 1P beside 2P is another sign.
+    expect(listDifference(limit(), { ...read, code: '1P', minutes: 60, paid: 'ticket' })).toBeNull();
   });
 
   it('what was not read stays empty, and the form does not publish it', () => {

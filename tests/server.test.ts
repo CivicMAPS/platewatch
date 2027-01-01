@@ -314,6 +314,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await publish({ kerb: { ...kerb, side: 'south' }, reportId: 'kf1' })).json).toMatchObject({ error: 'not_open' });
     // The same kerb (cross streets in either order) is never published twice.
     expect((await publish({ kerb: { ...kerb, fromStreet: 'Example Parade', toStreet: 'Demo Road' } })).json).toMatchObject({ error: 'duplicate_name', details: { lists: [{ id: out.id }] } });
+    // Streets of the same names in another suburb are another kerb; with no suburb given it may be this one.
+    const away = { ...kerb, street: 'Twin Street', suburb: 'Farville', roadSegmentId: '77' };
+    const first = await publish({ kerb: away });
+    expect(first.json.id).toMatch(/^kerb-/);
+    expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists.find((l: { id: string }) => l.id === first.json.id)).toMatchObject({ roadSegmentId: '77', segment: { suburb: 'Farville' } });
+    expect((await publish({ kerb: { ...away, suburb: 'Nearville' } })).status).toBe(200);
+    expect((await publish({ kerb: { ...away, suburb: '' } })).json).toMatchObject({ error: 'duplicate_name' });
+    await db.query("delete from lists where body->'segment'->>'street' = 'Twin Street'");
     const kerbs = async () => (await db.query("select count(*)::int as n from lists where type = 'timed' and deleted_at is null and body->'segment'->>'street' = 'Sample Street'")).rows[0].n;
     expect(await kerbs()).toBe(1);
 

@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import { findPanels, type Raster } from '../src/lib/signPhoto';
+import { pgmOf, readSign } from '../src/lib/signRead';
+import { readDays, readHeading, readLimit, readPanelText, readTimes, readingOf, type ReadLine } from '../src/lib/signText';
+import { blankRestriction, kerbHasSign, kerbLines, readingLine, rowsFromSigns } from '../src/lib/signForm';
+import { kerbProblems, emptyKerbDraft } from '../src/lib/kerbForm';
+
+const line = (text: string, again = text, confidence = 90): ReadLine => ({ text, again, confidence });
+const RED = [196, 32, 38], GREEN = [0, 120, 70];
+
+/** A drawn sign: a white board on a grey street, with filled shapes on it. */
+function street(w = 1000, h = 1000): { img: Raster; fill: (x: number, y: number, fw: number, fh: number, c: number[]) => void; arrow: (x: number, y: number, to: 'left' | 'right', c: number[]) => void } {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) data.set([90, 96, 92, 255], i * 4);
+  const fill = (x: number, y: number, fw: number, fh: number, c: number[]) => {
+    for (let b = y; b < y + fh; b++) for (let a = x; a < x + fw; a++) data.set([...c, 255], (b * w + a) * 4);
+  };
+  // A head 40 long and 50 high, and a shaft 130 long and 14 thick, from x.
+  const arrow = (x: number, y: number, to: 'left' | 'right', c: number[]) => {
+    for (let i = 0; i < 40; i++) { const half = Math.round((i + 1) * 25 / 40); fill(to === 'left' ? x + i : x + 169 - i, y - half, 1, half * 2, c); }
+    fill(to === 'left' ? x + 40 : x, y - 7, 130, 14, c);
+  };
+  return { img: { width: w, height: h, data }, fill, arrow };
+}
+
+describe('what the words on a sign mean', () => {
+  it('reads hours, days, limits and headings as signs print them', () => {
+    expect(readTimes('8AM - 6PM')).toEqual({ startTime: '08:00', endTime: '18:00' });
+    expect(readTimes('7:30AM-9:30AM')).toEqual({ startTime: '07:30', endTime: '09:30' });
+    expect(readDays('MON - SAT')).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(readLimit('2P')).toEqual({ code: '2P', minutes: 120 });
+    expect(readLimit('15 MINUTE')).toEqual({ minutes: 15 });
+    expect(readLimit('2P', true)).toEqual({ code: '1/2P', minutes: 30 });
+    expect(readHeading('LOADING\nZONE')).toBe('loading_zone');
+    expect(readHeading('PERMIT ZONE')).toBe('permit');
+  });
+
+  it('leaves out an hour that may be an 8 or a 5 (a real sign read 8 am as SAM)', () => {
+    expect(readTimes('SAM-6PM')).toBeNull();
+    expect(readTimes('5AM-6PM')).toBeNull();
+    expect(readTimes('3AM-6PM')).toBeNull();
+  });
+
+  it('leaves out what two readings disagree on, what one was unsure of, and what the panel says twice', () => {
+    expect(readPanelText([line('2P', '4P')])).toEqual({});
+    expect(readPanelText([line('2P', '~~', 50)])).toEqual({});
+    expect(readPanelText([line('MON-FRI'), line('SAT')])).toEqual({});
+    expect(readPanelText([line('hello'), line('TICKET MACHINE')])).toEqual({});
+  });
+
+  it('a panel that only says where the ticket machine is gives nothing', () => {
+    expect(readingOf({ arrow: 'left', ink: 'dark' }, readPanelText([line('TICKET'), line('MACHINE')]))).toBeNull();
+  });
+
+  it('the loading zone of the owner\'s report: 15 minutes, 8 am to 6 pm, Monday to Saturday, arrow left', () => {
+    const t = readPanelText([{ ...line('LOADING ZONE'), heading: true }, line('15 MINUTE'), line('8AM-6PM'), line('MON-SAT')]);
+    expect(readingOf({ arrow: 'left', ink: 'red' }, t)).toEqual({ kind: 'loading_zone', minutes: 15, startTime: '08:00', endTime: '18:00', days: [1, 2, 3, 4, 5, 6], arrow: 'left' });
+  });
+});
+
+describe('the panels in a photo', () => {
+  it('two panels on one board are kept apart, each with its arrow and colour', () => {
+    const s = street();
+    s.fill(200, 200, 600, 560, [238, 240, 240]);
+    for (const [x, c] of [[250, GREEN], [560, RED]] as const) for (let i = 0; i < 4; i++) s.fill(x + i * 45, 300, 24, 60, [...c]);
+    s.arrow(250, 660, 'left', GREEN);
+    s.arrow(560, 660, 'right', RED);
+    expect(findPanels(s.img).map((p) => [p.arrow, p.ink])).toEqual([['left', 'green'], ['right', 'red']]);
+  });
+
+  it('nothing is found on an empty street or a blank board, and the reader is not asked', async () => {
+    const s = street();
+    const never = () => Promise.reject(new Error('asked'));
+    expect(await readSign(s.img, never)).toEqual([]);
+    s.fill(200, 200, 600, 560, [238, 240, 240]);
+    expect(await readSign(s.img, never)).toEqual([]);
+  });
+
+  it('a line goes to the reader as a PGM picture, at two sizes', () => {
+    const im = street(100, 50).img;
+    expect(new TextDecoder().decode(pgmOf(im).slice(0, 14))).toBe('P5 100 50 255\n');
+    expect(pgmOf(im)).toHaveLength(15 - 1 + 5000);
+    expect(new TextDecoder().decode(pgmOf(im, 0.72).slice(0, 12))).toBe('P5 72 36 255');
+  });
+});
+
+describe('a sign read as rows of the kerb form', () => {
+  const loading = { kind: 'loading_zone', minutes: 15, startTime: '08:00', endTime: '18:00', days: [1, 2, 3, 4, 5, 6], arrow: 'left' } as const;
+  const loadingZone = { ...loading, days: [...loading.days] };
+
+  it('one row for each panel, marked with the fields that were read', () => {
+    const rows = rowsFromSigns([loadingZone, { kind: 'limit', code: '2P', minutes: 120, paid: 'ticket', green: true, arrow: 'right' }, { kind: 'permit', days: [1], arrow: 'left' }]);
+    expect(rows.signs).toMatchObject([{ control: 'loading_zone', minutes: '15', days: [1, 2, 3, 4, 5, 6], startTime: '08:00', endTime: '18:00', extent: 'part', description: 'Arrow left' }]);
+    expect(rows.restrictions).toMatchObject([{ code: '2P', limit: '', spaceType: 'ticket', description: 'Arrow right' }, { code: 'PZ', days: [1] }]);
+    expect(Object.keys(rows.read[rows.signs[0]!.id]!)).toEqual(['control', 'minutes', 'days', 'startTime', 'endTime', 'description']);
+    expect(rows.read[rows.restrictions[0]!.id]).not.toHaveProperty('days');
+  });
+
+  it('what was not read stays empty, and the form does not publish it', () => {
+    const rows = rowsFromSigns([{ kind: 'limit', code: '2P', minutes: 120, green: true, arrow: 'left' }]);
+    expect(rows.restrictions[0]).toMatchObject({ days: [], allDay: false, startTime: '', endTime: '' });
+    const d = { ...emptyKerbDraft(), street: 'A St', fromStreet: 'B St', toStreet: 'C St', restrictions: rows.restrictions };
+    expect(kerbProblems(d)[`r-${rows.restrictions[0]!.id}`]).toMatch(/at least one day.*Start time/);
+    expect(kerbProblems({ ...d, restrictions: [blankRestriction('x')] })).toHaveProperty('r-x');
+  });
+
+  it('a red panel whose kind was not read fills nothing in and is counted; a green one is a time limit to type', () => {
+    const rows = rowsFromSigns([{ days: [1, 2], arrow: 'left' }, { days: [1, 2], green: true, arrow: 'right' }]);
+    expect(rows).toMatchObject({ signs: [], unread: 1, restrictions: [{ code: '', days: [1, 2] }] });
+  });
+
+  it('knows whether a kerb already has the sign, as far as it was read', () => {
+    const rows = rowsFromSigns([loadingZone]);
+    const kerb = { restrictions: [{ ...blankRestriction(), code: '2P', days: [1, 2, 3, 4, 5] as (1 | 2 | 3 | 4 | 5)[], startTime: '08:00', endTime: '18:00' }], signs: rows.signs };
+    expect(kerbHasSign(kerb, loadingZone)).toBe(true);
+    expect(kerbHasSign(kerb, { ...loadingZone, days: [1] })).toBe(false);
+    expect(kerbHasSign(kerb, { ...loadingZone, minutes: 30 })).toBe(false);
+    expect(kerbHasSign({ ...kerb, signs: [] }, loadingZone)).toBe(false);
+    expect(kerbHasSign(kerb, { kind: 'limit', minutes: 120, arrow: 'left' })).toBe(true);
+    expect(kerbHasSign(kerb, { kind: 'limit', minutes: 60, arrow: 'left' })).toBe(false);
+    expect(kerbHasSign(kerb, { kind: 'permit', arrow: 'left' })).toBe(false);
+  });
+
+  it('says a sign and a list in the sign\'s words, leaving out what is not known', () => {
+    expect(readingLine(loadingZone)).toBe('LOADING ZONE 15 MIN / Mon-Sat / 0800-1800');
+    expect(readingLine({ kind: 'no_stopping', arrow: 'left' })).toBe('NO STOPPING');
+    expect(kerbLines({ restrictions: [{ code: '2P', days: [1, 2, 3, 4, 5], allDay: false, startTime: '08:00', endTime: '18:00' }], untimedControls: [{ control: 'loading_zone', label: 'Loading zone', signMinutes: 15, days: [1], allDay: true }] } as never))
+      .toEqual(['2P / Mon-Fri / 0800-1800', 'LOADING ZONE 15 MIN / Mon / ALL TIMES']);
+    expect(kerbLines({})).toEqual([]);
+    expect(kerbLines({ restrictions: [{}] } as never)).toHaveLength(1);
+  });
+});

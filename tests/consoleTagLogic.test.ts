@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { filterTags, removalLine, removalProblem, tagCounts, tagLine, tagPlace, type Tag } from '../console-app/src/features/tags/tagLogic';
+import { councilToday } from '../console-app/src/features/sightings/sightingsLogic';
+import { filterTags, ofKind, removalLine, removalProblem, tagCounts, tagLine, tagPlace, withoutSighting, type Tag } from '../console-app/src/features/tags/tagLogic';
 
 const tag = (o: Partial<Tag>): Tag => ({
   key: 'SMK001', plate: 'SMK001', kind: 'disability', where: null, permit: null, source: null, createdAt: 1, confirmedDay: null,
-  officerNumber: '9001', sourceScanId: null, removedAt: null, removedBy: null, removalReason: null, removalNote: null, ...o,
+  officerNumber: '9001', sourceScanId: null, hasSighting: false, removedAt: null, removedBy: null, removalReason: null, removalNote: null, ...o,
 });
 const REASONS = { permit_invalid: 'Permit no longer valid', other: 'Other' };
 
@@ -38,6 +39,26 @@ describe('new console tag logic (same as the current console)', () => {
     expect(filterTags(tags, 'abc123', 'all').map((t) => t.key)).toEqual(['A']);
     expect(filterTags(tags, 'emergency', 'all').map((t) => t.key)).toEqual(['B']);
     expect(filterTags(tags, 'no longer valid', 'all', REASONS).map((t) => t.key)).toEqual(['B']);
+  });
+
+  it('lists one tag type, or all', () => {
+    const tags = [tag({ key: 'A' }), tag({ key: 'B', kind: 'emergency' }), tag({ key: 'C', removedAt: 5 })];
+    expect(ofKind(tags, 'disability').map((t) => t.key)).toEqual(['A', 'C']);
+    expect(tagCounts(ofKind(tags, 'disability'))).toEqual({ active: 1, removed: 1, all: 2 });
+    expect(ofKind(tags, null)).toBe(tags);
+  });
+
+  it('opens the council day of a tag, not the UTC day', () => {
+    // 1 Jan 2027, 00:30 in Melbourne is still 31 Dec in UTC; 23:59 is the same council day.
+    expect(councilToday('Australia/Melbourne', Date.parse('2027-01-01T00:30:00+11:00'))).toBe('2027-01-01');
+    expect(councilToday('Australia/Melbourne', Date.parse('2027-01-01T23:59:59+11:00'))).toBe('2027-01-01');
+  });
+
+  it('says why there is no sighting to open', () => {
+    expect(withoutSighting(tag({ source: 'manual', where: { rpa: '9' } }))).toMatch(/by hand at the vehicle/);
+    expect(withoutSighting(tag({ source: 'manual' }))).toMatch(/by hand on the handset/);
+    expect(withoutSighting(tag({ sourceScanId: 'gone' }))).toMatch(/no longer held/);
+    expect(withoutSighting(tag({}))).toMatch(/No sighting was recorded/);
   });
 
   it('needs a reason, and a note for Other', () => {

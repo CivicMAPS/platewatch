@@ -58,6 +58,13 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 **Tests:** each tap; a tag with no scan; a day boundary in Melbourne time; keyboard use; Remove… still works.
 
+**Built** (1/1/2027, #207; design approved by the owner the same day). Needs a server deploy, no app update.
+
+- **Plate:** opens the sighting in the Sightings side panel. With none behind the tag, `TagDrawer.tsx` says why, shows the permit and how the tag was added, and lists the plate's other sightings, each openable. `/api/console/scans` takes `plate` for this.
+- **Tag type:** lists only that type, with a chip to clear it. Kept with the search and Show choice, so Back finds the page as it was.
+- **Date:** opens Sightings on that council day.
+- **Officer:** tags were stored with the signed-in account's number only. They now fall back to the handset's own number, as scans do. Where the sighting behind a tag recorded its officer at capture, that officer is shown, so older tags gain one too.
+
 ## C. Console: a reported sign is read, checked and published
 
 **Asked for.** The manager should be able to act on a missing-restrictions report. The intention was always that the sign photo is read automatically and fills in the form, ready for a person to check and publish to handsets.

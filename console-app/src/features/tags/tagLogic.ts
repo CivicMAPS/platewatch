@@ -5,6 +5,8 @@ export type TagPermit = { number?: string; state?: string; expires?: string; val
 export type Tag = {
   key: string; plate: string; kind: string; where: TagWhere | null; permit: TagPermit | null; source: string | null;
   createdAt: number | null; confirmedDay: string | null; officerNumber: string | null; sourceScanId: string | null;
+  /** The sighting it came from is on the server, under this plate. */
+  hasSighting: boolean;
   removedAt: number | null; removedBy: string | null; removalReason: string | null; removalNote: string | null;
 };
 export type TagsResponse = { tags: Tag[]; reasons: Record<string, string> };
@@ -24,16 +26,24 @@ const permitDetails = (t: Tag) => {
  * RPA (else its street); a disability / PX2 permit's state, number and dates; how it was added.
  */
 export function tagPlace(t: Tag): string {
+  return [tagDetails(t), t.source === 'manual' ? (t.where ? 'added at the vehicle' : 'added on handset') : ''].filter(Boolean).join(' · ');
+}
+
+/** `tagPlace` without how it was added (the tag's panel says that on its own). */
+export function tagDetails(t: Tag): string {
   if (t.where) {
     const where = [t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' ');
-    return [where, ...(t.source === 'manual' ? [...permitDetails(t), 'added at the vehicle'] : t.kind === 'visitor' ? permitDetails(t) : [])].filter(Boolean).join(' · ');
+    return [where, ...(t.source === 'manual' || t.kind === 'visitor' ? permitDetails(t) : [])].filter(Boolean).join(' · ');
   }
-  return [...permitDetails(t), t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · ');
+  return permitDetails(t).filter(Boolean).join(' · ');
 }
+
+/** The tag's kind in words. */
+export const kindLabel = (kind: string) => TAG_KIND[kind] ?? kind;
 
 /** The tag's kind, then where it applies. */
 export function tagLine(t: Tag): string {
-  const kind = TAG_KIND[t.kind] ?? t.kind;
+  const kind = kindLabel(t.kind);
   const place = tagPlace(t);
   return place ? `${kind} · ${place}` : kind;
 }
@@ -58,6 +68,15 @@ export function filterTags(tags: Tag[], search: string, show: TagShow, reasons: 
     const text = `${tagLine(t)} ${t.officerNumber ?? ''} ${t.removedAt ? removalLine(t, reasons) : ''}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
+}
+
+/** Tags of one type, or every tag. */
+export const ofKind = (tags: Tag[], kind: string | null): Tag[] => (kind ? tags.filter((t) => t.kind === kind) : tags);
+
+/** How a tag with no sighting to open came about. */
+export function withoutSighting(t: Tag): string {
+  if (t.source === 'manual') return t.where ? 'Added by hand at the vehicle, not from a sighting.' : 'Added by hand on the handset, not from a sighting.';
+  return t.sourceScanId ? 'The sighting it came from is no longer held under this plate, or has not been sent yet.' : 'No sighting was recorded with this tag.';
 }
 
 /** Counts for the Show choice. */

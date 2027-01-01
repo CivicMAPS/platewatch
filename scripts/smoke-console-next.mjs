@@ -172,7 +172,7 @@ async function main() {
     if (!r.ok) throw new Error(`tag ${key}: ${r.status} ${await r.text()}`);
   };
   await tagUp('SMKTAG1', { kind: 'permit', source: 'manual', where: { council: 'Smoke Council', rpa: '9' }, permit: { number: 'RP77', state: 'VIC', expires: '2027-06-30' } });
-  await tagUp('SMKTAG2', { kind: 'emergency' });
+  await tagUp('SMKTAG2', { kind: 'emergency', sourceScanId: 'smk-tag2' });
   await tagUp('SMKTAG3', { kind: 'disability', permit: { number: 'D55', state: 'NSW' }, source: 'manual' });
   const offTag = await reg.send('POST', `/api/tags/SMKTAG3/remove`, { reason: 'not_confirmed', at: Date.now() });
   if (!offTag.ok) throw new Error(`tag remove: ${offTag.status} ${await offTag.text()}`);
@@ -231,6 +231,9 @@ async function main() {
         (array['recorded', 'overstay', 'permit_valid', 'within_allowance'])[1 + (g / 2) % 4], now() - (g || ' minutes')::interval - interval '30 seconds', 'x', '{}',
         case when g % 3 = 0 then '5123' else '4471' end, case when g % 2 = 0 then 'smk-l1' else 'smk-l2' end
       from generate_series(1, 60) g`);
+    // The sighting behind one tag, and another of the plate whose tag was added by hand.
+    await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number) values
+      ('smk-tag2', 'SMKTAG2', 'SMKTAG2', 'reviewed', now() - interval '90 minutes', 'x', '{}', '4471'), ('smk-tag1', 'SMKTAG1', 'SMKTAG1', 'recorded', now() - interval '95 minutes', 'x', '{}', '4471')`);
     // Duty is for staff with an account: give the made-up officer one (development auth has no accounts).
     await db.query("update staff set account_id = gen_random_uuid() where id = 'O1'");
     await db.end(); }
@@ -755,6 +758,38 @@ async function main() {
     await p.$eval('[data-testid=tags-search]', (e) => { e.focus(); e.select(); });
     await p.keyboard.press('Backspace');
     await until(async () => (await tagRows()).length === 2, 'the search cleared');
+    // A plate opens the sighting its tag came from; with none, the tag and the plate's other sightings.
+    const focused = () => p.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    await p.focus('[data-testid=tag-plate][aria-label="Open SMKTAG2"]');
+    await p.keyboard.press('Enter');
+    await until(() => p.evaluate(shown('[data-testid=sighting-fields]')), 'the sighting behind the tag');
+    check((await p.$eval('[data-testid=sighting-drawer]', (e) => e.textContent)).includes('SMKTAG2'), 'a tagged plate opens the sighting its tag came from');
+    await p.keyboard.press('Escape');
+    await until(async () => (await focused()) === 'Open SMKTAG2', 'the focus back on the plate');
+    await p.click('[data-testid=tag-plate][aria-label="Open SMKTAG1"]');
+    await until(() => p.evaluate(shown('[data-tag-sighting=smk-tag1]')), 'the other sighting of the plate');
+    const byHand = await p.$eval('[data-testid=tag-drawer]', (e) => e.textContent);
+    check(byHand.includes('Added by hand at the vehicle') && byHand.includes('RP77') && byHand.includes('4471') && byHand.split('at the vehicle').length === 2, 'a tag with no sighting says how it was added, with its permit and officer', byHand);
+    await p.screenshot({ path: join(shots, 'console-next-tag-no-sighting.png') });
+    await p.click('[data-tag-sighting=smk-tag1]');
+    await until(() => p.evaluate(shown('[data-testid=sighting-fields]')), 'the other sighting opened');
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(shown('[data-testid=tag-drawer]')), 'the tag again');
+    await p.keyboard.press('Escape');
+    await until(async () => (await focused()) === 'Open SMKTAG1', 'the focus back on the first plate');
+    // A tag type lists only that type; its date opens that council day, and Back keeps the list as it was.
+    await p.evaluate(() => [...document.querySelectorAll('[data-testid=tag-kind]')].find((b) => b.textContent === 'Emergency services').click());
+    await until(async () => (await tagRows()).join() === 'SMKTAG2', 'one tag type');
+    check(await p.$eval('[data-testid=tags-kind]', (e) => e.textContent) === 'Emergency services', 'a tag type lists only that type, with a chip to clear it');
+    await p.screenshot({ path: join(shots, 'console-next-tags-kind.png') });
+    const tagDay = await p.$eval('[data-testid=tag-day]', (e) => e.textContent.slice(0, 10).split('/').reverse().join('-'));
+    await p.click('[data-testid=tag-day]');
+    await until(() => p.evaluate(shown('[data-testid=page-sightings]')), 'Sightings');
+    check(await p.evaluate(() => location.search) === `?from=${tagDay}&to=${tagDay}`, 'a tag date opens every sighting of that council day', await p.evaluate(() => location.search));
+    await p.goBack();
+    await until(async () => (await tagRows()).join() === 'SMKTAG2', 'Back to the one type');
+    await p.click('[data-testid=tags-kind]');
+    await until(async () => (await tagRows()).length === 2, 'every type again');
     const rowOf = (plate) => p.evaluateHandle((pl) => [...document.querySelectorAll('[data-testid=tags-table] tbody tr')].find((r) => r.textContent.includes(pl)), plate);
     await (await (await rowOf('SMKTAG2')).asElement().$('[data-testid=tag-remove]')).click();
     await until(() => p.evaluate(shown('[data-testid=tag-remove-form]')), 'the removal form');

@@ -1516,9 +1516,12 @@ export function createApp(db: Db, cfg: Config) {
     "connect-src 'self' https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
     "font-src 'self' https://fonts.gstatic.com",
     'frame-src *.google.com',
-    'worker-src blob:',
+    // Ours reads reported signs (/console/ocr/); blob: is Google's.
+    "worker-src 'self' blob:",
     "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
   ].join('; ');
+  /** The text reader's own worker (console OCR files): it compiles its WebAssembly and loads only its own files. */
+  const OCR_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
   /** The portal: one page for every branch, at /pay/<council>/<branch>/ (this context's only). */
   const payPage = cfg.pay ? `/pay/${cfg.council}/${cfg.pay.branchKey}` : null;
 
@@ -1610,7 +1613,7 @@ export function createApp(db: Db, cfg: Config) {
             'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consolePageCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
           });
         }
-        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
+        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': rel.startsWith('ocr/') ? OCR_CSP : CONSOLE_CSP, 'Cache-Control': /^(assets|ocr\/[0-9a-f]{64})\//.test(rel) ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (cfg.appDir && (await serveFile(res, cfg.appDir, decodeURIComponent(url.pathname), 'index.html'))) return;

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, inputClass } from '../../components/form';
 import { MapLink } from '../../components/ui';
@@ -7,8 +7,10 @@ import {
   KERB_SIDES, SPACE_TYPES, emptyRestriction, emptySign, kerbName, kerbProblems, rowLimit,
   type KerbDraft, type RestrictionDraft, type SignDraft,
 } from '../../../../src/lib/kerbForm';
+import { blankRestriction, type ReadFields, type SignForForm } from '../../../../src/lib/signForm';
 import { redSignOf, RED_SIGNS } from '../../../../src/lib/restriction';
 import { SectionPanel } from './SectionPanel';
+import { SignStatus } from './SignStatus';
 import { hasSignMinutes, OTHER_SIGNS, signEffect } from '../../../../src/lib/untimedSigns';
 import type { PaymentAreas, SpaceType, Weekday } from '../../../../src/lib/types';
 import { fetchAllLists, type ListsResponse } from './listLogic';
@@ -34,8 +36,10 @@ export type KerbFormProps = {
   position?: ReactNode;
   /** Beside the form (on a phone: above it). */
   side: ReactNode;
-  /** On a phone in publish mode: the report, above the form. */
+  /** On a phone when publishing from a report: the report, above the form. */
   sideFirst?: boolean;
+  /** From a report: its sign as read from the photo. New rows then start empty, as nothing but the photo says what they hold. */
+  sign?: SignForForm;
   problem?: ReactNode;
   busy: boolean;
   onSubmit: (d: KerbDraft) => void;
@@ -49,9 +53,20 @@ export type KerbFormProps = {
  */
 const minutesOf = (s: SignDraft) => (Number(s.minutes) > 0 ? Number(s.minutes) : 0);
 
-export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePayment, line = null, position, side, sideFirst, problem, busy, onSubmit, onCancel }: KerbFormProps) {
+export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePayment, line = null, position, side, sideFirst, sign, problem, busy, onSubmit, onCancel }: KerbFormProps) {
   const [d, setD] = useState<KerbDraft>(initial);
   const [tried, setTried] = useState(false);
+  // What was read goes in once, in place of a row nobody has typed in; what the manager has typed stays.
+  const rows = sign?.state === 'read' ? sign.rows : undefined;
+  useEffect(() => {
+    if (!rows || (!rows.restrictions.length && !rows.signs.length)) return;
+    setD((x) => {
+      const has = new Set([...x.restrictions, ...(x.signs ?? [])].map((r) => r.id));
+      if ([...rows.restrictions, ...rows.signs].some((r) => has.has(r.id))) return x;
+      const typed = x.restrictions.filter((r) => JSON.stringify(r) !== JSON.stringify(blankRestriction(r.id)));
+      return { ...x, ...(rows.restrictions.length ? { noTimedRestrictions: false } : {}), restrictions: [...typed, ...rows.restrictions], signs: [...(x.signs ?? []), ...rows.signs] };
+    });
+  }, [rows]);
   /** Ends of a section whose text is not a coordinate, by sign and end. */
   const [badEnds, setBadEnds] = useState<Record<string, boolean>>({});
   const badEnd = Object.values(badEnds).some(Boolean);
@@ -69,6 +84,19 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
 
   const pre = (k: keyof KerbDraft) => prefilled[k] !== undefined && prefilled[k] !== '' && String(d[k]) === prefilled[k];
   const cls = (k: keyof KerbDraft) => `${input} ${pre(k) ? '!border-civic-accent bg-civic-accent/10' : ''} ${shown[k] ? '!border-status-emergency' : ''}`;
+  /** A row's field that still holds what was read from the photo, outlined like the report's own. */
+  const isRead = (r: RestrictionDraft | SignDraft, ...keys: string[]) => {
+    const was: ReadFields | undefined = rows?.read[r.id];
+    const now = r as unknown as ReadFields;
+    return !!was && keys.every((k) => k in was && JSON.stringify(Array.isArray(was[k]) ? [...was[k]].sort() : was[k]) === JSON.stringify(Array.isArray(now[k]) ? [...now[k]].sort() : now[k]));
+  };
+  const gold = (r: RestrictionDraft | SignDraft, ...keys: string[]) => (isRead(r, ...keys) ? '!border-civic-accent bg-civic-accent/10' : '');
+  const mark = (r: RestrictionDraft | SignDraft, ...keys: string[]) => (isRead(r, ...keys) ? { 'data-read': 'true', title: 'Read from photo' } : {});
+  const goldDays = (r: RestrictionDraft | SignDraft) => (isRead(r, 'days') ? 'w-fit rounded-md ring-2 ring-civic-accent ring-offset-2 ring-offset-civic-surface' : '');
+  const fromPhoto = (r: RestrictionDraft | SignDraft, span: string) => {
+    const was = rows?.read[r.id];
+    return was && Object.keys(was).some((k) => isRead(r, k)) ? <span className={`col-span-2 text-xs font-semibold text-civic-neutral-600 ${span}`} data-testid="kerb-read-mark">Read from photo</span> : null;
+  };
   const err = (k: string) => (shown[k] ? <span className="text-xs text-status-emergency" data-testid={`kerb-error-${k}`}>{shown[k]}</span> : null);
   const text = (k: keyof KerbDraft, label: string, o: { req?: boolean; ph?: string } = {}) => (
     <label className="grid content-start gap-1 text-xs font-semibold text-civic-neutral-600">
@@ -95,9 +123,9 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
     const e = shown[`r-${r.id}`];
     return (
       <div key={r.id} className={`grid grid-cols-2 items-start gap-2 border-t border-civic-neutral-100 py-2 xl:grid-cols-[3.75rem_4.5rem_17rem_9.75rem_3.25rem_minmax(6.5rem,1fr)_auto] ${e ? 'rounded bg-status-emergency/5' : ''}`} data-testid="kerb-restriction" data-row={r.id}>
-        <input className={`${input} font-mono font-bold uppercase`} aria-label="Sign code" data-testid="kerb-r-code" placeholder="2P" value={r.code} onChange={(x) => setRow(r.id, { code: x.target.value })} />
-        <input className={input} aria-label="Allowance (minutes)" data-testid="kerb-r-limit" inputMode="numeric" placeholder={limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />
-        <div className="col-span-2 flex gap-0.5 xl:col-span-1" role="group" aria-label="Days">
+        <input className={`${input} font-mono font-bold uppercase ${gold(r, 'code')}`} {...mark(r, 'code')} aria-label="Sign code" data-testid="kerb-r-code" placeholder="2P" value={r.code} onChange={(x) => setRow(r.id, { code: x.target.value })} />
+        <input className={`${input} ${gold(r, 'limit')}`} {...mark(r, 'limit')} aria-label="Allowance (minutes)" data-testid="kerb-r-limit" inputMode="numeric" placeholder={limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />
+        <div className={`col-span-2 flex gap-0.5 xl:col-span-1 ${goldDays(r)}`} {...mark(r, 'days')} role="group" aria-label="Days">
           {DAYS.map(([n, l, full]) => {
             const on = r.days.includes(n);
             return <button key={n} type="button" aria-pressed={on} aria-label={full} data-testid={`kerb-r-day-${n}`}
@@ -110,18 +138,19 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
         <div className="col-span-2 flex items-center gap-1 xl:col-span-1">
           {r.allDay ? <span className="py-1.5 text-sm text-civic-neutral-500">All times</span> : (
             <>
-              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="From" data-testid="kerb-r-start" inputMode="numeric" placeholder="08:00" maxLength={5} value={r.startTime} onChange={(x) => setRow(r.id, { startTime: x.target.value })} />
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono ${gold(r, 'startTime')}`} {...mark(r, 'startTime')} aria-label="From" data-testid="kerb-r-start" inputMode="numeric" placeholder="08:00" maxLength={5} value={r.startTime} onChange={(x) => setRow(r.id, { startTime: x.target.value })} />
               <span className="text-civic-neutral-500">–</span>
-              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="To" data-testid="kerb-r-end" inputMode="numeric" placeholder="18:00" maxLength={5} value={r.endTime} onChange={(x) => setRow(r.id, { endTime: x.target.value })} />
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono ${gold(r, 'endTime')}`} {...mark(r, 'endTime')} aria-label="To" data-testid="kerb-r-end" inputMode="numeric" placeholder="18:00" maxLength={5} value={r.endTime} onChange={(x) => setRow(r.id, { endTime: x.target.value })} />
             </>
           )}
         </div>
         <input className={input} aria-label="Grace (minutes)" data-testid="kerb-r-grace" inputMode="numeric" placeholder="0" value={r.grace} onChange={(x) => setRow(r.id, { grace: x.target.value })} />
-        <select className={input} aria-label="Space type" data-testid="kerb-r-space" value={r.spaceType} onChange={(x) => setRow(r.id, { spaceType: x.target.value as SpaceType })}>
+        <select className={`${input} ${gold(r, 'spaceType')}`} {...mark(r, 'spaceType')} aria-label="Space type" data-testid="kerb-r-space" value={r.spaceType} onChange={(x) => setRow(r.id, { spaceType: x.target.value as SpaceType })}>
           {Object.entries(SPACE_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
         <Button aria-label="Remove restriction" data-testid="kerb-r-remove" onClick={() => set({ restrictions: d.restrictions.filter((x) => x.id !== r.id) })}>✕</Button>
-        <input className={`${input} col-span-2 xl:col-span-7`} aria-label="Notes" data-testid="kerb-r-notes" placeholder="Notes (optional)" value={r.description} onChange={(x) => setRow(r.id, { description: x.target.value })} />
+        <input className={`${input} col-span-2 xl:col-span-7 ${gold(r, 'description')}`} {...mark(r, 'description')} aria-label="Notes" data-testid="kerb-r-notes" placeholder="Notes (optional)" value={r.description} onChange={(x) => setRow(r.id, { description: x.target.value })} />
+        {fromPhoto(r, 'xl:col-span-7')}
         {e ? <span className="col-span-2 text-xs text-status-emergency xl:col-span-7" data-testid="kerb-r-error">{e}</span> : null}
       </div>
     );
@@ -135,14 +164,14 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
     const minutes = Number(s.minutes);
     return (
       <div key={s.id} className={`grid grid-cols-2 items-start gap-2 border-t border-civic-neutral-100 py-2 ${signCols} ${e ? 'rounded bg-status-emergency/5' : ''}`} data-testid="kerb-sign">
-        <select className={`${input} col-span-2 font-semibold xl:col-span-1`} aria-label="Sign" data-testid="kerb-s-control" value={s.control} onChange={(x) => setSign(s.id, { control: x.target.value as SignDraft['control'] })}>
+        <select className={`${input} col-span-2 font-semibold xl:col-span-1 ${gold(s, 'control')}`} {...mark(s, 'control')} aria-label="Sign" data-testid="kerb-s-control" value={s.control} onChange={(x) => setSign(s.id, { control: x.target.value as SignDraft['control'] })}>
           {RED_SIGNS.map((r) => <option key={r.sign} value={r.sign}>{r.code} · {r.label}</option>)}
           <optgroup label="Other">
             {Object.entries(OTHER_SIGNS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             {redSignOf(s.control) || s.control in OTHER_SIGNS ? null : <option value={s.control}>{s.control === 'metered' ? 'Meter' : s.control === 'ticket' ? 'Ticket machine' : 'Time limit'}</option>}
           </optgroup>
         </select>
-        <div className="col-span-2 flex gap-0.5 xl:col-span-1" role="group" aria-label="Days">
+        <div className={`col-span-2 flex gap-0.5 xl:col-span-1 ${goldDays(s)}`} {...mark(s, 'days')} role="group" aria-label="Days">
           {DAYS.map(([n, l, full]) => {
             const on = s.days.includes(n);
             return <button key={n} type="button" aria-pressed={on} aria-label={full} data-testid={`kerb-s-day-${n}`}
@@ -155,9 +184,9 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
         <div className="col-span-2 flex items-center gap-1 xl:col-span-1">
           {s.allDay ? <span className="py-1.5 text-sm text-civic-neutral-500">All times</span> : (
             <>
-              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="From" data-testid="kerb-s-start" inputMode="numeric" placeholder="07:00" maxLength={5} value={s.startTime} onChange={(x) => setSign(s.id, { startTime: x.target.value })} />
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono ${gold(s, 'startTime')}`} {...mark(s, 'startTime')} aria-label="From" data-testid="kerb-s-start" inputMode="numeric" placeholder="07:00" maxLength={5} value={s.startTime} onChange={(x) => setSign(s.id, { startTime: x.target.value })} />
               <span className="text-civic-neutral-500">–</span>
-              <input className={`${input} w-[4.25rem] px-1 text-center font-mono`} aria-label="To" data-testid="kerb-s-end" inputMode="numeric" placeholder="09:30" maxLength={5} value={s.endTime} onChange={(x) => setSign(s.id, { endTime: x.target.value })} />
+              <input className={`${input} w-[4.25rem] px-1 text-center font-mono ${gold(s, 'endTime')}`} {...mark(s, 'endTime')} aria-label="To" data-testid="kerb-s-end" inputMode="numeric" placeholder="09:30" maxLength={5} value={s.endTime} onChange={(x) => setSign(s.id, { endTime: x.target.value })} />
             </>
           )}
         </div>
@@ -167,9 +196,10 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
         <span className="py-1.5 text-sm text-civic-neutral-600" data-testid="kerb-s-effect">{signEffect({ control: s.control, extent: s.extent, ...(s.section ? { section: s.section } : {}), ...(minutes > 0 ? { signMinutes: minutes } : {}) })}</span>
         <Button aria-label="Remove sign" data-testid="kerb-s-remove" onClick={() => set({ signs: signs.filter((x) => x.id !== s.id) })}>✕</Button>
         {hasSignMinutes(s.control, s.extent) ? (
-          <input className={`${input} col-span-2 xl:col-span-1`} aria-label="Time on the sign (minutes)" data-testid="kerb-s-minutes" inputMode="numeric" placeholder={s.control === 'no_parking' ? 'Sign time: 2 min' : 'Sign time (min)'} value={s.minutes} onChange={(x) => setSign(s.id, { minutes: x.target.value })} />
+          <input className={`${input} col-span-2 xl:col-span-1 ${gold(s, 'minutes')}`} {...mark(s, 'minutes')} aria-label="Time on the sign (minutes)" data-testid="kerb-s-minutes" inputMode="numeric" placeholder={s.control === 'no_parking' ? 'Sign time: 2 min' : 'Sign time (min)'} value={s.minutes} onChange={(x) => setSign(s.id, { minutes: x.target.value })} />
         ) : null}
-        <input className={`${input} col-span-2 ${hasSignMinutes(s.control, s.extent) ? 'xl:col-span-5' : 'xl:col-span-6'}`} aria-label="Notes" data-testid="kerb-s-notes" placeholder="Notes (optional)" value={s.description} onChange={(x) => setSign(s.id, { description: x.target.value })} />
+        <input className={`${input} col-span-2 ${hasSignMinutes(s.control, s.extent) ? 'xl:col-span-5' : 'xl:col-span-6'} ${gold(s, 'description')}`} {...mark(s, 'description')} aria-label="Notes" data-testid="kerb-s-notes" placeholder="Notes (optional)" value={s.description} onChange={(x) => setSign(s.id, { description: x.target.value })} />
+        {fromPhoto(s, 'xl:col-span-6')}
         {e ? <span className="col-span-2 text-xs text-status-emergency xl:col-span-6" data-testid="kerb-s-error">{e}</span> : null}
       </div>
     );
@@ -212,6 +242,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
               {flag('noPermitRestrictions', 'No residential permit restrictions')}
             </div>
           ))}
+          {sign ? <SignStatus sign={sign} /> : null}
           {d.noTimedRestrictions ? null : section('Parking restrictions', (
             <div>
               <div className="hidden gap-2 pb-1 text-xs font-semibold text-civic-neutral-500 xl:grid xl:grid-cols-[3.75rem_4.5rem_17rem_9.75rem_3.25rem_minmax(6.5rem,1fr)_auto]">
@@ -219,7 +250,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
               </div>
               {d.restrictions.map(row)}
               {err('restrictions')}
-              <div className="mt-2"><Button data-testid="kerb-r-add" onClick={() => set({ restrictions: [...d.restrictions, emptyRestriction()] })}>+ Add restriction</Button></div>
+              <div className="mt-2"><Button data-testid="kerb-r-add" onClick={() => set({ restrictions: [...d.restrictions, sign ? blankRestriction() : emptyRestriction()] })}>+ Add restriction</Button></div>
             </div>
           ), 'kerb-restrictions')}
           {section('Signs without a time limit', (
@@ -228,7 +259,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
                 <span>Sign</span><span>Days</span><span>Hours</span><span>Applies to</span><span>When a vehicle is scanned</span><span className="w-10" />
               </div>
               {signs.map(signRow)}
-              <div className="mt-2"><Button data-testid="kerb-s-add" onClick={() => set({ signs: [...signs, emptySign()] })}>+ Add sign</Button></div>
+              <div className="mt-2"><Button data-testid="kerb-s-add" onClick={() => set({ signs: [...signs, sign ? { ...emptySign(), days: [], startTime: '', endTime: '' } : emptySign()] })}>+ Add sign</Button></div>
             </div>
           ), 'kerb-signs')}
           {signs.filter((s) => s.extent === 'part').map((s) => (
@@ -275,7 +306,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-civic-neutral-200 bg-civic-surface px-1 py-3" data-testid="kerb-bar">
         <span className="mr-auto text-[13px] text-civic-neutral-600">{tried && (badEnd || Object.keys(problems).length) ? <span className="text-status-emergency">Check the fields marked in red.</span>
-          : mode === 'publish' ? 'Officers get it at their next sync. The report is marked published.' : 'Officers get the change at their next sync.'}</span>
+          : mode === 'publish' ? 'Officers get it at their next sync. The report is marked published.' : `Officers get the change at their next sync.${sign ? ' The report is marked published.' : ''}`}</span>
         <Button data-testid="kerb-cancel" onClick={onCancel}>Cancel</Button>
         <Button kind="primary" data-testid="kerb-submit" disabled={busy} onClick={submit}>{busy ? 'Publishing…' : mode === 'publish' ? 'Publish list' : 'Save and publish'}</Button>
       </div>

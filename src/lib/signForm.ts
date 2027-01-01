@@ -20,6 +20,9 @@ export interface SignRows {
   unread: number;
 }
 
+/** A reported sign for the kerb form: being read, or what was read and which of it the list already has. */
+export type SignForForm = { state: 'reading' } | { state: 'failed' } | { state: 'read'; rows: SignRows; already: string[] };
+
 const ARROW = { left: 'Arrow left', right: 'Arrow right', both: 'Arrows both ways' } as const;
 
 const when = (r: SignReading) => ({ ...(r.days ? { days: r.days } : {}), ...(r.startTime && r.endTime ? { startTime: r.startTime, endTime: r.endTime } : {}) });

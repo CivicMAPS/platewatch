@@ -3,6 +3,10 @@
  * from the handset, a missing list or a kerb list's missing restrictions, for a manager to link to
  * the list published for it or to close with a reason.
  */
+import { kerbKey, type ListSummary } from '../lists/listLogic';
+import { kerbLines, listHasSign, readingLine, rowsFromSigns, type KerbBody, type SignForForm } from '../../../../src/lib/signForm';
+import type { SignReading } from '../../../../src/lib/signText';
+
 export type ReportStatus = 'open' | 'published' | 'closed';
 export type ReportShow = ReportStatus | 'all';
 export type Report = {
@@ -12,6 +16,8 @@ export type Report = {
   location: { lat: number; lng: number; accuracyM: number | null } | null;
   reportedAt: number; receivedAt: number; status: ReportStatus;
   resolvedAt: number | null; resolvedBy: string | null; publishedListId: string | null; publishedListName: string | null;
+  /** What kind of list it is linked to (null: none, or deleted since), and what a kerb list holds now. */
+  publishedListType: string | null; publishedSigns: string[];
   closeReason: string | null; closeNote: string | null;
 };
 export type ReportsResponse = { reports: Report[]; closeReasons: Record<string, string> };
@@ -67,14 +73,49 @@ export function closeProblem(reason: string, note: string): string | null {
   return null;
 }
 
+export const photoPath = (r: Pick<Report, 'id'>) => `/api/console/restriction-reports/${encodeURIComponent(r.id)}/photo`;
+
+/** Lists of a kerb; the others hold vehicles and never answer a report. */
+export const isKerbType = (type: string | null | undefined) => type === 'timed' || type === 'permit_zone';
+
+/**
+ * The published list of the reported kerb, for its sign to be added to. Where the officer corrected the
+ * side, a list of that side comes first; else the list they had open, whose side is then wrong.
+ */
+export function kerbListFor<L extends Pick<ListSummary, 'id' | 'type' | 'source' | 'segment' | 'externalId'>>(
+  r: Pick<Report, 'street' | 'fromStreet' | 'toStreet' | 'side' | 'listId' | 'sideCorrected'>, lists: readonly L[],
+): { list: L; sideWrong: boolean } | null {
+  const kerbs = lists.filter((l) => l.source === 'system' && l.type === 'timed');
+  const named = r.listId ? kerbs.find((l) => l.id === r.listId) : undefined;
+  if (named && !r.sideCorrected) return { list: named, sideWrong: false };
+  const at = { type: 'timed', segment: { street: r.street, fromStreet: r.fromStreet, toStreet: r.toStreet, side: r.side } } as ListSummary;
+  const same = kerbs.find((l) => l.id !== named?.id && kerbKey(l as unknown as ListSummary) === kerbKey(at));
+  return same ? { list: same, sideWrong: false } : named ? { list: named, sideWrong: true } : null;
+}
+
+/** The sign as read, for the kerb form: rows for what the list does not have yet. */
+export function signForForm(q: { data?: SignReading[]; isError: boolean }, list?: KerbBody): SignForForm {
+  if (q.isError) return { state: 'failed' };
+  if (!q.data) return { state: 'reading' };
+  const on = q.data.filter((s) => s.kind && list && listHasSign(list, s));
+  return { state: 'read', rows: rowsFromSigns(q.data.filter((s) => !on.includes(s))), already: on.map(readingLine) };
+}
+
+/** What a manager is told before linking a report to a list; null when the list has every sign that was read. */
+export function linkWarning(list: KerbBody, signs: readonly SignReading[]): string | null {
+  if (!kerbLines(list).length) return 'This list has no restrictions on it. Linking it leaves the kerb without them.';
+  const missing = signs.filter((s) => s.kind && !listHasSign(list, s)).map(readingLine);
+  return missing.length ? `This list does not have: ${missing.join('; ')}.` : null;
+}
+
 /** Published lists that could be the one for this report: the street's lists first, then by name. */
-export function linkCandidates<L extends { id: string; source: string; name: string | null; deleted?: boolean; segment?: { street?: string } }>(
+export function linkCandidates<L extends { id: string; type: string; source: string; name: string | null; deleted?: boolean; segment?: { street?: string } }>(
   lists: L[], r: Pick<Report, 'street'>, search: string,
 ): L[] {
   const want = streetKey(r.street);
   const words = streetKey(search);
   return lists
-    .filter((l) => l.source === 'system' && !l.deleted && (!words || streetKey(`${l.name ?? ''} ${l.segment?.street ?? ''}`).includes(words)))
+    .filter((l) => l.source === 'system' && isKerbType(l.type) && !l.deleted && (!words || streetKey(`${l.name ?? ''} ${l.segment?.street ?? ''}`).includes(words)))
     .map((l) => ({ l, same: streetKey(l.segment?.street ?? '') === want || streetKey(l.name ?? '').includes(want) }))
     .sort((a, b) => Number(b.same) - Number(a.same) || (a.l.name ?? '').localeCompare(b.l.name ?? ''))
     .slice(0, 50)

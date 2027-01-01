@@ -88,6 +88,15 @@ Requested by the owner on 29/12/2026, with screenshots. Assessed by reading the 
 
 **Tests:** the owner's sign type (loading zone, 15 minutes, 8 am–6 pm, Mon–Sat, arrow) fills in correctly; a blurred photo fills in nothing and says so; two panels; nothing is published without the button; linking to a list without the restriction warns. Try a set of real sign photos, kept out of the repository, and report how many fields were right before calling it done.
 
+**Built** (1/1/2027, #207; design approved by the owner). Needs a server deploy, no app update.
+
+- **Reading:** `src/lib/signRead.ts` finds each panel, reads it line by line and keeps a field only when two readings agree or one is sure. `readSign.ts` (console) runs it in the manager's browser with the handset's own text reader, served at `/console/ocr/`. The photo goes to no other service.
+- **Form:** one row for each panel, each read field outlined in gold until it is changed. Unclear fields stay empty, and nothing is published before the manager presses Publish.
+- **A kerb that already has a list:** only the signs it lacks are added to that list (`kerbListFor`, `reportLogic.ts`).
+- **Linking:** only kerb lists, in the console and on the server. A list without the sign in the photo gives a warning first.
+- **Settled reports:** show what is on the list, open it, and can be reopened (`report_reopened` in the audit). One linked to a vehicle list, or to a list since deleted, says so.
+- **Tried on real photos** (kept out of the repository). Four signs the reader was not tuned on: 21 of 29 fields right, 8 left empty, none wrong, after one wrong hour in the first run was fixed. Six held-back signs: about 32 of 46 right, none wrong. 79 photos without a sign: nothing filled in.
+
 ## D. A tag prompts a check in permit zones too (visitor permits)
 
 **The owner's rule (29/12/2026).** A tag is a prompt to check the vehicle, to avoid an infringement issued in error. It is not proof of a permit. Tags are for:

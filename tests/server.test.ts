@@ -378,6 +378,34 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
   });
 
+  it('a tag names its officer and the sighting behind it, and a plate lists its sightings', async () => {
+    const put = (key: string, body: Record<string, unknown> = {}, headers?: Record<string, string>) =>
+      call('PUT', `/api/tags/${key}`, { body: { plate: key, kind: 'emergency', createdAt: t(9), ...body }, headers });
+    const seen = (id: string, plate: string, officer: string, source: string | null) => db.query(
+      `insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, officer_source) values ($1,$2,$2,'recorded',to_timestamp($3 / 1000.0),'x','{}',$4,$5)`, [id, plate, t(8), officer, source]);
+    await seen('ofc-1', 'OFC002', '5123', 'capture');
+    await seen('ofc-2', 'OFC003', '5123', 'upload');
+    await seen('ofc-3', 'OFC003', '5123', 'capture');
+    // The officer on the handset; sent by another officer than the one who took the photo; an older tag with no officer.
+    await put('OFC001', {}, { 'X-Officer-Number': '6001' });
+    await put('OFC002', { sourceScanId: 'ofc-1' }, { 'X-Officer-Number': '6001' });
+    await put('OFC003', { sourceScanId: 'ofc-2' });
+    await db.query("update plate_tags set officer_number = null where key = 'OFC003'");
+    // The sighting's plate was corrected since: it is not this vehicle's. No number typed: the handset's own.
+    await put('OFC004', { sourceScanId: 'ofc-1' });
+    const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; officerNumber: string | null; hasSighting: boolean }[];
+    const of = (key: string) => { const x = tags.find((y) => y.key === key)!; return [x.officerNumber, x.hasSighting]; };
+    expect(of('OFC001')).toEqual(['6001', false]);
+    expect(of('OFC002')).toEqual(['5123', true]);
+    expect(of('OFC003')).toEqual(['5123', true]);
+    expect(of('OFC004')).toEqual(['4471', false]);
+    const page = (await call('GET', '/api/console/scans?page=1&size=50&plate=ofc003', { staff: sup })).json;
+    expect([page.total, page.scans.map((x: { id: string }) => x.id)]).toEqual([2, ['ofc-3', 'ofc-2']]);
+    // A removal on the handset names them too.
+    await call('POST', '/api/tags/OFC001/remove', { body: { reason: 'not_confirmed', at: Date.now() }, headers: { 'X-Officer-Number': '6001' } });
+    expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'OFC001')).toMatchObject({ removedBy: 'officer 6001' });
+  });
+
   it('resident-permit tags sync with their place; other kinds keep none (owner direction 30/11/2026)', async () => {
     const tag = { plate: 'PMT001', kind: 'permit', createdAt: t(9), sourceScanId: 'sp1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', junk: 1 } };
     expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false, permits: true, fieldPermits: true });

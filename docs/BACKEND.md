@@ -526,7 +526,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/console/infringements/:number/posted` | staff | Mark a notice posted |
 | GET/POST | `/api/console/devices` · `/:keyId/decision` | staff / supervisor | Key approval |
 | GET | `/api/console/scans` · `/scans/:id/thumb` · `/evidence/:scanId` | staff | Sightings and images |
-| GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
+| GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles, each with its officer and `hasSighting` (the scan it came from is held under its plate); `/scans?plate=` lists a plate's sightings. Remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
 | GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
 | GET | `/api/console/review-requests` | staff | Customer review requests, open first |

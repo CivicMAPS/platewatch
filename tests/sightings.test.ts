@@ -31,8 +31,11 @@ describe('sightings query parsing', () => {
     expect(parse('page=3&size=150&today=1&area=rp:12&type=728&officer=4471')).toEqual({ page: 3, size: 150, from: '2026-12-20', to: '2026-12-20', area: { kind: 'rp', value: '12' }, type: '728', officer: '4471' });
     expect(parse('from=2026-12-01&type=within_allowance&area=pe:9')).toEqual({ page: 1, size: 50, from: '2026-12-01', area: { kind: 'pe', value: '9' }, type: 'within_allowance' });
   });
+  it('reads a plate however it is typed', () => {
+    expect(parse('plate=abc%20123')).toEqual({ page: 1, size: 50, plate: 'ABC123' });
+  });
   it.each([
-    'page=0', 'page=1.5', 'page=-1', 'page=100001', 'size=60', 'size=250', 'size=0', 'from=2026-02-30', 'to=20261220', 'from=2026-12-21&to=2026-12-20',
+    'plate=--', 'plate=ABCDEFGHIJKLMNOPQ', 'page=0', 'page=1.5', 'page=-1', 'page=100001', 'size=60', 'size=250', 'size=0', 'from=2026-02-30', 'to=20261220', 'from=2026-12-21&to=2026-12-20',
     'today=1&from=2026-12-01', 'today=yes', 'area=zz:1', 'area=pe:', 'area=rp', 'type=999', 'type=hot_sighting', 'officer=a%20b', 'page=1&page=2',
   ])('refuses %s', (s) => {
     expect(() => parse(s)).toThrow(expect.objectContaining({ status: 400 }));

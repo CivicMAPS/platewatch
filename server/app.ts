@@ -227,6 +227,11 @@ export function createApp(db: Db, cfg: Config) {
     // Never refuse a Code 1 for want of an officer number: it is raised as "unknown" (device key kept).
     return row?.officer_number?.trim() || 'unknown';
   };
+  /** `deviceOfficer`, or null where no number is known. */
+  const knownOfficer = async (c: Ctx): Promise<string | null> => {
+    const officer = await deviceOfficer(c);
+    return officer === 'unknown' ? null : officer;
+  };
   /** Audited as the console staff member, else as `self` (an officer acting from their own handset), else "system". */
   const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) =>
     db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : self?.actor ?? 'system', c.staff?.role ?? self?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
@@ -676,6 +681,8 @@ export function createApp(db: Db, cfg: Config) {
     const permitTag = kind === 'disability' || kind === 'px2' || kind === 'visitor' || (kind === 'permit' && b.source === 'manual');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
+    // The signed-in officer, else the handset's own: as a scan's uploader is known.
+    const officer = await knownOfficer(c);
     let kept: ReturnType<typeof tagOut> | undefined;
     const removed = await changeTags(async (q) => {
       const tombstone = await q.query(
@@ -714,7 +721,7 @@ export function createApp(db: Db, cfg: Config) {
          removal_note = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
-      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' || kind === 'visitor' ? tagWhere(b.where) : null,
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, officer, keyId, kind === 'permit' || kind === 'visitor' ? tagWhere(b.where) : null,
         permitTag ? tagPermit(b.permit) : null, permitTag && b.source === 'manual' ? 'manual' : null],
       )).rows[0];
       return !!row?.removed;
@@ -737,11 +744,12 @@ export function createApp(db: Db, cfg: Config) {
     if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
     const at = num(b.at) ?? cfg.now?.() ?? Date.now();
     const upTo = Math.min(at, num(b.tagCreatedAt) ?? at);
+    const officer = await knownOfficer(c);
     await changeTags(async (q) => {
       await q.query(
         `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
          where key = $1 and removed_at is null and created_at <= to_timestamp($5 / 1000.0)`,
-        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason, upTo],
+        [key, at, `officer ${officer ?? ''}`.trim(), reason, upTo],
       );
       await q.query(
         `insert into plate_tag_removal_receipts (key, removed_at)
@@ -798,9 +806,15 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/tags', async (c) => {
     await staffAuth(c);
-    const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
+    // The sighting behind a tag, while it is held here under the tag's plate. Its officer, recorded at the
+    // shutter, is who tagged the vehicle: another may have been signed in when the handset sent the tag.
+    const rows = await db.query(
+      `select t.*, s.id is not null as has_sighting,
+         case when s.officer_source = 'capture' then s.officer_number else coalesce(nullif(trim(t.officer_number), ''), s.officer_number) end as officer
+       from plate_tags t left join scans s on s.id = t.source_scan_id and s.plate_key = t.key
+       order by (t.removed_at is null) desc, coalesce(t.removed_at, t.created_at) desc limit 500`);
     return {
-      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer, sourceScanId: t.source_scan_id, hasSighting: t.has_sighting, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
       reasons: TAG_REMOVAL_REASONS,
     };
   });

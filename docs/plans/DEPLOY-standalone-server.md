@@ -1185,7 +1185,7 @@ The native code changed (Capacitor's App plugin), so 1.15.0 is a **new APK**.
 | P7 | Live checks (11:27 UTC) | `GET /api/health` ok, 1.15.0, new feature `visitor-tags`, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/console/reports`, `/console/tags`, `/notices/`, `/api/app/release` 200; list summaries carry road segment IDs |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: the 1.15.0 APK installs over the version on the handset; an overstay is issued from its record; Back, swipes and the list search; a notification opens its list or record; a visitor permit tag prompts at the next 728; a reported sign is read and published from the console; and the checks still open in §34 | Open |
-| P10 | Tag `v1.15.0` on `7aeca77`, by the owner | Open |
+| P10 | Tag `v1.15.0` on `7aeca77`, by the owner's GitHub release "PlateWatch 1.15.0" | Done 01/01/2027. Tag build (run 53134610329) green. Published for in-app updates 12:01 UTC as an APK: version code 996, signed with the same key as before (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Rollback.** Set the service back to task definition `:37`: that image runs on this schema (R3). Or restore
 `pre-v1150-20270101`, losing later writes.

@@ -2313,6 +2313,58 @@ async function main() {
     if (JSON.stringify(again) !== JSON.stringify(held)) throw new Error(`permit displayed, tag ${what}, cancelled and reopened: ${JSON.stringify(again)}`);
     await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
   }
+  // Review on #207 (P1): the plate corrected onto another vehicle's timing. "Same position" was said
+  // against the other first photo, so it is asked again. The rows are put back afterwards.
+  const keptAnswer = await page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      const scans = tx.objectStore('scans');
+      const obs = tx.objectStore('observations');
+      const out = {};
+      scans.get(id).onsuccess = (ev) => {
+        out.scan = ev.target.result;
+        obs.get(out.scan.observationId).onsuccess = (o) => {
+          out.obs = o.target.result;
+          scans.get(out.obs.firstScanId).onsuccess = (f) => {
+            out.first = f.target.result;
+            const startedAt = out.scan.meta.capturedAt - 180 * 60_000;
+            const other = { plate: 'SYN908', key: 'SYN908' };
+            const { infringement: _, positionCheck: __, ...first } = out.first;
+            scans.put({ ...first, ...other, id: 'syn-first', observationId: 'syn-timing', meta: { ...first.meta, capturedAt: startedAt } });
+            obs.put({ ...out.obs, ...other, id: 'syn-timing', firstScanId: 'syn-first', lastScanId: 'syn-first', scanCount: 1, startedAt, allowanceEndsAt: startedAt + out.obs.limitMinutes * 60_000 });
+          };
+        };
+      };
+      tx.oncomplete = () => { window.__keptRows = out; resolve(out.scan.positionCheck?.answer); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), second.id);
+  if (keptAnswer !== 'same') throw new Error('the position answer to be cleared is not on the sighting');
+  await click('Edit plate');
+  await type('#edit-plate', 'SYN908');
+  await click('Save and recheck');
+  await page.waitForFunction(() => /Rechecked after plate correction/.test(document.body.innerText), { timeout: 20000 });
+  await reopenRecord();
+  const joined = await page.evaluate((id) => new Promise((resolve) => {
+    indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').get(id).onsuccess = (ev) => { const { observationId, outcome } = ev.target.result; resolve({ observationId, outcome }); }; };
+  }), second.id);
+  if (joined.observationId !== 'syn-timing' || joined.outcome !== 'overstay') throw new Error(`the corrected sighting did not join the other timing: ${joined.observationId} ${joined.outcome}`);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check], [data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+  if (!(await page.$('[data-testid=position-check]'))) throw new Error('a corrected plate kept the position answer given against another first photo');
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const rows = window.__keptRows;
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      tx.objectStore('scans').delete('syn-first');
+      tx.objectStore('observations').delete('syn-timing');
+      tx.objectStore('scans').put(rows.scan);
+      tx.objectStore('scans').put(rows.first);
+      tx.objectStore('observations').put(rows.obs);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
   await putTag({ ...px2Tag, confirmedDay: '2026-01-04' });
   await forgetAnswer();
   await reopenRecord();

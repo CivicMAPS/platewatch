@@ -96,8 +96,10 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};
-  // A permit or vehicle confirmed against its tag was the original plate's.
+  // A permit or vehicle confirmed against its tag was the original plate's, and "Same position" was said
+  // against that vehicle's first photo.
   delete amended.flagCheck;
+  delete amended.positionCheck;
   // A permit check: on a permit zone, or a timed kerb that was a permit zone at the time. Outside a
   // permit zone's signed hours there was no restriction: the outcome stands.
   if (decision.kind === 'zone_permits' || decision.kind === 'permit_unconfirmed') {
@@ -124,7 +126,13 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     for (const row of rows) {
       const outcome = row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
       if (outcome === 'overstay') updated.overstayFlaggedAt ??= row.meta.capturedAt;
-      const own = moved && group === previous && !(row.infringement && row.infringement.status !== 'cancelled') ? withoutSighting(row, id, previous.firstScanId) : row;
+      const locked = row.infringement && row.infringement.status !== 'cancelled';
+      let own = moved && group === previous && !locked ? withoutSighting(row, id, previous.firstScanId) : row;
+      if (own.positionCheck && first.id !== group.firstScanId && !locked) {
+        // The first photo it was compared with is not this timing's any more.
+        const { positionCheck: _, ...rest } = own;
+        own = rest;
+      }
       if (row.outcome !== outcome || own !== row) {
         await scans.put({...own,outcome});
         await queue(outbox, 'scan', row.id);

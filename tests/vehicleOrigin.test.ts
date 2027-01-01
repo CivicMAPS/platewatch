@@ -94,6 +94,19 @@ describe('a corrected plate', () => {
     const { makes } = confirmedMakes([await get(id('a')), b], []);
     expect([makes.get('QVN358')?.make, makes.get('XYZ789')]).toEqual(['Toyota', undefined]);
   });
+  it('asks "Same position?" again when the first photo it was compared with changes (review on #207)', async () => {
+    const same = { positionCheck: { answer: 'same' as const, at: 1 } };
+    await two();
+    await resight('c', 10);
+    await saveScan({ ...(await get(id('b'))), ...same });
+    await saveScan({ ...(await get(id('c'))), ...same });
+    // The corrected sighting leaves its answer behind; the others still have their first photo.
+    await correctRecord(id('b'), 'XYZ789', 'QVN358');
+    expect(await get(id('b'))).not.toHaveProperty('positionCheck');
+    expect(await get(id('c'))).toMatchObject(same);
+    await correctRecord(id('a'), 'QWE456', 'QVN358');
+    expect(await get(id('c'))).not.toHaveProperty('positionCheck');
+  });
   it('leaves the answer to the old plate\'s tag behind: it sets the time allowed (review on #207)', async () => {
     await two();
     await saveScan({ ...(await get(id('b'))), flagCheck: { kind: 'px2', result: 'confirmed' } });

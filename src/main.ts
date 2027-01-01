@@ -2,7 +2,7 @@ import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import { purgeScansOlderThan, setOutboxHook } from './lib/db';
-import { bindLegacyQueue, installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, setServiceFlow, startSyncLoop } from './lib/backend';
+import { bindLegacyQueue, installBackend, isConfigured as backendConfigured, onListsArrived, paymentSessions, requestSync, setInfringementWizard, setServiceFlow, startSyncLoop } from './lib/backend';
 import { openServiceSheet } from './ui/serviceSheet';
 import { retryUncheckedLookups } from './lib/paymentRetry';
 import { loadOffenceTable } from './lib/offenceTable';
@@ -21,6 +21,7 @@ import { checkChosenPrinter } from './lib/printer';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
 import { installUpdateChecks, markAppReady } from './lib/appUpdate';
 import { App } from './ui/app';
+import { installBackButton, installSwipes } from './ui/backStep';
 import { installAccount } from './lib/account';
 import { dutyChipButton, mountSignInGate } from './ui/signInGate';
 import { setHeaderChip } from './ui/components';
@@ -40,6 +41,7 @@ import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 import { issuedListView, issuedPackageView } from './ui/views/issued';
 import { mapView } from './ui/views/map';
+import { notices } from './ui/notices';
 import { missingListView, reportRestrictionsView } from './ui/views/reportRestrictions';
 import { temporaryListsView } from './ui/views/temporaryLists';
 
@@ -91,15 +93,25 @@ setServiceFlow(openServiceSheet);
 setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 
 await app.start();
+// Owner 31/12/2026: Android's Back button and the swipes step one page at a time.
+installBackButton();
+installSwipes(app);
 // D51/D52: on a server with accounts, the officer signs in, unlocks after idle and signs on for duty.
 setHeaderChip(() => dutyChipButton(app));
 mountSignInGate(app);
 await installAccount({ settings: () => app.settings, save: (patch) => app.updateSettings(patch), patrolling: patrolRunning });
 // Review R03: rows queued before 1.6.7 go to the server connected now that settings are loaded.
 await bindLegacyQueue();
+// Owner 31/12/2026: lists changed from the console or another handset, one message per sync.
+onListsArrived(({ lists, first }) => app.toast(
+  lists.length === 1 ? `${lists[0]!.name} updated.` : `${lists.length.toLocaleString('en-AU')} lists ${first ? 'received' : 'updated'}.`,
+  'info', first && lists.length > 1 ? { to: '/lists' } : { lists: lists.map((l) => l.id) },
+));
 startSyncLoop();
 // Android app updates (docs/ANDROID-RELEASES.md): live web updates apply at the next restart; a new APK is offered.
-installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`PlateWatch ${version} ready · Settings → App updates.`, 'info', 8000));
+// One kept from before the update was installed goes; the check says so again if one is still waiting.
+notices.drop('app-update');
+installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`PlateWatch ${version} ready to install.`, 'info', { to: '/settings/updates', key: 'app-update' }));
 // Field test 2026-12-07 1.3: timings close at the end of their restriction period whichever view is open.
 installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).
@@ -145,7 +157,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !Capacitor.isNativeP
   registerSW({
     immediate: true,
     onNeedRefresh() {
-      app.toast('Update installed · reopen app.', 'info', 6000);
+      app.toast('Update installed · reopen app.', 'info');
     },
     onOfflineReady() {
       app.toast('Ready to work offline.', 'success');

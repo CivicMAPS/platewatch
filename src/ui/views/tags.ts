@@ -46,8 +46,8 @@ export function tagsView(_p: Record<string, string>, app: App): View {
       danger: true,
     });
     if (!ok) return;
-    await deleteFlag(t.key);
-    app.toast(`${t.plate} removed.`, 'success');
+    if (await deleteFlag(t.key, 'removed_on_device', t)) app.toast(`${t.plate} removed.`, 'success');
+    else app.toast('Tag changed · check again.', 'warn');
     await load();
   };
 
@@ -81,7 +81,7 @@ export function tagsView(_p: Record<string, string>, app: App): View {
         await load();
         return;
       }
-      app.toast(`${plate} added${backendState().configured ? '' : ' · this device only'}.`, 'success');
+      app.toast(`${plate} added${backendState().configured ? '' : ' · this device only'}.`, 'success', { to: '/tags' });
       form = null;
       formError = '';
       await load();

@@ -5,6 +5,7 @@ import { segmentName } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
 import { centreFor, guessedPosition, pointsFor } from '../../lib/kerbPositions';
 import { homeCouncil } from '../../lib/backend';
+import { host } from '../../lib/host';
 import { inCouncil } from '../../lib/councilFilter';
 import { searchHome } from '../../lib/listIndex';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
@@ -26,7 +27,10 @@ const MAX_RESULTS = 50;
 export function chooseListView(_p: Record<string, string>, app: App): View {
   let lists: PlateList[] = [];
   let loaded = false;
-  let query = '';
+  const officer = () => host()?.officerNumber ?? app.settings.officerNumber;
+  /** Back from a page opened from here: the search is as it was left (owner 31/12/2026). */
+  const left = app.kept<{ officer: string; query: string }>();
+  let query = left?.officer === officer() ? left.query : '';
   let stopFollowing: (() => void) | undefined;
 
   const pick = (p: ScanPick) => {
@@ -72,6 +76,7 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
       loaded = true;
     },
     unmount: () => stopFollowing?.(),
+    keep: () => ({ officer: officer(), query }),
     render() {
       const now = Date.now();
       const q = query.trim();
@@ -86,7 +91,7 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
       const shown = results.slice(0, MAX_RESULTS);
       const recent = q ? [] : recentLists(mine).filter((l) => !near?.ids.has(l.id));
       const among = q ? shown.filter(isKerb) : [...(near?.order ?? []).map((id) => byId.get(id)!), ...recent.filter(isKerb)];
-      return html`${header({ title: 'Choose list', back: () => app.navigate('/') })}
+      return html`${header({ title: 'Choose list', back: () => app.back('/') })}
         ${page(html`
           ${loaded ? council.bar : nothing}
           <label class="relative block">

@@ -172,19 +172,17 @@ async function main() {
     if (!r.ok) throw new Error(`tag ${key}: ${r.status} ${await r.text()}`);
   };
   await tagUp('SMKTAG1', { kind: 'permit', source: 'manual', where: { council: 'Smoke Council', rpa: '9' }, permit: { number: 'RP77', state: 'VIC', expires: '2027-06-30' } });
-  await tagUp('SMKTAG2', { kind: 'emergency' });
+  await tagUp('SMKTAG2', { kind: 'emergency', sourceScanId: 'smk-tag2' });
   await tagUp('SMKTAG3', { kind: 'disability', permit: { number: 'D55', state: 'NSW' }, source: 'manual' });
   const offTag = await reg.send('POST', `/api/tags/SMKTAG3/remove`, { reason: 'not_confirmed', at: Date.now() });
   if (!offTag.ok) throw new Error(`tag remove: ${offTag.status} ${await offTag.text()}`);
-  // Restriction reports (made-up streets): a missing list, and a wrong-restrictions report on a kerb list (published below).
-  const reportUp = async (id, body) => {
-    const photo = Buffer.from(`smoke sign photo ${id}`);
+  // Restriction reports (made-up streets): a missing list, and later a wrong-restrictions report on a kerb list.
+  const reportUp = async (id, body, photo = Buffer.from(`smoke sign photo ${id}`)) => {
     const r = await reg.send('PUT', `/api/restriction-reports/${id}`, {
       side: 'north', officerNumber: '4471', reportedAt: Date.now() - 120_000, photo: { sha256: createHash('sha256').update(photo).digest('hex'), jpegBase64: photo.toString('base64') }, ...body });
     if (!r.ok) throw new Error(`report ${id}: ${r.status} ${await r.text()}`);
   };
   await reportUp('smk-missing', { kind: 'missing_list', street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', suburb: 'Testville', note: 'New 2P sign (smoke)' });
-  await reportUp('smk-wrong', { listId: 'kerb-a', listedSide: 'north', street: 'Other Street', fromStreet: 'Low Road', toStreet: 'High Road', suburb: 'Testville' });
   // A second handset issues a 702 through the signed statements API, as the field app does.
   const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
   await api(`/api/console/devices/${handset.keyId}/decision`, 'S1', { approve: true });
@@ -231,6 +229,9 @@ async function main() {
         (array['recorded', 'overstay', 'permit_valid', 'within_allowance'])[1 + (g / 2) % 4], now() - (g || ' minutes')::interval - interval '30 seconds', 'x', '{}',
         case when g % 3 = 0 then '5123' else '4471' end, case when g % 2 = 0 then 'smk-l1' else 'smk-l2' end
       from generate_series(1, 60) g`);
+    // The sighting behind one tag, and another of the plate whose tag was added by hand.
+    await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number) values
+      ('smk-tag2', 'SMKTAG2', 'SMKTAG2', 'reviewed', now() - interval '90 minutes', 'x', '{}', '4471'), ('smk-tag1', 'SMKTAG1', 'SMKTAG1', 'recorded', now() - interval '95 minutes', 'x', '{}', '4471')`);
     // Duty is for staff with an account: give the made-up officer one (development auth has no accounts).
     await db.query("update staff set account_id = gen_random_uuid() where id = 'O1'");
     await db.end(); }
@@ -755,6 +756,38 @@ async function main() {
     await p.$eval('[data-testid=tags-search]', (e) => { e.focus(); e.select(); });
     await p.keyboard.press('Backspace');
     await until(async () => (await tagRows()).length === 2, 'the search cleared');
+    // A plate opens the sighting its tag came from; with none, the tag and the plate's other sightings.
+    const focused = () => p.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    await p.focus('[data-testid=tag-plate][aria-label="Open SMKTAG2"]');
+    await p.keyboard.press('Enter');
+    await until(() => p.evaluate(shown('[data-testid=sighting-fields]')), 'the sighting behind the tag');
+    check((await p.$eval('[data-testid=sighting-drawer]', (e) => e.textContent)).includes('SMKTAG2'), 'a tagged plate opens the sighting its tag came from');
+    await p.keyboard.press('Escape');
+    await until(async () => (await focused()) === 'Open SMKTAG2', 'the focus back on the plate');
+    await p.click('[data-testid=tag-plate][aria-label="Open SMKTAG1"]');
+    await until(() => p.evaluate(shown('[data-tag-sighting=smk-tag1]')), 'the other sighting of the plate');
+    const byHand = await p.$eval('[data-testid=tag-drawer]', (e) => e.textContent);
+    check(byHand.includes('Added by hand at the vehicle') && byHand.includes('RP77') && byHand.includes('4471') && byHand.split('at the vehicle').length === 2, 'a tag with no sighting says how it was added, with its permit and officer', byHand);
+    await p.screenshot({ path: join(shots, 'console-next-tag-no-sighting.png') });
+    await p.click('[data-tag-sighting=smk-tag1]');
+    await until(() => p.evaluate(shown('[data-testid=sighting-fields]')), 'the other sighting opened');
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(shown('[data-testid=tag-drawer]')), 'the tag again');
+    await p.keyboard.press('Escape');
+    await until(async () => (await focused()) === 'Open SMKTAG1', 'the focus back on the first plate');
+    // A tag type lists only that type; its date opens that council day, and Back keeps the list as it was.
+    await p.evaluate(() => [...document.querySelectorAll('[data-testid=tag-kind]')].find((b) => b.textContent === 'Emergency services').click());
+    await until(async () => (await tagRows()).join() === 'SMKTAG2', 'one tag type');
+    check(await p.$eval('[data-testid=tags-kind]', (e) => e.textContent) === 'Emergency services', 'a tag type lists only that type, with a chip to clear it');
+    await p.screenshot({ path: join(shots, 'console-next-tags-kind.png') });
+    const tagDay = await p.$eval('[data-testid=tag-day]', (e) => e.textContent.slice(0, 10).split('/').reverse().join('-'));
+    await p.click('[data-testid=tag-day]');
+    await until(() => p.evaluate(shown('[data-testid=page-sightings]')), 'Sightings');
+    check(await p.evaluate(() => location.search) === `?from=${tagDay}&to=${tagDay}`, 'a tag date opens every sighting of that council day', await p.evaluate(() => location.search));
+    await p.goBack();
+    await until(async () => (await tagRows()).join() === 'SMKTAG2', 'Back to the one type');
+    await p.click('[data-testid=tags-kind]');
+    await until(async () => (await tagRows()).length === 2, 'every type again');
     const rowOf = (plate) => p.evaluateHandle((pl) => [...document.querySelectorAll('[data-testid=tags-table] tbody tr')].find((r) => r.textContent.includes(pl)), plate);
     await (await (await rowOf('SMKTAG2')).asElement().$('[data-testid=tag-remove]')).click();
     await until(() => p.evaluate(shown('[data-testid=tag-remove-form]')), 'the removal form');
@@ -771,6 +804,47 @@ async function main() {
       'a supervisor removes a tag with a reason and note (Other needs one); handset removals read as such', removals);
     await p.screenshot({ path: join(shots, 'console-next-tags.png') });
     await p.select('[data-testid=tags-show]', 'active');
+    // The scan's plate is corrected after the list was loaded: its record is another vehicle's, never shown as this one's (review on #207).
+    {
+      const db = new pg.Client({ connectionString: DB }); await db.connect();
+      const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'scans' and table_schema like 'platewatch\\_%'")).rows[0];
+      const scans = `"${schema}".scans`;
+      await db.query(`insert into ${scans} (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number) values ('smk-tag5', 'SMKTAG5', 'SMKTAG5', 'reviewed', now() - interval '80 minutes', 'x', '{}', '9012')`);
+      await tagUp('SMKTAG5', { kind: 'emergency', sourceScanId: 'smk-tag5' });
+      await until(async () => (await tagRows()).includes('SMKTAG5'), 'the new tag');
+      await db.query(`update ${scans} set plate = 'SMKTAG6', plate_key = 'SMKTAG6' where id = 'smk-tag5'`);
+      await p.click('[data-testid=tag-plate][aria-label="Open SMKTAG5"]');
+      await until(() => p.evaluate(shown('[data-testid=tag-no-sighting]')), 'the tag without the corrected scan');
+      const text = await p.evaluate(() => [...document.querySelectorAll('[role=dialog]')].map((e) => e.textContent).join(' '));
+      check(text.includes('SMKTAG5') && text.includes('no longer held under this plate') && !(await p.$('[data-testid=sighting-fields]')), 'a tag whose scan was corrected since shows the tag, never the other vehicle', text);
+      await p.keyboard.press('Escape');
+      await db.query(`delete from ${scans} where id = 'smk-tag5'`);
+      await db.query(`delete from "${schema}".plate_tags where key = 'SMKTAG5'`);
+      await db.end();
+    }
+
+    // A sign drawn here, not a photo of a real one: white panels on a grey street, lettering, and an arrow.
+    const drawSign = async (panels, blur = 0) => Buffer.from(await p.evaluate((ps, b) => {
+      const c = document.createElement('canvas'); c.width = 1000; c.height = 300 + ps.length * 560;
+      const g = c.getContext('2d');
+      g.fillStyle = '#5a605c'; g.fillRect(0, 0, c.width, c.height);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      ps.forEach(({ lines, arrow, colour }, i) => {
+        const y = 150 + i * 560;
+        g.fillStyle = '#fff'; g.fillRect(260, y, 480, 530);
+        g.fillStyle = colour;
+        lines.forEach(([text, size], n) => { g.font = `bold ${size}px "Liberation Sans", Arial, sans-serif`; g.fillText(text, 500, y + 75 + n * 95); });
+        const left = arrow === 'left'; const tip = left ? 380 : 620; const d = left ? 1 : -1;
+        g.beginPath(); g.moveTo(tip, y + 470); g.lineTo(tip + d * 50, y + 438); g.lineTo(tip + d * 50, y + 502); g.fill();
+        g.fillRect(left ? tip + 50 : tip - 240, y + 461, 190, 18);
+      });
+      if (b) { const o = document.createElement('canvas'); o.width = c.width; o.height = c.height; const q = o.getContext('2d'); q.filter = `blur(${b}px)`; q.drawImage(c, 0, 0); return o.toDataURL('image/jpeg', 0.9).split(',')[1]; }
+      return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+    }, panels, blur), 'base64');
+    const LOADING = { colour: '#c42026', arrow: 'left', lines: [['LOADING ZONE', 58], ['15 MINUTE', 62], ['8AM - 6PM', 62], ['MON - SAT', 62]] };
+    const LIMIT = (code) => ({ colour: '#00784a', arrow: 'right', lines: [[code, 130], ['', 10], ['8AM - 6PM', 62], ['MON - FRI', 62]] });
+    const text = (sel) => p.$eval(sel, (e) => e.textContent);
+    await reportUp('smk-wrong', { listId: 'kerb-a', listedSide: 'north', street: 'Other Street', fromStreet: 'Low Road', toStreet: 'High Road', suburb: 'Testville' }, await drawSign([LOADING]));
 
     // Reports (Lists › Reports, decision 3c/3d): open reports from handsets; a manager links one to its
     // published list and closes another with a reason (Other needs a note). Each report keeps its own trail.
@@ -794,9 +868,31 @@ async function main() {
     await openReport('Other Street');
     await clickUntil(p, '[data-testid=report-link]', shown('[data-testid=report-link-form]'));
     await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=report-link-list] option')].some((o) => o.value === 'kerb-a')), 'the published lists');
-    await p.select('[data-testid=report-link-list]', 'kerb-a');
+    const linkable = await p.$$eval('[data-testid=report-link-list] option', (os) => os.map((o) => o.value));
+    check(!linkable.includes('rpa-9') && !linkable.includes('repeat-smoke'), 'only kerb lists can answer a report, not lists of vehicles', `${linkable.length} lists`);
+    // The sign in the photo is compared with the list first.
+    const linkKerbA = async () => {
+      await p.select('[data-testid=report-link-list]', 'kerb-a');
+      await until(() => p.evaluate(shown('[data-testid=report-link-warning]')), 'the warning that the list lacks the sign', 60_000);
+    };
+    await linkKerbA();
+    const warned = await text('[data-testid=report-link-warning]');
+    check(/does not have: LOADING ZONE/i.test(warned) && (await text('[data-testid=report-link-confirm]')) === 'Link anyway', 'linking a list without the sign in the photo warns first', warned);
+    await p.screenshot({ path: join(shots, 'console-next-report-link-warning.png') });
+    const linked = () => until(() => p.evaluate(() => document.querySelector('[data-testid=report-outcome]')?.textContent === 'Published · Smoke St A'), 'the report linked');
     await p.click('[data-testid=report-link-confirm]');
-    await until(() => p.evaluate(() => document.querySelector('[data-testid=report-outcome]')?.textContent === 'Published · Smoke St A'), 'the report linked');
+    await linked();
+    // A settled report shows what the list holds, opens it, and can be opened again.
+    const held = await text('[data-testid=report-signs]');
+    check(/2P/.test(held) && !!(await p.$('[data-testid=report-open-list]')), 'a published report shows the restrictions on its list, with a button to open it', held);
+    await p.screenshot({ path: join(shots, 'console-next-report-settled.png') });
+    await clickUntil(p, '[data-testid=report-reopen]', shown('[data-testid=report-link]'));
+    check(true, 'a manager reopens a settled report', 'Other Street');
+    await clickUntil(p, '[data-testid=report-link]', shown('[data-testid=report-link-form]'));
+    await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=report-link-list] option')].some((o) => o.value === 'kerb-a')), 'the published lists again');
+    await linkKerbA();
+    await p.click('[data-testid=report-link-confirm]');
+    await linked();
     await p.screenshot({ path: join(shots, 'console-next-reports.png') });
     await p.keyboard.press('Escape');
     await p.click('[data-testid=reports-show-all]');
@@ -807,7 +903,7 @@ async function main() {
     // Publish list… (decisions 3e/3f, design kerb-form-publish): the kerb form prefilled from a report
     // (gold outline), the report beside it; publishing marks the report published and the list
     // starts at the report's location. The published list then opens in the same form to edit.
-    await reportUp('smk-new', { kind: 'missing_list', street: 'Trial Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville', note: '2P 8am-6pm Mon-Sat (smoke)', location: { lat: -37.835, lng: 144.955, accuracyM: 6 } });
+    await reportUp('smk-new', { kind: 'missing_list', street: 'Trial Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville', note: '2P 8am-6pm Mon-Sat (smoke)', location: { lat: -37.835, lng: 144.955, accuracyM: 6 } }, await drawSign([LOADING, LIMIT('2P')]));
     await p.click('[data-testid=reports-show-open]');
     await until(async () => (await reportRows()).join() === 'Trial Street', 'the new open report');
     await openReport('Trial Street');
@@ -815,6 +911,22 @@ async function main() {
     const pre = await p.$$eval('[data-prefilled=true]', (e) => e.map((x) => x.dataset.testid).sort().join());
     check(pre === 'kerb-fromStreet,kerb-side-select,kerb-street,kerb-suburb,kerb-toStreet', 'Publish list… opens the kerb form prefilled from the report, outlined in gold', pre);
     check((await p.$eval('[data-testid=kerb-report-note]', (e) => e.textContent)) === '2P 8am-6pm Mon-Sat (smoke)', 'the report\'s note and photo sit beside the form', 'note');
+    // Brief C: both panels are read in this browser and fill the form in, marked, for the manager to check.
+    const signRead = () => until(() => p.evaluate(() => document.querySelector('[data-testid=kerb-sign-status]')?.dataset.state === 'read'), 'the sign read from the photo', 60_000);
+    await signRead();
+    const field = (id) => p.$$eval(`[data-testid=${id}]`, (es) => es.map((e) => `${e.value}${e.dataset.read ? '*' : ''}`).join());
+    const daysOn = (k) => p.$$eval(`[data-testid^=kerb-${k}-day-][aria-pressed=true]`, (es) => es.map((e) => e.dataset.testid.split('-').pop()).join(''));
+    const filled = [];
+    for (const id of ['kerb-r-code', 'kerb-r-limit', 'kerb-r-start', 'kerb-r-end', 'kerb-s-control', 'kerb-s-minutes', 'kerb-s-start', 'kerb-s-end']) filled.push(await field(id));
+    filled.push(await daysOn('r'), await daysOn('s'));
+    check(filled.join(' ') === '2P*  08:00* 18:00* loading_zone* 15* 08:00* 18:00* 12345 123456', 'the sign\'s two panels fill the form in, each field marked as read from the photo', filled.join(' '));
+    check(!(await p.evaluate(async (t) => (await (await fetch('/api/console/lists', { headers: { Authorization: `Bearer ${t}`, 'X-Staff-Id': 'S1' } })).json()).lists.some((l) => /TRIAL/.test(l.name)), TOKEN)), 'nothing is published until the manager presses Publish', 'no list');
+    await p.$eval('[data-testid=kerb-sign-status]', (e) => e.scrollIntoView());
+    await p.screenshot({ path: join(shots, 'console-next-kerb-read.png') });
+    await p.$eval('[data-testid=kerb-r-code]', (e) => e.select());
+    await p.keyboard.press('Backspace');
+    await p.$eval('[data-testid=kerb-r-limit]', (e) => e.select());
+    await p.keyboard.press('Backspace');
     await p.click('[data-testid=kerb-submit]');
     await until(() => p.evaluate(shown('[data-testid=kerb-r-error]')), 'the sign code required');
     await p.type('[data-testid=kerb-r-code]', '2p');
@@ -862,6 +974,57 @@ async function main() {
     await until(() => p.evaluate((n) => document.querySelector('[data-testid=report-outcome]')?.textContent === `Published · ${n}`, kerbName), 'the report marked published');
     check(true, 'the report is marked published with its new list', kerbName);
     await p.keyboard.press('Escape');
+
+    // A second sign for that kerb goes on its list, never on a second one; a blurred photo fills nothing in.
+    await reportUp('smk-add', { kind: 'missing_list', street: 'Trial St', fromStreet: 'Example Parade', toStreet: 'Demo Road', suburb: 'Testville' }, await drawSign([LOADING, LIMIT('1P')]));
+    await p.goto(`${ORIGIN}/console/reports/smk-add/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-existing]')), 'the kerb\'s own list');
+    await signRead();
+    const codes = await field('kerb-r-code');
+    const already = await text('[data-testid=kerb-sign-status]');
+    check(codes === '2P,1P*' && /Already on this list: LOADING ZONE/i.test(already), 'a kerb with a list gets only the signs it does not have, on that list', `${codes} · ${already}`);
+    await p.$eval('[data-testid=kerb-sign-status]', (e) => e.scrollIntoView());
+    await p.screenshot({ path: join(shots, 'console-next-kerb-add.png') });
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate((id) => location.pathname === `/console/lists/${id}`, kerbListId), 'the list after adding');
+    const added = await read(`/api/console/lists/${kerbListId}`);
+    const settled = (await read('/api/console/restriction-reports')).reports.find((x) => x.id === 'smk-add');
+    check(added.list.restrictions.map((x) => x.code).join() === '2P,1P' && added.list.untimedControls.length === 1 && settled.status === 'published' && settled.publishedListId === kerbListId,
+      'the sign is added to the kerb\'s list and the report marked published', `${settled.status} · ${settled.publishedSigns.length} restrictions`);
+    // The same street names in another suburb are another kerb: its sign is never added to this list.
+    await reportUp('smk-away', { kind: 'missing_list', street: 'Trial Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Farville' }, await drawSign([LIMIT('1P')]));
+    await p.goto(`${ORIGIN}/console/reports/smk-away/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-form][data-mode=publish]')), 'a new list for the other suburb');
+    check(!(await p.$('[data-testid=kerb-existing]')), 'a kerb of the same name in another suburb gets its own list', 'new list');
+    await api('/api/console/restriction-reports/smk-away/close', 'S1', { reason: 'duplicate' });
+    // A list whose No Parking row has no time is for 2 minutes: a 10 minute sign is not "already there".
+    const np = { kind: 'missing_list', street: 'Parking Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville' };
+    await api('/api/console/lists/publish', 'S1', { lists: [{ id: 'smk-np', type: 'timed', name: 'Parking St', notes: '', createdAt: Date.now() - 1000, updatedAt: Date.now(), source: { origin: 'system', importedFrom: 'smoke.json', importedAt: Date.now() }, allowListIds: [], restrictions: [],
+      untimedControls: [{ control: 'no_parking', label: 'No parking', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', description: '', extent: 'whole' }],
+      segment: { street: np.street, fromStreet: np.fromStreet, toStreet: np.toStreet, side: 'north', suburb: np.suburb, points: [{ lat: -37.835, lng: 144.957 }, { lat: -37.835, lng: 144.955 }] } }] });
+    await reportUp('smk-np', np, await drawSign([{ colour: '#c42026', arrow: 'left', lines: [['NO PARKING', 66], ['10 MINUTE', 62], ['8AM - 6PM', 62], ['MON - SAT', 62]] }]));
+    await p.goto(`${ORIGIN}/console/reports/smk-np/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-sign-differs]')), 'the list and the sign differing', 60_000);
+    const differs = await text('[data-testid=kerb-sign-differs]');
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(shown('[data-testid=kerb-differs-first]')), 'publishing held until the difference is decided');
+    await p.$eval('[data-testid=kerb-sign-differs]', (e) => e.scrollIntoView({ block: 'center' }));
+    await p.screenshot({ path: join(shots, 'console-next-kerb-differs.png') });
+    await p.click('[data-testid=kerb-differs-fix]');
+    check(/NO PARKING 2 MIN/.test(differs) && /NO PARKING 10 MIN/.test(differs) && (await field('kerb-s-minutes')) === '10*', 'a list with another time than the sign is corrected before publishing, in its own row', differs);
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(() => location.pathname === '/console/lists/smk-np'), 'the corrected list');
+    const npList = await read('/api/console/lists/smk-np');
+    check(npList.list.untimedControls.length === 1 && npList.list.untimedControls[0].signMinutes === 10, 'the corrected time is published, with no second row', JSON.stringify(npList.list.untimedControls.map((c) => c.signMinutes)));
+    await reportUp('smk-blur', { kind: 'missing_list', street: 'Blur Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville' }, await drawSign([LOADING], 24));
+    await p.goto(`${ORIGIN}/console/reports/smk-blur/publish`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the form for the blurred sign');
+    await signRead();
+    const none = await text('[data-testid=kerb-sign-status]');
+    check(/could not be read|Nothing could be read/.test(none) && !(await p.$('[data-read=true]')) && (await field('kerb-r-code')) === '', 'a blurred photo fills nothing in and says so', none);
+    await p.$eval('[data-testid=kerb-sign-status]', (e) => e.scrollIntoView());
+    await p.screenshot({ path: join(shots, 'console-next-kerb-blur.png') });
+    await api('/api/console/restriction-reports/smk-blur/close', 'S1', { reason: 'duplicate' });
 
     // Roster: add an officer (an officer number is required), set a patrol area, and update a record. No shift tick (D52).
     await p.goto(`${ORIGIN}/console/roster`);

@@ -15,7 +15,7 @@ import { emptyState, header, icon, LIST_TYPE_META, page } from '../components';
 export async function useListToday(app: App, list: PlateList): Promise<void> {
   const copy = reuseOfficerList(list, uid());
   await putList(copy);
-  app.toast(`${copy.name} ready for today`, 'info');
+  app.toast(`${copy.name} ready for today`, 'info', { lists: [copy.id] });
   app.navigate(`/list/${copy.id}`, true);
 }
 
@@ -26,7 +26,7 @@ export function temporaryListsView(_params: Record<string, string>, app: App): V
       lists = temporaryLists(await getLists(), policyContext()).sort((a, b) => (b.source?.serviceDay ?? '').localeCompare(a.source?.serviceDay ?? '') || a.name.localeCompare(b.name));
     },
     render() {
-      return html`${header({ title: 'Temporary lists', subtitle: 'Your lists from earlier shifts', back: () => app.navigate('/lists') })}
+      return html`${header({ title: 'Temporary lists', subtitle: 'Your lists from earlier shifts', back: () => app.back('/lists') })}
         ${page(!lists
           ? html`<p class="text-neutral-600">Loading…</p>`
           : !lists.length

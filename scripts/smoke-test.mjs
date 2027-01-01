@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { navigationSmoke } from './smoke-navigation.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 4179;
@@ -284,10 +285,14 @@ async function main() {
    * new entry (since the last waitNotice) holding the text; returns its tone.
    */
   let lastNotice = 0;
-  page.on('load', () => { lastNotice = 0; }); // the list starts afresh with each page load
+  // Messages are kept over a page load (owner 31/12/2026): one from before it is not a new one.
+  page.on('load', () => { lastNotice = 0; });
+  await page.evaluateOnNewDocument(() => {
+    try { window.__noticesAtLoad = Math.max(0, ...(JSON.parse(localStorage.getItem('platewatch.notices.v1'))?.list ?? []).map((n) => n.id)); } catch { window.__noticesAtLoad = 0; }
+  });
   const waitNotice = async (text, timeout = 30000) => {
     const handle = await page.waitForFunction((t, after) => [...document.querySelectorAll('[data-testid=notice-log] li')]
-      .find((li) => Number(li.dataset.id) > after && li.textContent.includes(t)), { timeout }, text, lastNotice)
+      .find((li) => Number(li.dataset.id) > Math.max(after, window.__noticesAtLoad ?? 0) && li.textContent.includes(t)), { timeout }, text, lastNotice)
       .catch(async (e) => { throw new Error(`notice "${text}" not found after #${lastNotice}; log: ${await page.$eval('[data-testid=notice-log]', (el) => [...el.children].slice(0, 5).map((li) => `#${li.dataset.id} ${li.textContent}`).join(' | ')).catch(() => 'none')} (${e.message})`); });
     const { id, tone } = await handle.evaluate((li) => ({ id: Number(li.dataset.id), tone: li.dataset.tone }));
     lastNotice = id;
@@ -310,6 +315,31 @@ async function main() {
    * `selector` meets WCAG contrast against what is behind it (4.5:1; 3:1 for large text), icons
    * against 3:1. Colours are read through a canvas, so oklch and color-mix resolve like the page.
    */
+  /** The button is on the first screen of the page: visible without scrolling. */
+  const inView = async (selector) => {
+    await page.waitForSelector(selector, { visible: true, timeout: 20000 });
+    const at = await page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { y: scrollY, top: r.top, bottom: r.bottom, height: innerHeight }; });
+    if (at.y > 1 || at.top < 0 || at.bottom > at.height) throw new Error(`${selector} is not in view without scrolling: ${JSON.stringify(at)}`);
+  };
+  /** The newest scan record of a plate. */
+  const latestScan = (plate) => page.evaluate((p) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === p).sort((x, y) => y.createdAt - x.createdAt).map((x) => ({ id: x.id, outcome: x.outcome }))[0]);
+    };
+  }), plate);
+  /** The vehicle tags on this handset, written as a sync from another handset would. */
+  const flagStore = (op, value) => page.evaluate(({ op, value }) => new Promise((res, rej) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('flags', 'readwrite');
+      const req = tx.objectStore('flags')[op](value);
+      tx.oncomplete = () => res(req.result);
+      tx.onerror = () => rej(tx.error);
+    };
+  }), { op, value });
+  const putTag = (tag) => flagStore('put', tag);
+  const tagOf = (key) => flagStore('get', key);
+  const dropTag = (key) => flagStore('delete', key);
   const checkContrast = async (selector, name) => {
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
@@ -767,8 +797,81 @@ async function main() {
   await shot('visitor-permit');
   await page.click('[data-testid=visitor-permit]');
   await page.waitForSelector('[data-testid=visitor-permit]', { hidden: true });
-  await page.waitForFunction(() => /Visitor permit displayed/.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+  await page.waitForFunction(() => /Visitor permit displayed.*tagged for this area/s.test(document.querySelector('[data-testid=alert-dismissed]')?.textContent ?? ''));
+  // Owner 29/12/2026: the plate is tagged. Its permit's expiry can be added, and its next 728 here says to
+  // check for the permit; when there is none the tag goes and the 728 stands.
+  await page.click('[data-testid=visitor-details]');
+  await page.waitForSelector('[data-testid=visitor-form]', { visible: true });
+  await page.click('[data-testid=visitor-save]');
+  await page.waitForFunction(() => /Enter the expiry date/.test(document.querySelector('[data-testid=visitor-form]')?.textContent ?? ''));
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid=visitor-expires]');
+    el.value = `${new Date().getFullYear() + 1}-06-30`;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await shot('visitor-expiry');
+  await page.click('[data-testid=visitor-save]');
+  await page.waitForFunction(() => /Permit expires 30\/06\//.test(document.querySelector('[data-testid=visitor-details]')?.textContent ?? ''));
+  await shot('visitor-tagged');
   await page.click('[data-testid=next-scan]');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'QQQ333');
+  await page.click('[data-testid=check]');
+  await page.waitForFunction(() => /Visitor permit seen here .* check for one today/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? ''));
+  await shot('visitor-prompt');
+  // Review on #207: another handset's emergency tag takes its place while the prompt is up. The old
+  // answer does not remove it: the new tag is asked about instead.
+  await putTag({ key: 'QQQ333', plate: 'QQQ333', kind: 'emergency', createdAt: Date.now(), sourceScanId: 'other', confirmedDay: '2026-01-01' });
+  await page.click('[data-testid=zone-tag-remove]');
+  await page.waitForFunction(() => /Known police/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? ''), { timeout: 10000 });
+  if ((await tagOf('QQQ333'))?.kind !== 'emergency') throw new Error('a replacement tag was removed by the answer to the old one');
+  await page.waitForSelector('[data-testid=zone-tag-remove]:not([disabled])');
+  await page.click('[data-testid=zone-tag-remove]');
+  await page.waitForSelector('[data-testid=zone-tag-remove]', { hidden: true });
+  await page.waitForFunction(() => /No valid permit on record/.test(document.querySelector('[data-testid=zone-check]')?.textContent ?? '') && !!document.querySelector('[data-testid=dismiss-permit-zone]'));
+  await page.click('[data-testid=next-scan]');
+  // Owner 31/12/2026: a 728 is not lost when the alert screen is left. Its button is in view on the
+  // record without scrolling, and the officer says no permit is displayed before the hand-off.
+  {
+    const scanUrl = page.url();
+    await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+    await page.click('[data-testid=shutter]');
+    await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await type('[data-testid=plate-input]', 'QQQ444');
+    await page.click('[data-testid=check]');
+    await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
+    const pz = await latestScan('QQQ444');
+    await page.evaluate(() => {
+      window.EnforcementMAPS = {
+        officerNumber: '9001', handoffVersions: ['1.2'],
+        startInfringement: async (h) => { window.__permitHandoff = h; return { status: 'issued', number: '04471261121003836394', offenceCode: '728', issuedAt: Date.now() }; },
+      };
+    });
+    await page.goto(`${ORIGIN}/#/record/${pz.id}`);
+    await inView('[data-testid=record-issue-728]');
+    await shot('record-issue-728');
+    await checkContrast('[data-testid=record-permit-card]', 'record-permit-card');
+    await page.click('[data-testid=record-issue-728]');
+    await page.waitForSelector('[data-testid=confirm-ok]', { visible: true });
+    if (await page.$('[data-testid=handoff-sheet]')) throw new Error('728: hand-off opened before the permit question');
+    await page.click('[data-testid=confirm-ok]');
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.select('#handoff-registrationType', 'private');
+    await type('#handoff-make', 'Holden');
+    await page.select('#handoff-bodyType', 'hatchback');
+    await type('#handoff-colour', 'White');
+    await type('[data-testid=handoff-plate-again]', 'QQQ444');
+    await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+    if (await page.$('[data-testid=record-issue-728]')) throw new Error('an issued 728 is still offered on the record');
+    const sent = await page.evaluate(() => window.__permitHandoff);
+    if (sent?.offence.suggestedCode !== '728' || sent.sighting.scanId !== pz.id) throw new Error(`the 728 from the record is not on its scan: ${JSON.stringify(sent)?.slice(0, 400)}`);
+    await page.evaluate(() => { delete window.EnforcementMAPS; });
+    await page.goto(scanUrl);
+  }
   // Field report 27/12/2026: a border permit with no dates on record offered only "Record unconfirmed".
   await page.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('platewatch');
@@ -889,9 +992,25 @@ async function main() {
     await shot('red-sign-np-locked');
     await tap('[data-testid=red-sign-sheet] [data-testid=issue-infringement]');
     await page.waitForSelector('[data-testid=red-sign-sheet]', { hidden: true });
+    // Owner 31/12/2026: the 621 is on the record too, still held until 5 minutes.
+    const npScanUrl = page.url();
+    const np = await latestScan('NPK111');
+    await page.goto(`${ORIGIN}/#/record/${np.id}`);
+    await inView('[data-testid=record-issue-621]');
+    const npCard = () => page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText.replace(/\s+/g, ' '));
+    if (!/Prepare infringement · 621/.test(await npCard()) || !/Can issue from/.test(await npCard())) throw new Error(`621 record before 5 minutes: ${await npCard()}`);
+    await shot('record-issue-621-locked');
     await page.goto(`${ORIGIN}/#/`);
     await backdate(3);
-    await page.goBack();
+    await page.goto(`${ORIGIN}/#/record/${np.id}`);
+    await inView('[data-testid=record-issue-621]');
+    if (!/Issue infringement · 621/.test(await npCard()) || /Can issue from/.test(await npCard())) throw new Error(`621 record after 5 minutes: ${await npCard()}`);
+    await tap('[data-testid=record-issue-621]');
+    await page.waitForSelector('[data-testid=position-check]', { visible: true });
+    await tap('[data-testid=position-same]');
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.$eval('[data-testid=handoff-sheet] .btn-ghost:last-child', (b) => b.click());
+    await page.goto(npScanUrl);
     const open = await scanRedSign('NPK111');
     if (!/5 minutes passed/i.test(open) || !/Issue infringement · 621/.test(open) || /opens in/.test(open)) throw new Error(`no parking open: ${open}`);
     await shot('red-sign-np-open');
@@ -1522,8 +1641,8 @@ async function main() {
   await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await shot('702-no-payment');
-  // Only this vehicle's tag: the permit added at the vehicle in the permit-zone step stays.
-  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (c) => res(c.target.result.filter((f) => f.source !== 'manual').length); }; }));
+  // Only this vehicle's tag: the permit added at the vehicle, and the visitor permit tag, of the permit-zone steps stay.
+  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (c) => res(c.target.result.filter((f) => f.source !== 'manual' && f.kind !== 'visitor').length); }; }));
   if (tags !== 0) throw new Error('tag not removed after Dismiss');
   log('next day: known-vehicle check — Confirmed (timed against 2 ×, tag kept), then Dismiss (tag removed, timed as signed); no payment found → 702 offered');
 
@@ -1979,8 +2098,335 @@ async function main() {
     };
   }));
   if (JSON.stringify(answers) !== '["same"]') throw new Error(`position answer on the overstay record: ${answers}`);
-  await page.evaluate(() => { delete window.EnforcementMAPS; });
   log('overstay → Issue asks "Same position? (tyre/valve)": No stops; Yes opens the hand-off; the answer is on the record');
+
+  // Owner 29/12/2026: leaving the alert screen, even with the app closed, does not lose the 701. It is
+  // issued from the record, opened from Alerts today, on the second scan: no third scan.
+  const second = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const store = e.target.result.transaction('scans', 'readwrite').objectStore('scans');
+      store.getAll().onsuccess = (ev) => {
+        const rows = ev.target.result.filter((x) => x.plate === 'ELS001');
+        const scan = rows.find((x) => x.outcome === 'overstay');
+        // The question has not been answered yet on this alert.
+        const { positionCheck: _answered, ...unanswered } = scan;
+        store.put(unanswered);
+        res({ id: scan.id, scans: rows.length });
+      };
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/alerts`);
+  await page.reload();
+  await page.evaluate(() => {
+    window.EnforcementMAPS = {
+      handoffVersions: ['1.0', '1.1'],
+      startInfringement: async (h) => { window.__overstayHandoff = h; return { status: 'issued', number: '04471261121003836393', offenceCode: '701', issuedAt: Date.now() }; },
+    };
+  });
+  // Owner 31/12/2026: the alert left behind waits at the bell, kept over the restart, and opens its record.
+  await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
+  const undealt = 'ELS001 · 701 not issued or dismissed.';
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel]', { visible: true });
+  await shot('notice-alert');
+  const alertNotice = await page.evaluateHandle((t) => [...document.querySelectorAll('[data-testid=notice-open]')].find((e) => e.textContent.includes(t)), undealt);
+  if (!alertNotice.asElement()) throw new Error(`the alert left is not behind the bell: ${await page.$eval('[data-testid=notice-panel]', (e) => e.innerText)}`);
+  await alertNotice.asElement().click();
+  await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
+  if (!page.url().endsWith(`#/record/${second.id}`)) throw new Error(`the alert opened ${page.url()}`);
+  await page.goBack();
+  await page.waitForSelector(`[data-testid=alert-row][href="#/record/${second.id}"]`, { visible: true, timeout: 20000 });
+  await page.click(`[data-testid=alert-row][href="#/record/${second.id}"]`);
+  await page.waitForSelector('[data-testid=record-issue-701]', { visible: true, timeout: 20000 });
+  await inView('[data-testid=record-issue-701]');
+  await shot('record-issue-701');
+  await checkContrast('[data-testid=record-sighting-card]', 'record-overstay-card');
+  // Lists can change after the scan (Codex on #207): a street permit that has arrived stops the issue,
+  // and a new hot-list entry shows its warning before anything else is asked.
+  const arrive = (type, entry) => page.evaluate(({ id, type, entry }) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['lists', 'scans'], 'readwrite');
+      const lists = tx.objectStore('lists');
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const streets = [ev.target.result.meta.segment.street];
+        if (entry) lists.put({ id: `arrived-${type}`, type, name: `Arrived ${type}`, notes: '', createdAt: Date.now(), updatedAt: Date.now(),
+          entries: [entry].flat().map((x, i) => ({ id: `arrived-${type}-${i}`, plate: 'ELS001', key: 'ELS001', addedAt: Date.now(), ...(type === 'allow' ? { streets } : {}), ...x })) });
+        else lists.delete(`arrived-${type}`);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }), { id: second.id, type, entry });
+  await arrive('allow', { permitNo: '', permitTypes: ['RSP'], label: '', validFrom: '2026-01-01', validTo: '2099-12-31' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /valid permit is now held/.test(document.body.innerText), { timeout: 10000 });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on although a permit is now held');
+  // Two resident permits the lists cannot settle: each is asked about, and stopping at the second stops the issue.
+  await arrive('allow', ['PermitA', 'PermitB'].map((label) => ({ permitNo: label, permitTypes: ['RP'], label: '', validFrom: '2026-01-01', validTo: '2099-12-31' })));
+  await page.click('[data-testid=record-issue-701]');
+  const permitAsked = (no) => page.waitForFunction((n) => document.querySelector('[data-testid=confirm-ok]') && document.querySelector('[aria-labelledby=confirm-title]')?.textContent.includes(n), { timeout: 10000 }, no);
+  await permitAsked('PermitA');
+  await page.click('[data-testid=confirm-ok]');
+  await permitAsked('PermitB');
+  await shot('record-permit-asked');
+  await page.click('[aria-labelledby=confirm-title] [data-back]');
+  await page.waitForSelector('[data-testid=confirm-ok]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on past a permit the officer had not turned down');
+  await arrive('allow', null);
+  // Review on #207: so does a tag. Confirmed that day it stops the issue; from another day it is asked about.
+  const day = await page.evaluate(() => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); });
+  const emergencyTag = { key: 'ELS001', plate: 'ELS001', kind: 'emergency', createdAt: Date.now(), sourceScanId: 'other', confirmedDay: day };
+  await putTag(emergencyTag);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /emergency vehicle · confirmed that day/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 20000 });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on for a confirmed emergency vehicle');
+  await putTag({ ...emergencyTag, confirmedDay: '2026-01-01' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForFunction(() => /Tagged: Police/.test(document.querySelector('[aria-labelledby=confirm-title]')?.textContent ?? ''), { timeout: 10000 });
+  await shot('record-tag-asked');
+  await page.click('[aria-labelledby=confirm-title] [data-back]');
+  await page.waitForSelector('[data-testid=confirm-ok]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: a 701 went on past a tag not answered');
+  await dropTag('ELS001');
+  await arrive('hot', { risks: ['weapon_sighted'], riskLevel: 'extreme', registrationType: '', make: 'Toyota', bodyType: '', colour: '', notes: '', alertMessage: 'Do not approach' });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 10000 });
+  if (!/Do not approach/.test(await page.$eval('[data-testid=hot-popup]', (el) => el.innerText))) throw new Error('record: hot-list warning not shown');
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: the 701 went on under a hot-list warning');
+  await shot('record-hot-warning');
+  if (await page.$('[data-testid=hot-officer]')) await type('[data-testid=hot-officer]', '4471');
+  await page.click('[data-testid=hot-safe-clear]');
+  await page.waitForSelector('[data-testid=hot-popup]', { hidden: true });
+  if (await page.$('[data-testid=position-check], [data-testid=handoff-sheet]')) throw new Error('record: the 701 went on by itself after the warning');
+  // Answered: the next tap goes on, the entry still listed.
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-moved]');
+  await page.waitForSelector('[data-testid=position-check]', { hidden: true });
+  if (await page.$('[data-testid=handoff-sheet]')) throw new Error('record: hand-off opened after "No — it has moved"');
+  await arrive('hot', null);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-same]');
+  const fillHandoff = async () => {
+    await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+    await page.select('#handoff-registrationType', 'private');
+    await type('#handoff-make', 'Holden');
+    await page.select('#handoff-bodyType', 'hatchback');
+    await type('#handoff-colour', 'White');
+    await type('[data-testid=handoff-plate-again]', 'ELS001');
+    await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+  };
+  await fillHandoff();
+  // A tag that arrives with the form open is checked again at Start.
+  await putTag(emergencyTag);
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => /confirmed that day\. Check the vehicle again/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''), { timeout: 30000 });
+  if (await page.evaluate(() => !!window.__overstayHandoff)) throw new Error('record: the 701 was handed off for a vehicle tagged while the form was open');
+  // Review on #207: over even twice the time, a permit tag from another day still moves the offence time,
+  // so the officer says whether it is displayed. Not displayed: the signed 2 hours. Displayed: 4 hours,
+  // on the hand-off and on the issued record after a restart.
+  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      const obs = tx.objectStore('observations');
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const scan = ev.target.result;
+        obs.get(scan.observationId).onsuccess = (o) => {
+          const startedAt = scan.meta.capturedAt - 241 * 60_000;
+          obs.put({ ...o.target.result, startedAt, allowanceEndsAt: startedAt + o.target.result.limitMinutes * 60_000 });
+        };
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+    const issue = window.EnforcementMAPS.startInfringement;
+    window.EnforcementMAPS.startInfringement = async (h) => {
+      if (window.__issueNow) return issue(h);
+      window.__cancelledHandoff = h;
+      return { status: 'cancelled' };
+    };
+  }), second.id);
+  const px2Tag = { ...emergencyTag, kind: 'px2', confirmedDay: '2026-01-01' };
+  await putTag(px2Tag);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+  await shot('record-permit-displayed');
+  await page.click('[data-testid=confirm-ok]');
+  await fillHandoff();
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+  const notDisplayed = await page.evaluate(() => window.__cancelledHandoff.offence);
+  if (notDisplayed.limitMinutes !== 120 || notDisplayed.concession) throw new Error(`permit not displayed: ${JSON.stringify(notDisplayed)}`);
+  await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  await putTag({ ...px2Tag, confirmedDay: '2026-01-02' });
+  // The tag removed or replaced elsewhere, with the question up or just before Start: the answer holds for
+  // this sighting and the stored tag is left as it is, also when the hand-off is cancelled and the record
+  // is left and opened again. Each round starts with the answer taken off the sighting.
+  const forgetAnswer = () => page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('scans', 'readwrite');
+      const store = tx.objectStore('scans');
+      store.get(id).onsuccess = (ev) => { const { flagCheck: _, ...scan } = ev.target.result; store.put(scan); };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }), second.id);
+  const reopenRecord = async () => {
+    const hash = await page.evaluate(() => location.hash);
+    await page.evaluate(() => { location.hash = '#/lists'; });
+    await page.waitForSelector('[data-testid=record-issue-701]', { hidden: true });
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true, timeout: 20000 });
+  };
+  const elsewhereTag = { ...px2Tag, kind: 'permit', createdAt: px2Tag.createdAt + 1000, where: { street: 'Other Road' } };
+  for (const [what, atQuestion, atStart] of [
+    ['removed at the question', () => dropTag('ELS001'), null],
+    ['replaced at the question', () => putTag(elsewhereTag), null],
+    ['replaced before Start', null, () => putTag(elsewhereTag)],
+  ]) {
+    await putTag({ ...px2Tag, confirmedDay: '2026-01-03' });
+    await forgetAnswer();
+    await reopenRecord();
+    await page.click('[data-testid=record-issue-701]');
+    await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+    await atQuestion?.();
+    await page.evaluate(() => { delete window.__cancelledHandoff; });
+    await page.click('[data-testid=confirm-other]');
+    await fillHandoff();
+    await atStart?.();
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+    const held = await page.evaluate(() => window.__cancelledHandoff.offence);
+    if (held.limitMinutes !== 240) throw new Error(`permit displayed, tag ${what}: ${JSON.stringify(held)}`);
+    const left = await tagOf('ELS001');
+    if (what.startsWith('removed') ? left : left?.kind !== 'permit') throw new Error(`permit displayed, tag ${what}: stored ${JSON.stringify(left)}`);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+    await reopenRecord();
+    await page.evaluate(() => { delete window.__cancelledHandoff; });
+    await page.click('[data-testid=record-issue-701]');
+    await fillHandoff();
+    await page.click('[data-testid=handoff-start]');
+    await page.waitForFunction(() => !!window.__cancelledHandoff, { timeout: 20000 });
+    const again = await page.evaluate(() => window.__cancelledHandoff.offence);
+    if (JSON.stringify(again) !== JSON.stringify(held)) throw new Error(`permit displayed, tag ${what}, cancelled and reopened: ${JSON.stringify(again)}`);
+    await page.waitForSelector('[data-testid=record-issue-701]:not([disabled])', { visible: true });
+  }
+  // Review on #207 (P1): the plate corrected onto another vehicle's timing. "Same position" was said
+  // against the other first photo, so it is asked again. The rows are put back afterwards.
+  const keptAnswer = await page.evaluate((id) => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      const scans = tx.objectStore('scans');
+      const obs = tx.objectStore('observations');
+      const out = {};
+      scans.get(id).onsuccess = (ev) => {
+        out.scan = ev.target.result;
+        obs.get(out.scan.observationId).onsuccess = (o) => {
+          out.obs = o.target.result;
+          scans.get(out.obs.firstScanId).onsuccess = (f) => {
+            out.first = f.target.result;
+            const startedAt = out.scan.meta.capturedAt - 180 * 60_000;
+            const other = { plate: 'SYN908', key: 'SYN908' };
+            const { infringement: _, positionCheck: __, ...first } = out.first;
+            scans.put({ ...first, ...other, id: 'syn-first', observationId: 'syn-timing', meta: { ...first.meta, capturedAt: startedAt } });
+            obs.put({ ...out.obs, ...other, id: 'syn-timing', firstScanId: 'syn-first', lastScanId: 'syn-first', scanCount: 1, startedAt, allowanceEndsAt: startedAt + out.obs.limitMinutes * 60_000 });
+          };
+        };
+      };
+      tx.oncomplete = () => { window.__keptRows = out; resolve(out.scan.positionCheck?.answer); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), second.id);
+  if (keptAnswer !== 'same') throw new Error('the position answer to be cleared is not on the sighting');
+  await click('Edit plate');
+  await type('#edit-plate', 'SYN908');
+  await click('Save and recheck');
+  await page.waitForFunction(() => /Rechecked after plate correction/.test(document.body.innerText), { timeout: 20000 });
+  await reopenRecord();
+  const joined = await page.evaluate((id) => new Promise((resolve) => {
+    indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').get(id).onsuccess = (ev) => { const { observationId, outcome } = ev.target.result; resolve({ observationId, outcome }); }; };
+  }), second.id);
+  if (joined.observationId !== 'syn-timing' || joined.outcome !== 'overstay') throw new Error(`the corrected sighting did not join the other timing: ${joined.observationId} ${joined.outcome}`);
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=position-check], [data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+  if (!(await page.$('[data-testid=position-check]'))) throw new Error('a corrected plate kept the position answer given against another first photo');
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const rows = window.__keptRows;
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations'], 'readwrite');
+      tx.objectStore('scans').delete('syn-first');
+      tx.objectStore('observations').delete('syn-timing');
+      tx.objectStore('scans').put(rows.scan);
+      tx.objectStore('scans').put(rows.first);
+      tx.objectStore('observations').put(rows.obs);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await putTag({ ...px2Tag, confirmedDay: '2026-01-04' });
+  await forgetAnswer();
+  await reopenRecord();
+  await page.evaluate(() => { window.__issueNow = true; });
+  await page.click('[data-testid=record-issue-701]');
+  await page.waitForSelector('[data-testid=confirm-other]', { visible: true, timeout: 10000 });
+  await page.click('[data-testid=confirm-other]');
+  await fillHandoff();
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+  if (await page.$('[data-testid=record-issue-701]')) throw new Error('an issued overstay is still offered on the record');
+  if ((await page.$eval('[data-testid=notice-log]', (e) => e.textContent)).includes(undealt)) throw new Error('an issued alert still waits behind the bell');
+  const overstayHandoff = await page.evaluate(() => window.__overstayHandoff);
+  if (overstayHandoff?.offence.suggestedCode !== '701' || overstayHandoff.sighting.scanId !== second.id)
+    throw new Error(`the 701 from the record is not on the second scan: ${JSON.stringify(overstayHandoff)?.slice(0, 600)}`);
+  if (overstayHandoff.offence.limitMinutes !== 240 || overstayHandoff.offence.concession !== 'disability') throw new Error(`permit displayed: ${JSON.stringify(overstayHandoff.offence)}`);
+  if ((await tagOf('ELS001'))?.confirmedDay !== day) throw new Error('a permit seen from the record did not confirm its tag');
+  await dropTag('ELS001');
+  await page.reload();
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+  const limitText = await page.evaluate((from) => {
+    const d = new Date(Date.parse(from) + 240 * 60_000);
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+  }, overstayHandoff.times.firstSightingAt);
+  if (!(await page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText)).replace(/\s/g, '').includes(limitText)) throw new Error(`the issued record does not show the limit it was issued on (${limitText}): ${await page.$eval('[data-testid=record-sighting-card]', (e) => e.innerText)}`);
+  await shot('record-issued-longer');
+  const scansNow = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'ELS001').length);
+    };
+  }));
+  if (scansNow !== second.scans) throw new Error(`issuing from the record took another scan: ${second.scans} → ${scansNow}`);
+  if (!(await elsewhereTimings()).includes('smoke-elsewhere:issued:')) throw new Error(`the timing is not closed as issued: ${await elsewhereTimings()}`);
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
+  // Review on #207 (P1): the first photo is half of the issued pair, so its plate stays as it was.
+  const pair = () => page.evaluate((id) => new Promise((resolve) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'observations']);
+      tx.objectStore('scans').get(id).onsuccess = (ev) => {
+        const issued = ev.target.result;
+        tx.objectStore('observations').get(issued.observationId).onsuccess = (o) => {
+          const timing = o.target.result;
+          tx.objectStore('scans').get(timing.firstScanId).onsuccess = (f) => resolve({ first: f.target.result.id, plate: f.target.result.plate, outcome: issued.outcome,
+            startedAt: timing.startedAt, allowanceEndsAt: timing.allowanceEndsAt, scanCount: timing.scanCount, status: timing.status });
+        };
+      };
+    };
+  }), second.id);
+  const pairBefore = await pair();
+  const issuedHash = await page.evaluate(() => location.hash);
+  await page.evaluate((id) => { location.hash = `#/record/${id}`; }, pairBefore.first);
+  await page.waitForSelector('[data-testid=record-locked]', { hidden: true, timeout: 20000 });
+  await click('Edit plate');
+  await type('#edit-plate', 'ABC563');
+  await click('Save and recheck');
+  await page.waitForFunction(() => /Rechecked after plate correction|evidence for an issued infringement/.test(document.body.innerText), { timeout: 20000 });
+  await shot('record-first-photo-issued');
+  const pairAfter = await pair();
+  if (JSON.stringify(pairAfter) !== JSON.stringify(pairBefore)) throw new Error(`correcting the first photo rewrote an issued 701: ${JSON.stringify(pairBefore)} → ${JSON.stringify(pairAfter)}`);
+  await page.evaluate((h) => { location.hash = h; }, issuedHash);
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true, timeout: 20000 });
+  log('overstay alert left and the app restarted → Alerts today → record → 701 issued on the second scan, no third scan');
 
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
@@ -2203,7 +2649,7 @@ async function main() {
   await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
   // Field report 09/12/2026: a wrong state of registration can be corrected on the record and reaches the hand-off.
   // Before the edit: state not read or assumed, in amber (the colour most at risk on a dark surface).
-  if (!/text-amber-700/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
+  if (!/text-alert-strong/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
   await checkContrast('[data-testid=record-state]', 'record-state-unread');
   await page.click('[data-testid=record-state-edit]');
   await page.select('[data-testid=record-state-select]', 'NSW');
@@ -2227,6 +2673,8 @@ async function main() {
     window.EnforcementMAPS = { handoffVersions: ['1.0'], startInfringement: async () => { window.__wizardOpened += 1; return { status: 'cancelled' }; } };
   });
   await page.waitForSelector('[data-testid=record-issue-702]', { visible: true });
+  // Both buttons were white on white (review of #207): read the drawn colours in each theme.
+  await checkContrast('[data-testid=record-sighting-card]', 'record-unpaid-card');
   await page.click('[data-testid=record-issue-702]');
   await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
   await page.select('#handoff-registrationType', 'private');
@@ -2267,6 +2715,7 @@ async function main() {
     throw new Error(`expected a 1.1 record hand-off with decisionRule: ${JSON.stringify({ v: recordedHandoff.schemaVersion, rule: recordedHandoff.offence.decisionRule })}`);
   await page.evaluate(() => { delete window.EnforcementMAPS; });
   await checkCard('CARD03', /OVERDUE[\s\S]*Expired[\s\S]*Re-scan for overstay/i);
+  await checkContrast('[data-testid=record-sighting-card]', 'record-overdue-card');
   await page.click('[data-testid=record-rescan]');
   await page.waitForFunction(() => location.hash.startsWith('#/scan/'));
   await checkCard('CARD04', /METER[\s\S]*OVERDUE[\s\S]*Paid & limit[\s\S]*Vehicle left/i);
@@ -3869,6 +4318,8 @@ async function main() {
     await ctx.close();
   }
   log('ticket sign without a payment number: the dashboard ticket is recorded on the result');
+
+  await navigationSmoke({ browser, ORIGIN, GPS, pinClock, shots, problems, log });
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

@@ -4,7 +4,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
 import {
-  categoryOptions, councilInUse, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
+  categoryOptions, councilInUse, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, streetsTyped, zoneKey, zoneLabel, zoneNames,
   type CategoryOption, type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
@@ -17,6 +17,7 @@ import { isPlaceholderList } from '../../lib/restrictionReport';
 import type { ListType, Observation, PermitZoneList, PlateList, TimedList } from '../../lib/types';
 import { idBlock, kerbHead, kerbLines, kerbRest, segmentLabel, SHOWN_ON_CARD, statusChip } from '../kerbCard';
 import type { App, View } from '../app';
+import { notices } from '../notices';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { backendState, homeCouncil, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
@@ -36,6 +37,21 @@ function assignedToArea(list: PlateList, rpas: string[]): boolean {
   return ((list.type === 'timed' || list.type === 'permit_zone') && !!zoneKey(list)) || rpas.length > 0;
 }
 
+interface ManualArea { assignment: string; zone: string | null; rpa: string | null }
+
+/** What the page is opened with again on Back. In memory only (`here` is a position). */
+interface ListsLeft {
+  officer: string;
+  query: string;
+  categories: SearchCategory[];
+  showOnly: ('pz' | 'lz')[];
+  picked: CategoryOption | null;
+  previewId?: string;
+  manualArea?: ManualArea;
+  here: LatLng | null;
+  only: string[] | null;
+}
+
 /**
  * Lists (owner 24/12/2026: its own page, opened from the overview). It starts with unassigned lists. Selecting an area or searching brings assigned lists into
  * the finder. Timed lists are grouped by patrol zone and road segment.
@@ -53,18 +69,40 @@ export function listsView(_p: Record<string, string>, app: App): View {
   /** WS3 3.3: officer lists from earlier days, kept for reuse. */
   let temporaryCount = 0;
   let loaded = false;
-  let query = '';
+  /**
+   * Owner 31/12/2026: coming back to this page opens it as it was left. Opened fresh from the overview
+   * it starts clean, and one officer's search is never shown to the next.
+   */
+  const officer = () => host()?.officerNumber ?? app.settings.officerNumber;
+  const kept = app.kept<ListsLeft>();
+  const left = kept?.officer === officer() ? kept : undefined;
+  /**
+   * Owner 31/12/2026: "just these lists". Only a notification about several lists turns it on
+   * (`?only=<its id>`); it is never offered on the page, and "Show all lists" is the one way out.
+   */
+  const about = /[?&]only=(\d+)/.exec(location.hash)?.[1];
+  const named = left ? left.only : about ? notices.get(Number(about))?.lists : null;
+  let only = named?.length ? new Set(named) : null;
+  const showAll = () => {
+    only = null;
+    // The address no longer names the notification, so tapping it again filters again. It stays unlike
+    // the Lists page behind it: stepping back between equal addresses tells the app nothing.
+    history.replaceState(history.state, '', `#/lists?all=${Date.now().toString(36)}`);
+    app.update();
+    window.scrollTo(0, 0);
+  };
+  let query = left?.query ?? '';
   /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
-  const categories = new Set<SearchCategory>();
+  const categories = new Set<SearchCategory>(left?.categories);
   /**
    * Owner 09/12/2026: with a tick box on, the values under it (zones, streets, areas, meters) are
    * listed below the search, narrowed as the officer types, for officers new to the naming. A pick
    * fills the search and shows only the lists that carry that value exactly.
    */
   let optionsOpen = false;
-  let picked: CategoryOption | null = null;
+  let picked: CategoryOption | null = left?.picked ?? null;
   let recent = recentSearches();
-  let previewId: string | undefined;
+  let previewId: string | undefined = left?.previewId;
   let timer: number | undefined;
   let nearbyExpiry: number | undefined;
   function scheduleNearbyExpiry() {
@@ -75,15 +113,15 @@ export function listsView(_p: Record<string, string>, app: App): View {
       nearbyExpiry = window.setTimeout(() => app.update(), FRESH_MS - age + 1);
     }
   }
-  let manualArea: { assignment: string; zone: string | null; rpa: string | null } | undefined;
+  let manualArea: ManualArea | undefined = left?.manualArea;
   /**
    * Owner 11/12/2026: the filters sit in menus under the search (Filter, PEA, RPA) instead of tick
    * boxes and chips. "Show only" narrows to permit zones in force now and/or loading zones.
    */
   let menu: 'filter' | 'pea' | 'rpa' | null = null;
-  const showOnly = new Set<'pz' | 'lz'>();
+  const showOnly = new Set<'pz' | 'lz'>(left?.showOnly);
   /** Where the officer is, for nearest first; moved on only after 25 m so rows don't jump. */
-  let here: LatLng | null = null;
+  let here: LatLng | null = left?.here ?? null;
   let geoStarted = false;
   let unsubGeo: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -99,7 +137,16 @@ export function listsView(_p: Record<string, string>, app: App): View {
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
     loaded = true;
+    dropMissing();
     app.update();
+  };
+
+  /** Lists change while another page is open: an area or value no list carries any more is let go. */
+  const dropMissing = () => {
+    const kerbs = allLists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone');
+    if (manualArea?.zone && !kerbs.some((l) => zoneKey(l) === manualArea?.zone)) manualArea = undefined;
+    if (manualArea?.rpa && !allLists.some((l) => listRpas(l).includes(manualArea?.rpa ?? ''))) manualArea = undefined;
+    if (picked && !kerbs.some((l) => listHasOption(l, picked!))) picked = null;
   };
 
   /** Narrow to one council ('' = all) and recount the areas, when either has changed. */
@@ -262,7 +309,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
     return html`<div class="mt-2 rounded-md border border-neutral-300 bg-surface" data-testid="search-options">
       <div class="flex items-center justify-between gap-2 border-b border-neutral-200 px-3 py-1.5 text-xs text-neutral-700">
         <span data-testid="search-options-count">${options.length} ${options.length === 1 ? 'match' : 'matches'}${options.length > shown.length ? ` · first ${shown.length} shown, keep typing` : ''}</span>
-        <button type="button" class="link text-xs" data-testid="search-options-close" @click=${() => { optionsOpen = false; app.update(); }}>Hide</button>
+        <button type="button" class="link text-xs" data-back="menu" data-testid="search-options-close" @click=${() => { optionsOpen = false; app.update(); }}>Hide</button>
       </div>
       ${shown.length
         ? html`<ul id="search-options" class="max-h-60 overflow-y-auto overscroll-contain py-1" aria-label="Values to search">
@@ -283,6 +330,12 @@ export function listsView(_p: Record<string, string>, app: App): View {
         <button type="button" class="link text-xs" data-testid="recent-clear" @click=${() => { clearRecentSearches(); recent = []; app.update(); }}>Clear</button>
       </div>`
     : nothing;
+
+  /** Matching streets while typing: one tap shows that street's segments (owner 31/12/2026). */
+  const streetRow = (streets: readonly CategoryOption[]) => html`<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Matching streets" data-testid="street-suggestions">
+      ${streets.map((o) => html`<button type="button" class="chip-button flex-none whitespace-nowrap" data-testid="street-suggestion" data-value=${o.value}
+        aria-label=${`${o.value}, ${o.count} ${o.count === 1 ? 'list' : 'lists'}`} @click=${() => { picked = o; query = o.query; app.update(); }}>${o.value} <span class="font-plate text-xs text-neutral-600">${o.count}</span></button>`)}
+    </div>`;
 
   const segmentPreview = (now: number, candidates: readonly SearchResult[]) => {
     const selected = candidates.find(({ list }) => list.id === previewId)?.list ?? candidates[0]?.list;
@@ -313,7 +366,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
    * Equal thirds of the row (owner 25/12/2026). A pick takes the arrow's place, so it fits at larger fonts.
    */
   const menuButton = (id: 'filter' | 'pea' | 'rpa', iconName: IconName, label: string, active: boolean) => html`<button type="button"
-      class="chip-button group w-full min-w-0 justify-center px-1 whitespace-nowrap" aria-haspopup="true" aria-expanded=${String(menu === id)} aria-controls=${`home-menu-${id}`}
+      class="chip-button group w-full min-w-0 justify-center px-1 whitespace-nowrap" aria-haspopup="true" aria-expanded=${String(menu === id)} data-back=${menu === id ? 'menu' : nothing} aria-controls=${`home-menu-${id}`}
       aria-pressed=${active} data-testid="home-menu-button" data-menu=${id} @click=${() => { menu = menu === id ? null : id; app.update(); }}>
       ${icon(iconName, 'h-4 w-4 flex-none')} <span class="min-w-0 truncate">${label}</span>${active ? nothing : html` <span aria-hidden="true">▾</span>`}</button>`;
 
@@ -374,9 +427,21 @@ export function listsView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
+  const onlyThese = (now: number, ids: ReadonlySet<string>): TemplateResult => {
+    const these = allLists.filter((l) => ids.has(l.id));
+    const timed = these.filter((l): l is TimedList => l.type === 'timed').map((list) => ({ list, matches: [], score: 0 }));
+    return html`<div class="mb-3 flex items-center justify-between gap-3" data-testid="lists-only">
+        <p class="font-semibold">${these.length ? `Showing ${these.length.toLocaleString('en-AU')} updated list${these.length === 1 ? '' : 's'}` : 'These lists are no longer on this handset.'}</p>
+        <button type="button" class="btn-secondary min-h-11 flex-none" data-testid="lists-show-all" @click=${showAll}>Show all lists</button>
+      </div>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${timedSection(now, timed)}${segmentPreview(now, timed)}</div>
+      ${otherSection('permit_zone', these)}${otherSection('hot', these)}${otherSection('allow', these)}`;
+  };
+
   return {
     async mount() {
       let lastAssignment = assignmentKey();
+      let lastOfficer = officer();
       let lastRemote = backendState().remoteChanges;
       unsubscribe = onBackendChange(() => {
         // WS5: lists or tags changed on another handset or in CommandMAPS: reload them.
@@ -388,6 +453,16 @@ export function listsView(_p: Record<string, string>, app: App): View {
         const next = assignmentKey();
         if (next === lastAssignment) return;
         lastAssignment = next;
+        if (officer() !== lastOfficer) {
+          lastOfficer = officer();
+          query = '';
+          picked = null;
+          manualArea = undefined;
+          categories.clear();
+          showOnly.clear();
+          menu = null;
+          optionsOpen = false;
+        }
         app.update();
       });
       // Nearest first (owner 11/12/2026): keep a position while the page is open.
@@ -410,6 +485,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
       void placeUnknownKerbs(allLists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone'), () => app.update());
       timer = window.setInterval(() => app.update(), 30_000);
     },
+    keep: (): ListsLeft => ({ officer: officer(), query, categories: [...categories], showOnly: [...showOnly], picked, previewId, manualArea, here, only: only && [...only] }),
     unmount() {
       unsubGeo?.();
       if (geoStarted) { geo.stop(); geoStarted = false; }
@@ -457,20 +533,21 @@ export function listsView(_p: Record<string, string>, app: App): View {
       const browsable = (zone || rpa ? kinded : lists.filter(shown))
         .filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
       const options = categories.size && optionsOpen ? categoryOptions(browsable, categories, query, provider) : [];
+      const streets = pick || categories.size ? [] : streetsTyped(browsable, query);
       const otherMatches = kinded.filter((list) => list.type !== 'timed' && (pick ? list.type === 'permit_zone' && listHasOption(list, pick) : !q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));
       return html`${header({
           title: 'Lists',
-          back: () => app.navigate('/'),
+          back: () => app.back('/'),
           actions: html`
             ${loaded && (allLists.length || !canCreate) ? html`<button type="button" class="btn-chrome" aria-label="Add list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
           `,
         })}
-        ${page(html`
+        ${page(only && loaded ? onlyThese(now, only) : html`
           ${loaded ? council.bar : nothing}
           ${loaded && nearKerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {
@@ -499,7 +576,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
                         @focus=${() => { if (categories.size && !optionsOpen && !(picked && query === picked.query)) { optionsOpen = true; app.update(); } }}
                         @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; optionsOpen = categories.size > 0; app.update(); }} />
                     </label>
-                    ${filterBar(kerbs, scope, now, zone, rpa, defaultZone, assignedRpa)}${optionBrowser(options)}${recentRow()}
+                    ${filterBar(kerbs, scope, now, zone, rpa, defaultZone, assignedRpa)}${optionBrowser(options)}${streets.length ? streetRow(streets) : recentRow()}
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
                   ${timedMatches.length || otherMatches.length ? html`

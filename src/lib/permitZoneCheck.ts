@@ -22,7 +22,8 @@ import { openPermitSighting } from './infringement';
 import { parseAreas, permitTypesOf, permitValidity, validPermitDate } from './permit';
 import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord } from './types';
 
-export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed';
+/** `emergency_vehicle`: a tagged police / emergency vehicle, confirmed at the vehicle. */
+export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed' | 'emergency_vehicle';
 
 /**
  * The permit zone a scan was checked against, entirely from its capture: signs and accepted areas

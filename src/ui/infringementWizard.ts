@@ -231,7 +231,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
               ? html`<div class="mb-3">${banner('alert', `This notice is from ${councilName(args.councilWarning.issuing)}`, `The council in use here is ${councilName(args.councilWarning.inUse)}.`, 'wiz-council')}</div>` : nothing}${body()}</div>
             <footer class="grid grid-cols-[auto_1fr_1fr] gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
               <button type="button" class="btn-ghost" data-testid="wiz-cancel" ?disabled=${photoBusy} @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
-              <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>
+              <button type="button" class="btn-secondary" data-testid="wiz-back" data-back ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>
               ${last
                 ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>${locked ? html`Issue opens in <span class="font-plate">${formatCountdown(locked)}</span>` : 'Issue'}</button>`
                 : html`<button type="button" class="btn-primary" data-testid="wiz-next" ?disabled=${photoBusy} @click=${() => { step += 1; draw(); }}>Next</button>`}

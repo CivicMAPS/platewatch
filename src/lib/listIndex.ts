@@ -517,7 +517,22 @@ export function categoryOptions(lists: readonly BrowsableList[], categories: Rea
     .map(({ o }) => o);
 }
 
-/** A list carries the picked value exactly (zone 9, not 90). */
+/** How many streets are offered while typing: more would push the results down. */
+const STREETS_OFFERED = 6;
+
+/**
+ * Owner 31/12/2026: the streets that fit what is being typed, for one tap, without opening Filter.
+ * Only streets with a word that starts with it; none once the search names a field ("zone 9") or
+ * is a number.
+ */
+export function streetsTyped(lists: readonly BrowsableList[], query: string): CategoryOption[] {
+  const typed = norm(query);
+  if (typed.length < 2 || !/^[a-z]/i.test(query.trim())) return [];
+  return categoryOptions(lists, new Set(['street']), query)
+    .filter((o) => norm(o.value).startsWith(typed) || words(o.value).some((w) => w.startsWith(typed)))
+    .slice(0, STREETS_OFFERED);
+}
+
 /** An exact pick shows only the rows whose list carries the value, whatever the row kind (match, similar, name). */
 export function pickedRows<T extends { list: BrowsableList }>(rows: readonly T[], pick: Pick<CategoryOption, 'kinds' | 'value'> | null): T[] {
   return pick ? rows.filter((r) => listHasOption(r.list, pick)) : [...rows];

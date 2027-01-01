@@ -452,6 +452,12 @@ export interface CaptureMeta {
     councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[];
     /** The other areas the zone accepted at the scan (WS7); a permit added later is checked against these. */
     acceptedAreas?: string[];
+    /**
+     * Epoch ms: when the permit check this scan was taken in ends (its hours, the next time limit or
+     * midnight, whichever is first), fixed at capture so a later sign change cannot extend it.
+     * Absent on a permit zone list's scans (`schedule` says) and on older ones.
+     */
+    endsAt?: number;
   };
   /**
    * The officer signed in when the photo was taken (review R06): who captured it, whoever later sends
@@ -918,7 +924,8 @@ export interface PlateWarning extends OfficialWarning {
  * PX2 (owner direction 09/12/2026): double time in all green signed (timed) spaces, paid and not
  * paid; no access to disability-only spaces.
  */
-export type PlateFlagKind = 'disability' | 'px2' | 'permit' | 'emergency';
+/** `visitor` (owner 29/12/2026): seen with a visitor permit; prompts in that parking area's permit zones only. */
+export type PlateFlagKind = 'disability' | 'px2' | 'permit' | 'emergency' | 'visitor';
 
 /** Permit kinds an officer can add to the permit list by hand. */
 export type ManualPermitKind = Extract<PlateFlagKind, 'disability' | 'px2'>;

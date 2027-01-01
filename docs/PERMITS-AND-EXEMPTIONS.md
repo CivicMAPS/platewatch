@@ -17,7 +17,7 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
    permits, tags and earlier dismissals neither exempt nor stop the check. Clearway and No Stopping:
    the sign is shown and the sighting recorded, no timer. No Parking: a 2-minute timer for every
    vehicle; a 621 or an official warning can be issued from 5 minutes. A disability permit on record
-   makes the time allowed to stop 5 minutes.
+   changes nothing here (owner 31/12/2026): start from 2 minutes, issue from 5, for every vehicle.
 1. **No restriction in force** and no running timing → *Not in force*; nothing recorded.
 2. **Alert dismissed earlier in this restriction period** (same list, same plate) → recorded
    as exempt ("Exempt · <reason>"), no timer.
@@ -35,9 +35,30 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
 A vehicle with no permit applying in a permit zone shows as *Permit unconfirmed*. When a visitor
 permit is displayed, the officer taps **Visitor permit displayed**, on the result or on the patrol
 camera's alert. The 728 flag is dismissed with the reason, the officer number and the time. The read is
-kept as recorded, no timer starts and the plate is not tagged. The same button is on the *Verify permit*
+kept as recorded and no timer starts. The same button is on the *Verify permit*
 sheet, when a permit is on record but does not clearly apply. The patrol camera does not alert for
 that vehicle in that zone again that day while the app stays open.
+
+### Tags in a permit zone (owner 29 and 31/12/2026)
+
+A tag is a prompt to check the vehicle, never proof. In a permit zone it goes with the 728 alert (result,
+*Verify permit* sheet, patrol alert, and the record's 728) and never clears it.
+
+| Tag | In a permit zone |
+|---|---|
+| Visitor permit | Prompts in the same council and parking area (the same street where the kerb has no area). Left by **Visitor permit displayed** |
+| Emergency vehicle | Prompts everywhere. **Emergency vehicle confirmed** dismisses the 728 on that sighting |
+| Disability, PX2 | No prompt, and no exemption: valid only in green signed parking (timed, timed paid, paid). Not in loading zones, permit zones, No Stopping, No Parking or taxi zones |
+| Resident permit displayed | No prompt |
+
+- A visitor tag lasts until its permit expires. After the tap, **Add permit expiry** takes the date and,
+  optionally, the number. With no date it lasts 12 months from the last time the permit was seen.
+- When the permit or vehicle is not there, **remove tag** takes the tag off and the 728 can go on.
+- A visitor tag never replaces another kind still in use; other kinds, and a permit added at the vehicle,
+  replace it. It does nothing on a timed kerb.
+- Sync: the server lists `visitor-tags` on `/api/health` before a handset sends one, and sends them only to
+  apps that ask (`GET /api/tags?kinds=px2,visitor`). The app reads tags from the start once after the
+  update, so none passed earlier is missed.
 
 ### Permit valid here (field report 27/12/2026)
 

@@ -9,7 +9,8 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { isPermitZoneCode, periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { permitStreet } from './streetName';
-import { allowanceEnd, NO_PARKING_ISSUE_MINUTES } from './offence';
+import { visitorTagEnds } from './visitorTag';
+import { allowanceEnd } from './offence';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parseAreas, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
@@ -95,8 +96,9 @@ export type Decision =
    * Dismiss (a reason). Multi patrol captures start timing straight away.
    */
   | { kind: 'timed_proceed'; then: Extract<Decision, { kind: 'timed_new' }> }
-  | { kind: 'zone_permits'; hits: PermitHit[] }
-  | { kind: 'permit_unconfirmed' }
+  | { kind: 'zone_permits'; hits: PermitHit[]; tag?: PlateFlag }
+  /** `tag`: the plate was seen here with a visitor permit, or is a known emergency vehicle: check it. */
+  | { kind: 'permit_unconfirmed'; tag?: PlateFlag }
   | { kind: 'hot_match' }
   | { kind: 'hot_none' }
   | { kind: 'allow_member'; hit: AllowHit; validNow: boolean }
@@ -362,7 +364,7 @@ function decideTimed(input: EngineInput, view: KerbView, expireIds: Set<string>)
     // timer; with no permit applying it is "Permit unconfirmed", the 728 check.
     if (permitZoneInForce(list, at)) {
       const hits = findPermits(plate, kerbPermitZone(list), input.allowLists, at);
-      return hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
+      return zoneDecision(hits, zoneTag(input.flags, key, kerbPermitZone(list), at));
     }
     return rest;
   }
@@ -388,11 +390,18 @@ function decideTimed(input: EngineInput, view: KerbView, expireIds: Set<string>)
   // Emergency: recorded without a timer. Disability / PX2: timed against twice the allowance in timed
   // spaces (disability-only spaces: the prescribed time; a PX2 permit gives no access to them); a
   // permit pop-up still follows if the plate holds one.
-  const disabled = applyDisability(rest, list, at);
+  const check = flagCheck(flag, afterFlag, list, at);
+  return flag.confirmedDay === localDateString(at) ? check.confirmed : check;
+}
+
+/** The vehicle check a tag asks for; `then` is the decision without the tag. */
+export function flagCheck(flag: PlateFlag, then: Decision, list: TimedList, at: number): Extract<Decision, { kind: 'timed_flag_check' }> {
+  const permit = then.kind === 'timed_permit' ? then : null;
+  const disabled = applyDisability(permit ? permit.then : then, list, at);
   const confirmed: Decision =
     // Emergency vehicle or displayed resident permit confirmed: recorded, no timer.
-    !doublesAllowance(flag.kind) ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
-  return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
+    !doublesAllowance(flag.kind) ? { kind: 'timed_flag_exempt', flag } : permit ? { ...permit, then: disabled } : disabled;
+  return { kind: 'timed_flag_check', flag, then, confirmed };
 }
 
 /**
@@ -408,19 +417,38 @@ export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): bool
   if (isFieldPermit(flag)) return false;
   // A permit past its expiry date (entered on the permit list) no longer applies.
   if (at !== undefined && flag.permit?.expires && flag.permit.expires < localDateString(at)) return false;
+  // A visitor permit is for the area's permit zones (zoneTag).
+  if (flag.kind === 'visitor') return false;
   if (flag.kind !== 'permit') return true;
   if (list.noPermitRestrictions) return false;
-  const w = flag.where;
+  return tagPlaceCovers(flag.where, list, listCouncil(list));
+}
+
+/** Whether a tag's place takes in this kerb: the same council and parking area or, without one, street. */
+function tagPlaceCovers(w: PlateFlag['where'], list: Pick<TimedList | PermitZoneList, 'rpa' | 'acceptedAreas' | 'segment'>, owner: string | undefined): boolean {
   if (!w) return false;
   const here = list.rpa?.trim() ? parseArea(list.rpa) : null;
   const areasHere = kerbAreas(list).map((a) => a.area);
-  const council = here?.council ?? listCouncil(list);
+  const council = here?.council ?? owner;
   // Council-scoped like the permit itself: copp Smith St is not com Smith St, copp 25 not com 25.
   if (w.council && council && w.council !== council) return false;
   if (w.rpa) return !!here && parseAreas(w.rpa).some((a) => areasHere.includes(a.area));
   // Street type kept: a tag for Smith Rd is not one for Smith St.
   return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
 }
+
+/**
+ * The tag to check for in a permit zone (owner 29/12/2026): a visitor permit seen in this area, or a
+ * known emergency vehicle. It goes with the 728 alert and never clears it. A disability or PX2 permit
+ * counts only in green signed parking (owner 31/12/2026), so those tags say nothing here.
+ */
+export function zoneTag(flags: readonly PlateFlag[] | undefined, key: string, zone: PermitZoneList, at: number): PlateFlag | undefined {
+  return flags?.find((f) => f.key === key && !permitDatesInvalid(f.permit) && (f.kind === 'emergency'
+    || (f.kind === 'visitor' && visitorTagEnds(f) >= localDateString(at) && tagPlaceCovers(f.where, zone, zone.councilCode.toLowerCase() || undefined))));
+}
+
+const zoneDecision = (hits: PermitHit[], tag: PlateFlag | undefined): Decision =>
+  ({ ...(hits.length ? { kind: 'zone_permits' as const, hits } : { kind: 'permit_unconfirmed' as const }), ...(tag ? { tag } : {}) });
 
 /** A timed kerb seen as the permit zone it is at other times: its council and area. */
 export function kerbPermitZone(list: TimedList): PermitZoneList {
@@ -508,19 +536,6 @@ export function isNoParking(d: Decision): boolean {
   return d.kind === 'timed_resighting' && d.observation.redSign === 'no_parking';
 }
 
-/**
- * Road rule 168 allows 5 minutes in No Parking with a disability permit. With one on record for the
- * plate (disability or PX2 tag) preparing also waits until then; when issuing opens does not change.
- */
-function noParkingFor(inst: RestrictionInstance | null, input: EngineInput, key: string): RestrictionInstance | null {
-  const r = inst?.restriction;
-  if (!inst || r?.redSign !== 'no_parking') return inst;
-  const permit = input.flags?.some((f) => f.key === key && doublesAllowance(f.kind) && !permitDatesInvalid(f.permit)
-    && !(f.permit?.expires && f.permit.expires < localDateString(input.at)));
-  if (!permit || r.limitMinutes >= NO_PARKING_ISSUE_MINUTES) return inst;
-  return { ...inst, restriction: { ...r, limitMinutes: NO_PARKING_ISSUE_MINUTES, graceMinutes: 0 } };
-}
-
 /** The section a timing decision is for; undefined on the rest of the kerb. */
 const sectionOf = (d: Decision): string | undefined =>
   d.kind === 'timed_resighting' ? d.observation.sectionId : d.kind === 'timed_new' || d.kind === 'timed_possible' ? d.instance.restriction.sectionId : undefined;
@@ -528,7 +543,7 @@ const sectionOf = (d: Decision): string | undefined =>
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>, sectionId?: string): Decision {
   const { at, plate } = input;
   const key = plateKey(plate);
-  const instance = noParkingFor(restrictionInForce(list, at), input, key);
+  const instance = restrictionInForce(list, at);
   const sign = instance?.restriction.redSign;
   if (instance && sign && sign !== 'no_parking') return { kind: 'red_sign', instance };
 
@@ -580,7 +595,7 @@ export function evaluate(raw: EngineInput): EngineResult {
         break;
       }
       const hits = findPermits(input.plate, list, input.allowLists, at);
-      decision = hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
+      decision = zoneDecision(hits, zoneTag(input.flags, plateKey(input.plate), list, at));
       break;
     }
     case 'timed':

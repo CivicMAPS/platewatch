@@ -85,7 +85,8 @@ const LAST_KEY = serverKey('backendLast');
 const DELIVERED_KEY = serverKey('backendDelivered');
 const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
 const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
-const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
+// A cursor of its own for each new kind of tag: the older one has passed tags this app was not sent.
+const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[4]);
 // Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
@@ -490,6 +491,7 @@ async function pushItems(items: OutboxItem[]): Promise<void> {
  */
 const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
 const FIELD_PERMITS_WAIT = 'The server must be updated before permits added at the vehicle are sent; they wait on this device.';
+const VISITOR_TAGS_WAIT = 'The server must be updated before visitor permit tags are sent; they wait on this device.';
 const PERMIT_DATES_WAIT = 'The server must be updated before permits with a date that is not valid are sent; they wait on this device.';
 /** Whether the server keeps PX2 tags and permit details (tag-permits), and field-permit details (field-permits), per server. */
 let tagPermitSupport: { scope: string; features: readonly string[]; at: number } | undefined;
@@ -570,12 +572,13 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
   if (!change) return false;
   const { flag: f, removal } = change;
   if (removal) {
-    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at, ...(removal.tagCreatedAt !== undefined ? { tagCreatedAt: removal.tagCreatedAt } : {}) } });
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
     // A server from before PX2 rejects a PX2 tag, and keeps a disability tag but drops its permit
     // details while answering success: such tags wait here until the server is updated.
+    if (f.kind === 'visitor' && !(await serverTagFeatures()).includes('visitor-tags')) throw new BackendError(0, 'server_update', VISITOR_TAGS_WAIT);
     const needsPermits = f.kind === 'px2' || !!f.permit || f.source === 'manual';
     // A permit added at the vehicle: an older server keeps the tag but drops its details, so it waits.
     const field = isFieldPermit(f);
@@ -586,12 +589,14 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
       if (f.permit?.invalidDate && !features.includes('permit-dates')) throw new BackendError(0, 'server_update', PERMIT_DATES_WAIT);
       if (field && !features.includes('field-permits')) throw new BackendError(0, 'server_update', FIELD_PERMITS_WAIT);
     }
-    const res = await send<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    const res = await send<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean; kept?: RemoteTag }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
     if ((needsPermits && !res.permits) || (field && !res.fieldPermits)) {
       tagPermitSupport = undefined;
       throw new BackendError(0, 'server_update', field ? FIELD_PERMITS_WAIT : TAG_PERMITS_WAIT);
     }
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
+    // The plate has a tag of another kind this handset had not heard of: that one stays.
+    else if (res.kept && await dropFlagIf(key, (cur) => cur?.kind === 'visitor' && cur.createdAt <= f.createdAt)) await applyRemoteFlag(remoteFlag(res.kept));
     return true;
   }
   return true;
@@ -648,6 +653,20 @@ type WireList = { id: string; deleted: boolean; updatedAt: number; list?: PlateL
 
 const LIST_DELETES_WAITING_KEY = serverKey('backendListDeletesWaiting');
 
+/** Lists that arrived or changed in one sync, for the message behind the bell (owner 31/12/2026). */
+export interface ListsArrived { lists: { id: string; name: string }[]; /** This server's first sync: every list it has. */ first: boolean }
+let listsArrived: (a: ListsArrived) => void = () => undefined;
+export function onListsArrived(fn: (a: ListsArrived) => void): void { listsArrived = fn; }
+const arrived = new Map<string, string>();
+let firstPull = false;
+function announceLists(): void {
+  const lists = [...arrived].map(([id, name]) => ({ id, name }));
+  const first = firstPull;
+  arrived.clear();
+  firstPull = false;
+  if (lists.length) listsArrived({ lists, first });
+}
+
 /**
  * Apply a list (or its deletion) from the backend. True when this device changed. A deletion that
  * must wait for this device's sightings on the list to be sent is kept and tried after each send.
@@ -661,8 +680,13 @@ async function applyWireList(w: WireList): Promise<boolean> {
       delete waiting[w.id];
       await putKv(key, waiting);
     }
-    return applyRemoteList(w.list);
+    // This handset's own edit comes back from the server unchanged: that is not news.
+    const held = await getList(w.id);
+    const applied = await applyRemoteList(w.list);
+    if (applied && held?.updatedAt !== w.list.updatedAt) arrived.set(w.id, w.list.name);
+    return applied;
   }
+  arrived.delete(w.id);
   const outcome = await applyRemoteListDeletion(w.id, w.updatedAt);
   if (outcome === 'waiting') waiting[w.id] = w.updatedAt;
   else delete waiting[w.id];
@@ -705,6 +729,7 @@ const bumpRemote = () => setState({ remoteChanges: ++remoteChanges });
 async function pullLists(): Promise<void> {
   const key = LIST_CURSOR_KEY();
   let after = (await getKv<number>(key)) ?? 0;
+  if (!after) firstPull = true;
   let changed = false;
   for (let page = 0; page < 100; page++) {
     const res = await request<{ lists: WireList[]; cursor: number; more: boolean; mode?: ListSyncMode }>('GET', `/api/lists?after=${after}`, { timeoutMs: 60_000 });
@@ -729,18 +754,20 @@ async function pullSharedHotLists(): Promise<void> {
   bumpRemote();
 }
 
+type RemoteTag = Omit<PlateFlag, 'permit' | 'source'> & { permit?: unknown; source?: string };
+const remoteFlag = (t: RemoteTag): PlateFlag => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}), ...flagPermit(t.permit), ...(t.source === 'manual' ? { source: 'manual' as const } : {}) });
+
 /** Tags made or re-confirmed on other handsets since the last pull (removals: `pullTagRemovals`). */
 async function pullTags(): Promise<void> {
   const key = TAG_CHANGE_KEY();
   let after = (await getKv<number>(key)) ?? 0;
   let changed = false;
   for (let page = 0; page < 100; page++) {
-    const res = await request<{ tags: (PlateFlag & { removedAt: number | null; permit?: unknown; source?: string })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}&kinds=px2`);
+    const res = await request<{ tags: (RemoteTag & { removedAt: number | null })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}&kinds=px2,visitor`);
     if (TAG_CHANGE_KEY() !== key) return;
     for (const { removedAt, ...t } of res.tags) {
       if (removedAt) continue;
-      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}), ...flagPermit(t.permit), ...(t.source === 'manual' ? { source: 'manual' as const } : {}) };
-      if (await applyRemoteFlag(flag)) changed = true;
+      if (await applyRemoteFlag(remoteFlag(t))) changed = true;
     }
     if (res.cursor > after) {
       after = res.cursor;
@@ -1270,6 +1297,7 @@ export function syncNow(): Promise<void> {
       if (e instanceof BackendError && e.code === 'unknown_device') await putKv(DEVICE_KEY(), null).catch(() => undefined);
       setState({ lastError: (e as Error).message });
     } finally {
+      announceLists();
       await refreshQueueState();
       setState({ syncing: false });
       running = null;

@@ -14,7 +14,7 @@
  * A fits the banner (it named the same list) and "what looks like the same list" best.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, getObservations, getScansSince, saveScan } from '../src/lib/db';
+import { closeDb, getLaterSightings, getObservations, getScansSince, saveScan } from '../src/lib/db';
 import { todaySummary } from '../src/lib/history';
 import { evaluate, newObservation, timingLocation } from '../src/lib/engine';
 import type { Observation, ScanRecord, TimedList } from '../src/lib/types';
@@ -132,4 +132,15 @@ describe('field test 2026-12-07 1.5: the overstay counts in today\'s alerts', ()
     const todays = await getScansSince(at(2026, 12, 7));
     expect(todaySummary(todays, at(2026, 12, 7, 12, 34))).toEqual({ scans: 2, alerts: 1 });
   });
+});
+
+it('finds a later sighting by its photo time, though the earlier photo was saved last (Codex on #207)', async () => {
+  const list = officerList();
+  const T = at(2026, 12, 7, 10);
+  const queued = { ...record('queued', list, T, null, 'permit_unconfirmed'), createdAt: T + 125_000 };
+  const later = { ...record('later', list, T + 60_000, null, 'permit_unconfirmed'), createdAt: T + 65_000 };
+  await saveScan(later);
+  await saveScan(queued);
+  expect((await getLaterSightings(queued)).map((s) => s.id)).toEqual(['later']);
+  expect(await getLaterSightings(later)).toEqual([]);
 });

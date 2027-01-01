@@ -1,12 +1,32 @@
 import { isNoList, NO_LIST } from './noList';
 import { db, getSharedHotLists, queue, queued, toMidnight, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
-import { timingPaymentFromScans } from './paymentLookup';
+import { expiredSessionEvidence, timingPaymentFromScans } from './paymentLookup';
 import { timingWindowEnd } from './time';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import { expiredPermitOf } from './history';
 import { movedVehicle, withoutSighting } from './vehicleRead';
 import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord, Weekday } from './types';
+
+const issued = (row: ScanRecord) => !!row.infringement && row.infringement.status !== 'cancelled';
+const byTime = (a: ScanRecord, b: ScanRecord) => a.meta.capturedAt - b.meta.capturedAt || a.createdAt - b.createdAt;
+
+/**
+ * Whether a timing that goes from `before` to `after` changes what one of its issued notices was worked
+ * out on: the first photo, the payments up to it, or the check (and its ticket photo) behind a 702.
+ */
+function rewritesIssued(before: readonly ScanRecord[], after: readonly ScanRecord[]): boolean {
+  const basis = (rows: readonly ScanRecord[], row: ScanRecord) => {
+    const upTo = rows.filter((x) => x.meta.capturedAt <= row.meta.capturedAt).sort(byTime);
+    const first = upTo[0]?.id ?? '';
+    const payment = timingPaymentFromScans(upTo, first);
+    // An equal paid-to on an earlier scan keeps the payment as it was, without the ticket photo.
+    const ticket = row.infringement?.offenceCode === '702' || row.infringement?.offenceOverridden
+      ? expiredSessionEvidence(row, upTo, payment?.paidTo) : undefined;
+    return JSON.stringify([first, payment, ticket?.scanId, ticket?.check.ticketPhoto?.sha256]);
+  };
+  return before.some((row) => issued(row) && basis(before, row) !== basis(after, row));
+}
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
 export async function correctRecord(id: string, input: string, expectedPlate: string, payment?: { lookup: PaymentLookup; check?: PaymentCheck }) {
@@ -20,7 +40,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const s = await scans.get(id);
   if (!s || s.plate !== expectedPlate) throw new Error('Record changed. Reopen it to edit.');
   if (s.plate === plate) return;
-  if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
+  if (issued(s)) throw new Error('Issued evidence is locked.');
   const lists: PlateList[] = [...await tx.objectStore('lists').getAll(), ...shared];
   const stored = s.observationId ? await obs.get(s.observationId) : undefined;
   const previous = stored && toMidnight(stored);
@@ -96,6 +116,10 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};
+  // A permit or vehicle confirmed against its tag was the original plate's, and "Same position" was said
+  // against that vehicle's first photo.
+  delete amended.flagCheck;
+  delete amended.positionCheck;
   // A permit check: on a permit zone, or a timed kerb that was a permit zone at the time. Outside a
   // permit zone's signed hours there was no restriction: the outcome stands.
   if (decision.kind === 'zone_permits' || decision.kind === 'permit_unconfirmed') {
@@ -104,11 +128,19 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     amended.outcome = 'permit_unconfirmed';
   }
   amended.expiredPermit = amended.outcome === 'hot_sighting' ? undefined : expiredPermitOf(result.decision);
+  // Checked before anything is written: an issued notice keeps the pair of photos and times it was issued on.
+  for (const group of moved ? [previous, target] : []) {
+    if (!group) continue;
+    const before = await scans.index('by-observation').getAll(group.id);
+    const after = before.filter((row) => row.id !== id);
+    if (rewritesIssued(before, group === target ? [...after, amended] : after))
+      throw new Error('This change would alter the evidence for an issued infringement.');
+  }
   await scans.put(amended);
   await queue(outbox, 'scan', amended.id);
   for (const group of [previous,target]) {
     if (!group) continue;
-    const rows = (await scans.index('by-observation').getAll(group.id)).sort((a,b) => a.meta.capturedAt-b.meta.capturedAt || a.createdAt-b.createdAt);
+    const rows = (await scans.index('by-observation').getAll(group.id)).sort(byTime);
     if (!rows.length) {
       await obs.put({ ...group, status: 'reset', closedAt: at, scanCount: 0 });
       await queue(outbox, 'observation', group.id);
@@ -120,9 +152,15 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
       firstScanId:first.id,lastScanId:rows[rows.length-1]!.id,scanCount:rows.length,overstayFlaggedAt:null as number|null,
       payment: timingPaymentFromScans(rows, first.id)};
     for (const row of rows) {
-      const outcome = row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
+      const locked = issued(row);
+      const outcome = locked ? row.outcome : row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
       if (outcome === 'overstay') updated.overstayFlaggedAt ??= row.meta.capturedAt;
-      const own = moved && group === previous && !(row.infringement && row.infringement.status !== 'cancelled') ? withoutSighting(row, id, previous.firstScanId) : row;
+      let own = moved && group === previous && !locked ? withoutSighting(row, id, previous.firstScanId) : row;
+      if (own.positionCheck && first.id !== group.firstScanId && !locked) {
+        // The first photo it was compared with is not this timing's any more.
+        const { positionCheck: _, ...rest } = own;
+        own = rest;
+      }
       if (row.outcome !== outcome || own !== row) {
         await scans.put({...own,outcome});
         await queue(outbox, 'scan', row.id);

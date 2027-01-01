@@ -28,6 +28,8 @@ describe('/console/', () => {
     mkdirSync(join(dir, 'assets'));
     writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/console/assets/index-abc.js" nonce="__PW_CSP_NONCE__"></script><div id="root"></div>');
     writeFileSync(join(dir, 'assets', 'index-abc.js'), 'export {};');
+    mkdirSync(join(dir, 'ocr', 'a'.repeat(64)), { recursive: true });
+    writeFileSync(join(dir, 'ocr', 'a'.repeat(64), 'worker.min.js'), 'onmessage = null;');
     ({ srv: server, url: base } = await serve(dir));
   });
   afterAll(() => { server?.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -74,6 +76,14 @@ describe('/console/', () => {
     expect(js.headers.get('cache-control')).toContain('immutable');
     expect((await fetch(`${base}/console/assets/missing.js`)).status).toBe(404);
     expect((await fetch(`${base}/console/../../package.json`)).status).not.toBe(200);
+  });
+
+  it('lets only the sign reader\'s worker compile WebAssembly, and keeps its files cached', async () => {
+    const worker = await fetch(`${base}/console/ocr/${'a'.repeat(64)}/worker.min.js`);
+    expect(worker.headers.get('content-security-policy')).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+    expect(worker.headers.get('cache-control')).toContain('immutable');
+    expect((await fetch(`${base}/console/assets/index-abc.js`)).headers.get('content-security-policy')).not.toContain('wasm');
+    expect((await fetch(`${base}/console/`)).headers.get('content-security-policy')).toContain("worker-src 'self' blob:");
   });
 
   it('redirects the bare address, and the old /console/next/ addresses to the same page under /console/', async () => {

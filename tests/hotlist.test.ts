@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, getAllHotEvents, getKv, putKv } from '../src/lib/db';
-import { ackLocation, hitPayload, hotLogRows, responseEvent, responseLabel } from '../src/lib/hotlist';
+import { ackLocation, hitEvent, hitPayload, hotLogRows, hotWarningAnswered, responseEvent, responseLabel } from '../src/lib/hotlist';
 import { alarmRinging, cancelCode1, checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, raiseCode1, resetSafety, respond, safetyState, setAckSeconds, startSafety } from '../src/lib/safety';
 import type { GeoFix, HotEntry } from '../src/lib/types';
 import { hot } from './fixtures';
@@ -306,5 +306,22 @@ describe('hot-list officer safety: live feed ordering (main review P1, 11/12/202
     calls[1]!.resolve({ own: [], branch_code1: [{ ...branchAlert, status: 'closed' }] });
     await second;
     expect(alarmRinging()).toBe(false);
+  });
+});
+
+describe('a hot-list entry on a record being issued (Codex on #207)', () => {
+  const shown = hitEvent({ id: 'x', list, entry, hit: hit(1000), device: 'test' });
+
+  it('needs an answer unless this officer gave one to the same warning since the sighting', () => {
+    expect(hotWarningAnswered(entry, [], 1000, '4471')).toBe(false);
+    expect(hotWarningAnswered(entry, [shown], 1000, '4471')).toBe(false);
+    expect(hotWarningAnswered(entry, [shown, ack(1000)], 1000, '4471')).toBe(true);
+  });
+
+  it('asks again for an earlier sighting, another officer or a changed warning', () => {
+    const log = [shown, ack(1000)];
+    expect(hotWarningAnswered(entry, log, 2000, '4471')).toBe(false);
+    expect(hotWarningAnswered(entry, log, 1000, '9001')).toBe(false);
+    expect(hotWarningAnswered({ ...entry, risks: [...entry.risks, 'weapon_sighted'] }, log, 1000, '4471')).toBe(false);
   });
 });

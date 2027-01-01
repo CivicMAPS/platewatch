@@ -165,7 +165,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', 'visitor-tags'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -231,18 +231,42 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('POST', '/api/console/restriction-reports/none/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(404);
     // Linked only to a kerb list published from the console.
     expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'not-a-list' } })).status).toBe(422);
-    const kerb = { id: 'kerb-trial', type: 'hot', name: 'Trial Street published', notes: '', createdAt: t(7), updatedAt: t(10), entries: [], source: { origin: 'system', importedFrom: 'kerb.json', importedAt: t(10) } };
-    expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [kerb], from: 'kerb.json' } })).json).toEqual({ published: 1 });
+    // Never to a list of vehicles: the report stays open (reported signs, brief C).
+    await db.query(`insert into lists (id, type, source, body, updated_at, change_no) select v.id, v.type, 'system', jsonb_build_object('id', v.id, 'type', v.type, 'name', v.name) || v.body, now(), 0
+      from (values ('kerb-trial', 'timed', 'Trial Street published', $1::jsonb), ('zone-trial', 'permit_zone', 'Trial Street permit zone', '{}'), ('hot-trial', 'hot', 'Trial Street vehicles', '{"entries":[]}'), ('allow-trial', 'allow', 'Trial Street permits', '{"entries":[]}')) v(id, type, name, body)`,
+    [JSON.stringify({ restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], allDay: false, startTime: '08:00', endTime: '18:00', description: '' }] })]);
+    for (const id of ['hot-trial', 'allow-trial']) expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: id } })).status, id).toBe(422);
+    expect((await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'open', publishedListType: null, publishedSigns: [] });
     expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'kerb-trial' } })).json).toEqual({ id: 'st2', status: 'published' });
     const reports = (await call('GET', '/api/console/restriction-reports', { staff: 'D1' })).json;
     expect(reports.closeReasons).toMatchObject({ duplicate: 'Duplicate report', other: 'Other' });
     expect(reports.reports.find((r: { id: string }) => r.id === 'st1')).toMatchObject({ status: 'closed', closeReason: 'duplicate', closeNote: 'Same as an earlier report', resolvedBy: expect.stringContaining('(S1)') });
-    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published' });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published', publishedListType: 'timed', publishedSigns: [expect.stringMatching(/^2P .*Mon-Fri/)] });
     expect((await trail('st2')).map((e) => e.action)).toEqual(['report_published', 'report_received']);
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
+    // Reopened by a manager (owner 01/01/2027), published or closed; the trail keeps how it was settled.
+    const report = async (id: string) => (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports.find((r: { id: string }) => r.id === id);
+    const reopen = (id: string, staff = sup) => call('POST', `/api/console/restriction-reports/${id}/reopen`, { staff });
+    expect((await reopen('st2', 'D1')).status).toBe(403);
+    expect((await reopen('st2')).json).toEqual({ id: 'st2', status: 'open' });
+    expect(await report('st2')).toMatchObject({ status: 'open', publishedListId: null, resolvedBy: null, resolvedAt: null });
+    expect((await trail('st2'))[0]).toMatchObject({ action: 'report_reopened', actor: expect.stringContaining('(S1)'), data: { was: 'published', listId: 'kerb-trial' } });
+    expect((await reopen('st2')).json).toMatchObject({ error: 'open' });
+    expect((await reopen('none')).status).toBe(404);
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'zone-trial' } })).status).toBe(200);
+    expect(await report('st2')).toMatchObject({ publishedListType: 'permit_zone', publishedSigns: [expect.stringMatching(/^permit zone/i)] });
+    // A link made to a vehicle list before that was refused, and a list deleted since.
+    await db.query("update restriction_reports set published_list_id = 'hot-trial' where id = 'st2'");
+    expect(await report('st2')).toMatchObject({ publishedListType: 'hot', publishedSigns: [] });
+    await db.query("update lists set deleted_at = now() where id = 'hot-trial'");
+    expect(await report('st2')).toMatchObject({ publishedListType: null, publishedSigns: [] });
+    expect((await reopen('st1')).json).toEqual({ id: 'st1', status: 'open' });
+    expect((await trail('st1'))[0]).toMatchObject({ data: { was: 'closed', reason: 'duplicate' } });
+    for (const id of ['st1', 'st2']) if ((await report(id)).status === 'open') await call('POST', `/api/console/restriction-reports/${id}/close`, { staff: sup, body: { reason: 'duplicate' } });
     expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
     expect((await call('GET', '/api/console/restriction-reports/none/audit', { staff: sup })).status).toBe(404);
     // Later tests count the published lists: this one goes.
-    await db.query("delete from lists where id = 'kerb-trial'");
+    await db.query("delete from lists where id like '%-trial'");
   });
 
   it('an end of a section placed on the map keeps who placed it when the kerb comes back from PostgreSQL (review of PR #197)', async () => {
@@ -290,6 +314,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await publish({ kerb: { ...kerb, side: 'south' }, reportId: 'kf1' })).json).toMatchObject({ error: 'not_open' });
     // The same kerb (cross streets in either order) is never published twice.
     expect((await publish({ kerb: { ...kerb, fromStreet: 'Example Parade', toStreet: 'Demo Road' } })).json).toMatchObject({ error: 'duplicate_name', details: { lists: [{ id: out.id }] } });
+    // Streets of the same names in another suburb are another kerb; with no suburb given it may be this one.
+    const away = { ...kerb, street: 'Twin Street', suburb: 'Farville', roadSegmentId: '77' };
+    const first = await publish({ kerb: away });
+    expect(first.json.id).toMatch(/^kerb-/);
+    expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists.find((l: { id: string }) => l.id === first.json.id)).toMatchObject({ roadSegmentId: '77', segment: { suburb: 'Farville' } });
+    expect((await publish({ kerb: { ...away, suburb: 'Nearville' } })).status).toBe(200);
+    expect((await publish({ kerb: { ...away, suburb: '' } })).json).toMatchObject({ error: 'duplicate_name' });
+    await db.query("delete from lists where body->'segment'->>'street' = 'Twin Street'");
     const kerbs = async () => (await db.query("select count(*)::int as n from lists where type = 'timed' and deleted_at is null and body->'segment'->>'street' = 'Sample Street'")).rows[0].n;
     expect(await kerbs()).toBe(1);
 
@@ -301,6 +333,17 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(saved).toMatchObject({ id: out.id, name: out.name });
     const again = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
     expect(again.list).toMatchObject({ rpa: '12', restrictions: [{ id: 'r1', limitMinutes: 90 }], segment: { points: [{ lat: -37.81, lng: 144.96 }] } });
+    // A second report of this kerb: its sign is added to this list, and the report is published with it (brief C).
+    expect((await call('PUT', '/api/restriction-reports/kf2', { body: report })).json).toEqual({ id: 'kf2', received: true });
+    const loading = { id: 's1', control: 'loading_zone', extent: 'part', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', minutes: '15', description: 'Arrow left' };
+    const two = { ...draft, signs: [loading] };
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt, reportId: 'kf1' })).json).toMatchObject({ error: 'not_open' });
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt - 1, reportId: 'kf2' })).json).toMatchObject({ error: 'changed' });
+    const reports = async () => (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports as { id: string }[];
+    expect((await reports()).find((r) => r.id === 'kf2')).toMatchObject({ status: 'open' });
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt, reportId: 'kf2' })).json).toMatchObject({ id: out.id, reportId: 'kf2' });
+    expect((await reports()).find((r) => r.id === 'kf2')).toMatchObject({ status: 'published', publishedListId: out.id, publishedSigns: [expect.stringContaining('2P'), expect.stringMatching(/loading zone.*15 min/i)] });
+    expect((await call('GET', `/api/console/lists/${out.id}/audit`, { staff: 'D1' })).json.audit[0]).toMatchObject({ action: 'list_edited', data: { reportId: 'kf2' } });
     // Two end points with From at the west end: refused, nothing written.
     await db.query(`update lists set body = jsonb_set(body, '{segment,points}', '[{"lat":-37.81,"lng":144.95},{"lat":-37.81,"lng":144.96}]') where id = $1`, [out.id]);
     const third = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
@@ -378,6 +421,48 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
   });
 
+  it('a tag names its officer and the sighting behind it, and a plate lists its sightings', async () => {
+    const put = (key: string, body: Record<string, unknown> = {}, headers?: Record<string, string>) =>
+      call('PUT', `/api/tags/${key}`, { body: { plate: key, kind: 'emergency', createdAt: t(9), ...body }, headers });
+    const seen = (id: string, plate: string, officer: string, source: string | null) => db.query(
+      `insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, officer_source) values ($1,$2,$2,'recorded',to_timestamp($3 / 1000.0),'x','{}',$4,$5)`, [id, plate, t(8), officer, source]);
+    await seen('ofc-1', 'OFC002', '5123', 'capture');
+    await seen('ofc-2', 'OFC003', '5123', 'upload');
+    await seen('ofc-3', 'OFC003', '5123', 'capture');
+    // The officer on the handset; sent by another officer than the one who took the photo; an older tag with no officer.
+    await put('OFC001', {}, { 'X-Officer-Number': '6001' });
+    await put('OFC002', { sourceScanId: 'ofc-1' }, { 'X-Officer-Number': '6001' });
+    await put('OFC003', { sourceScanId: 'ofc-2' });
+    await db.query("update plate_tags set officer_number = null where key = 'OFC003'");
+    // The sighting's plate was corrected since: it is not this vehicle's. No number typed: the handset's own.
+    await put('OFC004', { sourceScanId: 'ofc-1' });
+    const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; officerNumber: string | null; hasSighting: boolean }[];
+    const of = (key: string) => { const x = tags.find((y) => y.key === key)!; return [x.officerNumber, x.hasSighting]; };
+    expect(of('OFC001')).toEqual(['6001', false]);
+    expect(of('OFC002')).toEqual(['5123', true]);
+    expect(of('OFC003')).toEqual(['5123', true]);
+    expect(of('OFC004')).toEqual(['4471', false]);
+    // A permit added later from the record is its adder's, not the photographer's (review on #207): known
+    // only when they sent the tag or took the photo, and only for the permit the scan still holds.
+    const later = async (key: string, permit: Record<string, unknown>, sender: string) => {
+      await seen(`ofc-${key}`, key, '5123', 'capture');
+      await db.query('update scans set data = $2 where id = $1', [`ofc-${key}`, JSON.stringify({ fieldPermit: { permitNo: 'RP1', addedAt: t(9), ...permit } })]);
+      await put(key, { kind: 'permit', source: 'manual', where: { council: 'copp' }, permit: { number: 'RP1' }, sourceScanId: `ofc-${key}` }, { 'X-Officer-Number': sender });
+      return ((await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; officerNumber: string | null }[]).find((y) => y.key === key)!.officerNumber;
+    };
+    expect(await later('OFC005', { afterScan: true, officerNumber: '4471' }, '4471')).toBe('4471');
+    expect(await later('OFC006', { afterScan: true, officerNumber: '5123' }, '4471')).toBe('5123');
+    expect(await later('OFC007', { afterScan: true, officerNumber: '6001' }, '4471')).toBeNull();
+    expect(await later('OFC008', { afterScan: true }, '4471')).toBeNull();
+    expect(await later('OFC009', { afterScan: true, officerNumber: '4471', addedAt: t(10) }, '4471')).toBeNull();
+    expect(await later('OFC010', { officerNumber: '5123' }, '4471')).toBe('5123');
+    const page = (await call('GET', '/api/console/scans?page=1&size=50&plate=ofc003', { staff: sup })).json;
+    expect([page.total, page.scans.map((x: { id: string }) => x.id)]).toEqual([2, ['ofc-3', 'ofc-2']]);
+    // A removal on the handset names them too.
+    await call('POST', '/api/tags/OFC001/remove', { body: { reason: 'not_confirmed', at: Date.now() }, headers: { 'X-Officer-Number': '6001' } });
+    expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'OFC001')).toMatchObject({ removedBy: 'officer 6001' });
+  });
+
   it('resident-permit tags sync with their place; other kinds keep none (owner direction 30/11/2026)', async () => {
     const tag = { plate: 'PMT001', kind: 'permit', createdAt: t(9), sourceScanId: 'sp1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', junk: 1 } };
     expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false, permits: true, fieldPermits: true });
@@ -386,6 +471,25 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; where: unknown }[];
     expect(tags.find((x) => x.key === 'PMT001')).toMatchObject({ kind: 'permit', where: { council: 'copp', rpa: '25' } });
     expect(tags.find((x) => x.key === 'DIS001')?.where).toBeNull();
+  });
+
+  it('visitor permit tags go only to handsets that ask for them, and never replace another tag (owner 29/12/2026)', async () => {
+    const tag = { plate: 'VST101', kind: 'visitor', createdAt: t(9), sourceScanId: 'sv1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', street: 'Smith Street' }, permit: { number: 'V1', expires: '2027-01-31' } };
+    expect((await call('PUT', '/api/tags/VST101', { body: tag })).json).toMatchObject({ key: 'VST101', removed: false, visitors: true });
+    const pull = async (q: string) => (await call('GET', `/api/tags?after=0${q}`)).json.tags as { key: string }[];
+    for (const q of ['', '&kinds=px2']) expect((await pull(q)).some((x) => x.key === 'VST101'), q).toBe(false);
+    // An old pull's cursor passes the tag once a later one follows it: a fresh pull still brings it.
+    await call('PUT', '/api/tags/EMR101', { body: { plate: 'EMR101', kind: 'emergency', createdAt: t(9) } });
+    const old = (await call('GET', '/api/tags?after=0&kinds=px2')).json.cursor;
+    expect((await call('GET', `/api/tags?after=${old}&kinds=px2,visitor`)).json.tags).toEqual([]);
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'VST101')).toMatchObject({ kind: 'visitor', where: tag.where, permit: tag.permit });
+    // A handset that has not heard of the emergency tag: the server keeps it, and sends it back.
+    const kept = (await call('PUT', '/api/tags/EMR101', { body: { ...tag, plate: 'EMR101', createdAt: t(10) } })).json;
+    expect(kept).toMatchObject({ removed: false, kept: { key: 'EMR101', kind: 'emergency' } });
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'EMR101')).toMatchObject({ kind: 'emergency' });
+    await call('PUT', '/api/tags/DIS101', { body: { plate: 'DIS101', kind: 'disability', createdAt: t(9), permit: { expires: '2020-01-31' } } });
+    expect((await call('PUT', '/api/tags/DIS101', { body: { ...tag, plate: 'DIS101', createdAt: t(10) } })).json.kept).toBeUndefined();
+    expect((await pull('&kinds=px2,visitor')).find((x) => x.key === 'DIS101')).toMatchObject({ kind: 'visitor' });
   });
 
   it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
@@ -439,6 +543,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(list.json.tags.find((row: { key: string }) => row.key === 'FRESH01')).toMatchObject({
       kind: 'emergency', createdAt: t(10), sourceScanId: 'new', removedAt: null,
     });
+  });
+
+  it('a late removal takes only the tag it names, before or after its replacement arrives (review on #207)', async () => {
+    const visitor = { kind: 'visitor', createdAt: t(8), sourceScanId: 'v' };
+    const emergency = { kind: 'emergency', createdAt: t(9), sourceScanId: 'e' };
+    const removal = { reason: 'not_confirmed', at: t(10), tagCreatedAt: t(8) };
+    const held = async (key: string) => (await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((row: { key: string }) => row.key === key);
+    const cursor = (await call('GET', '/api/tags/removals?after=0')).json.receiptCursor;
+    await call('PUT', '/api/tags/RPL001', { body: visitor });
+    await call('PUT', '/api/tags/RPL001', { body: emergency });
+    await call('POST', '/api/tags/RPL001/remove', { body: removal });
+    expect(await held('RPL001')).toMatchObject({ kind: 'emergency', removedAt: null });
+    await call('PUT', '/api/tags/RPL002', { body: visitor });
+    await call('POST', '/api/tags/RPL002/remove', { body: removal });
+    expect(await held('RPL002')).toMatchObject({ kind: 'visitor', removedAt: t(10) });
+    expect((await call('PUT', '/api/tags/RPL002', { body: visitor })).json.removed).toBe(true);
+    expect((await call('PUT', '/api/tags/RPL002', { body: emergency })).json.removed).toBe(false);
+    expect(await held('RPL002')).toMatchObject({ kind: 'emergency', removedAt: null });
+    // Other handsets drop only the tag it names.
+    expect((await call('GET', `/api/tags/removals?after=${cursor}`)).json.removals).toEqual([{ key: 'RPL001', removedAt: t(8) }, { key: 'RPL002', removedAt: t(8) }]);
   });
 
   it('retains a removal received before the tag and rejects older uploads', async () => {
@@ -2146,7 +2270,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const row = (await db.query('select kind, source_scan_id, removed_at from plate_tags where key = $1', [tag.key])).rows[0];
     expect(row).toEqual({ kind: 'disability', source_scan_id: 'new-scan', removed_at: null });
     const receipts = (await db.query('select removed_at from plate_tag_removal_receipts where key = $1', [tag.key])).rows;
-    expect(receipts).toEqual([{ removed_at: new Date(removal.at) }]);
+    expect(receipts).toEqual([{ removed_at: new Date(tag.createdAt) }]);
     expect(await getFlag(tag.key)).toMatchObject({ kind: 'disability', createdAt: removal.at + 1 });
     expect(await getFlagRemoval(tag.key)).toBeUndefined();
     expect(await getOutbox()).toEqual([]);

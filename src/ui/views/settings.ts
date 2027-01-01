@@ -118,9 +118,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         await installApk(url);
       } catch (e) {
         if (e instanceof InstallNotAllowed) {
-          app.toast(e.message, 'warn', 6000);
+          app.toast(e.message, 'warn', { ms: 6000, to: '/settings/updates' });
           await openInstallSettings();
-        } else app.toast((e as Error).message || 'The update could not be installed.', 'error');
+        } else app.toast((e as Error).message || 'The update could not be installed.', 'error', { to: '/settings/updates' });
       }
     };
     return html`
@@ -257,7 +257,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       const unusedNote = r.unusedColumns?.length ? ` Columns not used: ${r.unusedColumns.join(', ')}.` : '';
       const protectedNote = kept.length ? ` Kept as tagged: ${kept.map((f) => f.plate).join(', ')}.` : '';
       const removedNote = removed.length ? ` Not re-added: ${removed.map((f) => f.plate).join(', ')}.` : '';
-      app.toast(`${added} permit(s) imported.${protectedNote}${removedNote}${skipped}${unusedNote}`, added ? (skipped || protectedNote || removedNote || unusedNote ? 'warn' : 'success') : 'error');
+      app.toast(`${added} permit(s) imported.${protectedNote}${removedNote}${skipped}${unusedNote}`, added ? (skipped || protectedNote || removedNote || unusedNote ? 'warn' : 'success') : 'error', added ? { to: '/tags' } : {});
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -397,7 +397,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     backendSettingsChanged({ sync: false });
     void reloadAccount();
     if (await runBackendTest())
-      app.toast(backendState().device?.status === 'pending' ? 'Backend saved · awaiting approval.' : 'Backend connected.', 'success');
+      app.toast(backendState().device?.status === 'pending' ? 'Backend saved · awaiting approval.' : 'Backend connected.', 'success', { to: '/settings/connection' });
   };
 
   /** Stop syncing with the saved backend: the URL and token are cleared (queued work stays on the device). */
@@ -417,7 +417,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     holdSync(false);
     backendSettingsChanged();
     void reloadAccount();
-    app.toast('Disconnected · sync off.', 'success');
+    app.toast('Disconnected · sync off.', 'success', { to: '/settings/connection' });
     app.update();
   };
 
@@ -455,10 +455,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <div class="mt-2 grid grid-cols-2 gap-2">
               <button type="button" class="btn-secondary" data-testid="backend-held-here" @click=${async () => { const destination = app.settings.backendUrl;
                 if (!await app.confirm({ title: 'Send held records here?', body: `Confirm that these ${b.elsewhere} record(s) belong to ${destination}.`, confirmLabel: 'Send here' }) || destination !== app.settings.backendUrl) return;
-                app.toast(`${await releaseHeldRecords('here')} record(s) queued.`, 'info'); }}>Send them here</button>
+                app.toast(`${await releaseHeldRecords('here')} record(s) queued.`, 'info', { to: '/settings/connection' }); }}>Send them here</button>
               <button type="button" class="btn-ghost" data-testid="backend-held-discard" @click=${async () => {
                 if (!await app.confirm({ title: 'Stop holding these records?', body: `The ${b.elsewhere} record(s) stay on this device but are no longer queued for any server.`, confirmLabel: 'Stop holding' })) return;
-                app.toast(`${await releaseHeldRecords('discard')} record(s) no longer queued.`, 'info'); }}>Stop holding</button>
+                app.toast(`${await releaseHeldRecords('discard')} record(s) no longer queued.`, 'info', { to: '/settings/connection' }); }}>Stop holding</button>
             </div>
           </div>` : nothing}
           ${b.refused?.length ? html`<details class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-refused-list">
@@ -486,7 +486,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       </label>
       <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const destination = app.settings.backendUrl;
         if (!await app.confirm({ title: 'Send all records?', body: `Confirm that this device and any restored records belong to ${destination}. Check for newer server edits before sending.`, confirmLabel: 'Send all' }) || destination !== app.settings.backendUrl) return;
-        const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info'); void syncNow(); }}>Send every record on this device</button>
+        const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info', { to: '/settings/connection' }); void syncNow(); }}>Send every record on this device</button>
     </section>`;
   };
 

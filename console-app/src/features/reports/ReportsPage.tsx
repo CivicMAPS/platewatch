@@ -7,10 +7,13 @@ import { AuthImage, Card, MapLink, Muted, Pill, Table, stamp, useToast, type Ton
 import { api } from '../../lib/api';
 import { PersonTrail } from '../audit/PersonTrail';
 import { isManager, useAuth } from '../auth/auth-context';
+import type { OpenedKerb } from '../lists/KerbEdit';
 import { fetchAllLists, type ListsResponse } from '../lists/listLogic';
 import type { RosterResponse } from '../roster/rosterLogic';
+import { kerbLines } from '../../../../src/lib/signForm';
+import { useSign } from './readSign';
 import {
-  alsoReported, betweenText, closeProblem, filterReports, kindLabel, linkCandidates, outcomeLine, reportCounts, SHOWS, sideText,
+  alsoReported, betweenText, closeProblem, filterReports, isKerbType, kindLabel, linkCandidates, linkWarning, outcomeLine, photoPath, reportCounts, SHOWS, sideText,
   type Report, type ReportShow, type ReportsResponse,
 } from './reportLogic';
 import { keptState } from '../../lib/kept';
@@ -26,7 +29,7 @@ const KindTag = ({ r }: { r: Report }) =>
  * Lists › Reports (decision 3c; designs approved as decision 3d, `ws1/designs/reports-*`). Officers
  * report a missing list, or a kerb list's missing restrictions, from the handset. A manager publishes
  * the kerb list from the report (decision 3f), links the report to a list already published, or
- * closes it with a reason; each report keeps its
+ * closes it with a reason; a settled report can be opened again. Each report keeps its
  * own audit trail. Status shows only under All: elsewhere it would repeat the filter.
  */
 export default function ReportsPage() {
@@ -114,6 +117,12 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
   const [listId, setListId] = useState('');
   const lists = useQuery({ queryKey: ['lists'], enabled: mode === 'link', queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const candidates = useMemo(() => linkCandidates(lists.data?.lists ?? [], r, search), [lists.data, r, search]);
+  // The list chosen, against the sign in the photo: linking one without the sign leaves it unpublished.
+  const list = useQuery({ queryKey: ['report-link', listId], enabled: mode === 'link' && !!listId, queryFn: () => api<OpenedKerb>('GET', `/api/console/lists/${encodeURIComponent(listId)}`) });
+  const sign = useSign(r, mode === 'link');
+  const checked = list.data && !sign.isLoading ? list.data : undefined;
+  const warning = checked ? linkWarning(checked.list, sign.data ?? []) : null;
+  const unread = !!checked && !sign.data?.some((s) => s.kind);
   const done = (msg: string) => {
     toast(msg);
     setMode('view');
@@ -131,12 +140,18 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
     onSuccess: () => done('Report linked to its published list.'),
     onError: (e: unknown) => toast((e as Error).message),
   });
+  const reopen = useMutation({
+    mutationFn: () => api('POST', `/api/console/restriction-reports/${encodeURIComponent(r.id)}/reopen`),
+    onSuccess: () => done('Report reopened.'),
+    onError: (e: unknown) => toast((e as Error).message),
+  });
+  const onKerb = r.status === 'published' && isKerbType(r.publishedListType);
   const others = alsoReported(r, all);
   const row = (k: string, v: React.ReactNode, testId?: string) => <><dt className="text-civic-neutral-500">{k}</dt><dd data-testid={testId}>{v}</dd></>;
 
   return (
     <div className="grid gap-4">
-      <div className="report-photo"><AuthImage path={`/api/console/restriction-reports/${encodeURIComponent(r.id)}/photo`} caption="Parking sign" /></div>
+      <div className="report-photo"><AuthImage path={photoPath(r)} caption="Parking sign" /></div>
       <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-sm">
         {row('Street', [r.street, r.suburb].filter(Boolean).join(', '))}
         {row('From – To', betweenText(r))}
@@ -146,6 +161,9 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
         {row('Officer', officer(r.officerNumber))}
         {row('Reported', <span className="whitespace-nowrap">{stamp(r.reportedAt)}{r.location?.accuracyM ? ` · ±${Math.round(r.location.accuracyM)} m` : ''} <MapLink l={r.location} /></span>)}
         {r.status !== 'open' ? row('Outcome', outcomeLine(r, reasons), 'report-outcome') : null}
+        {r.status === 'published' ? row('On the list', onKerb
+          ? r.publishedSigns.length ? <ul className="grid gap-0.5 text-sm">{r.publishedSigns.map((s, i) => <li key={i}>{s}</li>)}</ul> : <b className="text-status-emergency">No restrictions</b>
+          : <b className="text-status-emergency">{r.publishedListType ? 'This is a vehicle list, not a kerb' : 'The list has been deleted'}</b>, 'report-signs') : null}
         {others.length ? row('Also reported', <span data-testid="report-also">{others.map((o) => `${stamp(o.receivedAt).slice(0, 5)} by ${o.officerNumber ?? '—'}${o.status === 'open' ? '' : ` (${outcomeLine(o, reasons).toLowerCase()})`}`).join('; ')}</span>) : null}
       </dl>
 
@@ -172,8 +190,16 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
             <option value="">{lists.isLoading ? 'Loading…' : candidates.length ? 'Choose the list…' : 'No published list matches'}</option>
             {candidates.map((l) => <option key={l.id} value={l.id}>{l.name ?? l.id}</option>)}
           </Select>
+          {listId ? (
+            <div className="grid gap-1 text-sm" data-testid="report-link-check" data-state={checked ? 'checked' : 'checking'}>
+              {list.error ? <span className="text-status-emergency">{(list.error as Error).message}</span>
+                : !checked ? <Muted>Checking the list against the sign…</Muted>
+                : warning ? <b role="alert" className="text-status-emergency" data-testid="report-link-warning">{warning}</b>
+                : <span>On this list: {kerbLines(checked.list).join('; ')}.{unread ? ' The sign in the photo could not be read: check it yourself.' : ''}</span>}
+            </div>
+          ) : null}
           <div className="flex gap-2">
-            <Button kind="primary" data-testid="report-link-confirm" disabled={!listId || link.isPending} onClick={() => link.mutate()}>Link list</Button>
+            <Button kind="primary" data-testid="report-link-confirm" disabled={!checked || link.isPending} onClick={() => link.mutate()}>{warning ? 'Link anyway' : 'Link list'}</Button>
             <Button onClick={() => setMode('view')}>Cancel</Button>
           </div>
         </div>
@@ -186,6 +212,12 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
           <Button kind="primary" data-testid="report-publish" onClick={() => navigate(`/reports/${encodeURIComponent(r.id)}/publish`)}>Publish list…</Button>
           <Button data-testid="report-link" onClick={() => { setSearch(''); setListId(''); setMode('link'); }}>Link published list…</Button>
           <Button data-testid="report-close" onClick={() => { setReason(''); setNote(''); setMode('close'); }}>Close…</Button>
+        </div>
+      ) : null}
+      {r.status !== 'open' && (mgr || onKerb) ? (
+        <div className="flex flex-wrap gap-2 border-t border-civic-neutral-200 pt-3" data-testid="report-settled-actions">
+          {onKerb ? <Button data-testid="report-open-list" onClick={() => navigate(`/lists/${encodeURIComponent(r.publishedListId!)}`)}>Open list</Button> : null}
+          {mgr ? <Button data-testid="report-reopen" disabled={reopen.isPending} onClick={() => reopen.mutate()}>Reopen report</Button> : null}
         </div>
       ) : null}
     </div>

@@ -11,6 +11,8 @@ import { redSignOf } from './restriction';
 import { formatClock, formatUntil } from './time';
 import type { RestrictionInstance } from './restriction';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
+import { zoneTagText } from './dismissal';
+import type { PlateFlag } from './types';
 
 /** Results that pause the run until the officer acts or decides. */
 export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'no_permit' | 'offence' | 'red_sign';
@@ -149,7 +151,7 @@ const firstLine = (s: string | undefined, max = 60) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false, now = Date.now()): AlertSpec {
+export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false, now = Date.now(), tag?: PlateFlag): AlertSpec {
   switch (v.kind) {
     case 'hot': {
       const hit = hotHits.find((h) => h.strength === 'exact');
@@ -182,7 +184,7 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
       return {
         id, plate, tone: 'alert',
         title: `${PERMIT_ZONE_CODE} · ${PERMIT_ZONE_LABEL}`,
-        detail: permitOnRecord ? 'Permit on record does not cover this zone now. Check the vehicle' : 'No permit on record. Check for a displayed or visitor permit',
+        detail: tag ? zoneTagText(tag) : permitOnRecord ? 'Permit on record does not cover this zone now. Check the vehicle' : 'No permit on record. Check for a displayed or visitor permit',
         buttons: [
           { id: 'check_vehicle', label: 'Check vehicle', style: 'primary' },
           { id: 'visitor_permit', label: 'Visitor permit displayed', style: 'secondary' },
@@ -284,6 +286,9 @@ export function redSignAlertKey(listId: string, v: Extract<PatrolVerdict, { leve
 
 /** A permit is held for the plate (one that does not count here, for a 728 alert). */
 export const permitOnRecord = (d: Decision): boolean => permitHits(d).length > 0;
+
+/** The tag that asks for a check with a 728 alert. */
+export const zoneTagOf = (d: Decision): PlateFlag | undefined => (d.kind === 'permit_unconfirmed' || d.kind === 'zone_permits' ? d.tag : undefined);
 
 /** The first expired permit number behind a decision, for the banner. */
 export function expiredPermitNo(d: Decision): string | undefined {

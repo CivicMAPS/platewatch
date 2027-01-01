@@ -80,9 +80,13 @@ export function pinnedApi() {
   };
 }
 
-/** An authenticated image (evidence, thumbnails) as an object URL; null when it is not there. */
-export async function imageUrl(path: string): Promise<string | null> {
+/** An authenticated image (evidence, thumbnails); null when it is not there. */
+export async function imageBlob(path: string): Promise<Blob | null> {
   const res = await fetch(path, { headers: authHeaders(current) });
-  if (!res.ok) return null;
-  return URL.createObjectURL(await res.blob());
+  return res.ok ? res.blob() : null;
+}
+/** The same as an object URL. */
+export async function imageUrl(path: string): Promise<string | null> {
+  const blob = await imageBlob(path);
+  return blob && URL.createObjectURL(blob);
 }

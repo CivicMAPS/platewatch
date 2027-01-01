@@ -387,14 +387,14 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       urls.revokeAll();
     },
     render() {
-      if (!list) return html`${header({ title: 'Loading…', back: () => app.navigate('/lists') })}`;
+      if (!list) return html`${header({ title: 'Loading…', back: () => app.back('/lists') })}`;
       const l = list;
       const now = Date.now();
       const perm = listPermissions(l, policy, now);
       return html`${header({
           title: l.name,
           subtitle: LIST_TYPE_META[l.type].label,
-          back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate('/lists'),
+          back: () => app.back(location.hash.endsWith('?from=map') ? '/map' : '/lists'),
           actions: html`${l.type === 'timed' || l.type === 'permit_zone' ? html`<button class="btn-chrome" aria-label="Show on map" data-testid="list-map" @click=${() => app.navigate(`/map?list=${encodeURIComponent(l.id)}`)}>${icon('map')}</button>` : nothing}
           ${perm.edit ? html`<button type="button" class="btn-chrome" aria-label="Edit list" data-testid="edit-list" @click=${() => app.navigate(`/list/${l.id}/edit`)}>${icon('edit')}</button>` : nothing}`,
         })}

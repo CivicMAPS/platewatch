@@ -323,7 +323,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
     app.update();
     try {
       await putList(cleaned);
-      app.toast(`${LIST_TYPE_META[cleaned.type].label} saved.`, 'success');
+      app.toast(`${LIST_TYPE_META[cleaned.type].label} saved.`, 'success', { lists: [cleaned.id] });
       app.navigate(`/list/${cleaned.id}`, true);
     } catch (e) {
       app.toast(`Save failed: ${(e as Error).message}`, 'error');

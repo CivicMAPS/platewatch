@@ -6,7 +6,8 @@
  * - area: `pe:<patrol zone>` or `rp:<residential parking area>`, read from this branch's lists;
  * - type: an offence code (an infringement issued from the sighting, or an official warning) or a
  *   scan outcome (Overstay, Valid permit, Within allowance, Recorded);
- * - officer: the officer number the scan is credited to.
+ * - officer: the officer number the scan is credited to;
+ * - plate: one vehicle's sightings (Tagged vehicles, for a tag with no sighting behind it).
  *
  * `GET /api/console/sightings/filters` lists the choices, built from this branch's own data at
  * request time. Every query runs in the console's context, so nothing from another branch or
@@ -19,6 +20,7 @@ import { HttpError, send, type Ctx, type Router } from './http';
 import type { PhotoStorage } from './photoStorage';
 import { councilDay } from './safety';
 import { offenceLabel, type OffenceCode } from '../src/lib/offence';
+import { normalisePlate, plateKey } from '../src/lib/plate';
 
 export const OFFENCE_TYPES = ['701', '702', '728', '621'] as const satisfies readonly OffenceCode[];
 export const OUTCOME_TYPES = { overstay: 'Overstay', permit_valid: 'Valid permit', within_allowance: 'Within allowance', recorded: 'Recorded' } as const;
@@ -34,6 +36,8 @@ export interface SightingsQuery {
   area?: { kind: 'pe' | 'rp'; value: string };
   type?: SightingType;
   officer?: string;
+  /** The plate's key (`plateKey`). */
+  plate?: string;
 }
 
 const bad = (message: string) => new HttpError(400, 'invalid', message);
@@ -89,6 +93,12 @@ export function parseSightingsQuery(p: URLSearchParams, today: string): Sighting
     if (!/^[A-Za-z0-9-]{1,16}$/.test(officer)) throw bad('officer must be an officer number.');
     q.officer = officer;
   }
+  const plate = one('plate');
+  if (plate !== undefined) {
+    const key = plate.length <= 16 ? plateKey(normalisePlate(plate)) : '';
+    if (!key) throw bad('plate must be a registration.');
+    q.plate = key;
+  }
   return q;
 }
 
@@ -116,6 +126,7 @@ export function sightingsWhere(q: SightingsQuery, timeZone: string, schema?: str
     and.push(`(exists (select 1 from ${t('infringements')} i where i.scan_id = s.id and i.offence_code = ${code} and i.status not in ('allocated', 'cancelled')) or s.data->'warning'->>'offenceCode' = ${code})`);
   } else if (q.type) and.push(`s.outcome = ${$(q.type)}`);
   if (q.officer) and.push(`s.officer_number = ${$(q.officer)}`);
+  if (q.plate) and.push(`s.plate_key = ${$(q.plate)}`);
   return { sql: and.length ? `where ${and.join(' and ')}` : '', params };
 }
 

@@ -19,7 +19,7 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
-import { scanOfficer, verifiedOfficer } from './scanOfficer';
+import { scanOfficer, taggingOfficer, verifiedOfficer } from './scanOfficer';
 import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
@@ -35,6 +35,7 @@ import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
 import { registerPay, type PayConfig } from './pay/portal';
 import type { PhotoStorage } from './photoStorage';
 import { registerPublicNotices } from './publicNotices';
+import { kerbLines } from '../src/lib/signForm';
 import type { StripeClient, StripeConfig } from './stripe';
 import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
 
@@ -227,6 +228,11 @@ export function createApp(db: Db, cfg: Config) {
     // Never refuse a Code 1 for want of an officer number: it is raised as "unknown" (device key kept).
     return row?.officer_number?.trim() || 'unknown';
   };
+  /** `deviceOfficer`, or null where no number is known. */
+  const knownOfficer = async (c: Ctx): Promise<string | null> => {
+    const officer = await deviceOfficer(c);
+    return officer === 'unknown' ? null : officer;
+  };
   /** Audited as the console staff member, else as `self` (an officer acting from their own handset), else "system". */
   const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) =>
     db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : self?.actor ?? 'system', c.staff?.role ?? self?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
@@ -281,7 +287,7 @@ export function createApp(db: Db, cfg: Config) {
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
     // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
-    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'handoff-1.3', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', 'visitor-tags', ...(cfg.testIssues ? ['test-issues'] : [])];
     const w = cfg.watchdog?.();
     // Public: the error itself, which can name a hit or an alert, is in the server log only (review PW12).
     // A pass runs every 5 s; a minute without one means hits the handsets could not report are not being raised.
@@ -614,7 +620,8 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
-  const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
+  const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit', 'visitor'];
+  const tagOut = (t: any) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined });
   const TAG_STATES = ['VIC', 'NSW', 'QLD', 'SA', 'WA', 'TAS', 'ACT', 'NT'];
   const TAG_PERMIT_TYPES = ['RPA', 'RSP', 'RP', 'FS', 'CS'];
   /**
@@ -670,17 +677,28 @@ export function createApp(db: Db, cfg: Config) {
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
     const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown; permit?: unknown; source?: string }>();
     const kind = need(str(b.kind, 16), 'kind');
-    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit) required.');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit / visitor) required.');
     // Permit details are kept for disability / PX2 tags and for permits added at the vehicle.
-    const permitTag = kind === 'disability' || kind === 'px2' || (kind === 'permit' && b.source === 'manual');
+    const permitTag = kind === 'disability' || kind === 'px2' || kind === 'visitor' || (kind === 'permit' && b.source === 'manual');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
+    // The signed-in officer, else the handset's own: as a scan's uploader is known.
+    const officer = await knownOfficer(c);
+    let kept: ReturnType<typeof tagOut> | undefined;
     const removed = await changeTags(async (q) => {
       const tombstone = await q.query(
         'select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0) limit 1',
         [key, createdAt],
       );
       if (tombstone.rowCount) return true;
+      // One tag per plate: a visitor tag does not replace another kind still in use, which goes back to
+      // a handset that had not heard of it. A permit's last day is a day later at most in UTC.
+      if (kind === 'visitor') {
+        const other = (await q.query("select * from plate_tags where key = $1 and kind <> 'visitor' and removed_at is null", [key])).rows[0];
+        const seen = str(b.confirmedDay, 10) || new Date(createdAt).toISOString().slice(0, 10);
+        if (other && !(other.tag_permit?.expires && other.tag_permit.expires < seen)) { kept = tagOut(other); return false; }
+      }
+      // Past the receipts above, a tag newer than the row was never removed: it brings the plate back.
       const row = (await q.query<{ removed: boolean }>(
       `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where, tag_permit, tag_source)
        values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11)
@@ -698,36 +716,41 @@ export function createApp(db: Db, cfg: Config) {
          source_scan_id = case when excluded.created_at > plate_tags.created_at then excluded.source_scan_id else plate_tags.source_scan_id end,
          officer_number = case when excluded.created_at > plate_tags.created_at then excluded.officer_number else plate_tags.officer_number end,
          device_key_id = case when excluded.created_at > plate_tags.created_at then excluded.device_key_id else plate_tags.device_key_id end,
-         removed_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_at end,
-         removed_by = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_by end,
-         removal_reason = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_reason end,
-         removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
+         removed_at = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removed_at end,
+         removed_by = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removed_by end,
+         removal_reason = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removal_reason end,
+         removal_note = case when excluded.created_at > plate_tags.created_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
-      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null,
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, officer, keyId, kind === 'permit' || kind === 'visitor' ? tagWhere(b.where) : null,
         permitTag ? tagPermit(b.permit) : null, permitTag && b.source === 'manual' ? 'manual' : null],
       )).rows[0];
       return !!row?.removed;
     });
     // permits: this server keeps PX2 and permit details (older servers dropped them and said nothing).
     // fieldPermits: and the details of permits added at the vehicle.
-    return { key, removed, permits: true, fieldPermits: true };
+    return { key, removed, permits: true, fieldPermits: true, ...(kind === 'visitor' ? { visitors: true } : {}), ...(kept ? { kept } : {}) };
   });
 
-  /** A tag removed on a handset (not confirmed at a vehicle check). */
+  /**
+   * A tag removed on a handset (not confirmed at a vehicle check). `tagCreatedAt` is the tag it removed:
+   * one made after that stays, however late the removal arrives. Older handsets send only the time.
+   */
   r.on('POST', '/api/tags/:key/remove', async (c) => {
     await needDevice(c);
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
     if (!key) throw new HttpError(400, 'tag', 'Plate required.');
-    const b = await c.body<{ reason?: string; at?: number }>();
+    const b = await c.body<{ reason?: string; at?: number; tagCreatedAt?: number }>();
     const reason = str(b.reason, 32);
     if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
     const at = num(b.at) ?? cfg.now?.() ?? Date.now();
+    const upTo = Math.min(at, num(b.tagCreatedAt) ?? at);
+    const officer = await knownOfficer(c);
     await changeTags(async (q) => {
       await q.query(
         `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
-         where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
-        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
+         where key = $1 and removed_at is null and created_at <= to_timestamp($5 / 1000.0)`,
+        [key, at, `officer ${officer ?? ''}`.trim(), reason, upTo],
       );
       await q.query(
         `insert into plate_tag_removal_receipts (key, removed_at)
@@ -735,7 +758,7 @@ export function createApp(db: Db, cfg: Config) {
          where not exists (
            select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0)
          )`,
-        [key, at],
+        [key, upTo],
       );
     });
     return { key, removed: true };
@@ -765,16 +788,18 @@ export function createApp(db: Db, cfg: Config) {
   /**
    * WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset.
    * PX2 tags go only to handsets that say they understand them (`kinds=px2`): a handset from before
-   * PX2 would read the unknown kind as a full exemption and start no clock.
+   * PX2 would read the unknown kind as a full exemption and start no clock. Visitor permit tags the
+   * same way (`kinds=visitor`, owner 29/12/2026).
    */
   r.on('GET', '/api/tags', async (c) => {
     await needDevice(c);
     const after = Number(c.url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag cursor.');
-    const px2 = (c.url.searchParams.get('kinds') ?? '').split(',').includes('px2');
-    const { rows } = await db.query(`select * from plate_tags where change_no > $1 ${px2 ? '' : "and kind <> 'px2'"} order by change_no limit 500`, [after]);
+    const asked = (c.url.searchParams.get('kinds') ?? '').split(',');
+    const unasked = ['px2', 'visitor'].filter((k) => !asked.includes(k));
+    const { rows } = await db.query(`select * from plate_tags where change_no > $1 and kind <> all($2::text[]) order by change_no limit 500`, [after, unasked]);
     return {
-      tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined, removedAt: ms(t.removed_at) })),
+      tags: rows.map((t) => ({ ...tagOut(t), removedAt: ms(t.removed_at) })),
       cursor: rows.length ? Number(rows.at(-1).change_no) : after,
       more: rows.length === 500,
     };
@@ -782,9 +807,14 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/tags', async (c) => {
     await staffAuth(c);
-    const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
+    // The sighting behind a tag, while it is held here under the tag's plate.
+    const rows = await db.query(
+      `select t.*, s.id is not null as has_sighting, s.officer_number as scan_officer, s.officer_source as scan_officer_source,
+         s.data->'fieldPermit' as field_permit
+       from plate_tags t left join scans s on s.id = t.source_scan_id and s.plate_key = t.key
+       order by (t.removed_at is null) desc, coalesce(t.removed_at, t.created_at) desc limit 500`);
     return {
-      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: taggingOfficer(t), sourceScanId: t.source_scan_id, hasSighting: t.has_sighting, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
       reasons: TAG_REMOVAL_REASONS,
     };
   });
@@ -1195,10 +1225,13 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
+  /** Lists of a kerb, which a report may be linked to; the others are of vehicles. */
+  const KERB_TYPES = ['timed', 'permit_zone'];
   r.on('GET', '/api/console/restriction-reports', async (c) => {
     await staffAuth(c);
     const rows = await db.query(`select r.id, r.kind, r.officer_number, r.list_id, r.display_id, r.road_segment_id, r.street, r.from_street, r.to_street, r.suburb, r.listed_side, r.side, r.note, r.lat, r.lng, r.accuracy_m,
-        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name
+        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name,
+        case when l.deleted_at is null then l.type end as published_list_type, jsonb_build_object('type', l.type, 'restrictions', l.body->'restrictions', 'untimedControls', l.body->'untimedControls', 'schedule', l.body->'schedule') as published_signs
       from restriction_reports r left join lists l on l.id = r.published_list_id order by r.received_at desc limit 300`);
     return {
       reports: rows.rows.map((x) => ({
@@ -1206,6 +1239,8 @@ export function createApp(db: Db, cfg: Config) {
         listedSide: x.listed_side, side: x.side, sideCorrected: x.listed_side !== null && x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
         photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
         resolvedAt: ms(x.resolved_at), resolvedBy: x.resolved_by, publishedListId: x.published_list_id, publishedListName: x.published_list_name ?? null,
+        // What the list holds now, in the sign's words; the type is null once the list is deleted. A report may have been linked to a vehicle list before that was refused.
+        publishedListType: x.published_list_type ?? null, publishedSigns: KERB_TYPES.includes(x.published_list_type) ? kerbLines(x.published_signs) : [],
         closeReason: x.close_reason, closeNote: x.close_note,
       })),
       closeReasons: REPORT_CLOSE_REASONS,
@@ -1237,9 +1272,26 @@ export function createApp(db: Db, cfg: Config) {
     const id = need(str(c.params.id, 64), 'id');
     const b = await c.body<{ listId?: string }>();
     const listId = need(str(b.listId, 128), 'listId');
-    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and deleted_at is null", [listId])).rowCount;
+    // A kerb list only: against a vehicle list the report would leave Open with its restriction still missing.
+    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and type = any($2::text[]) and deleted_at is null", [listId, KERB_TYPES])).rowCount;
     if (!list) throw new HttpError(422, 'list', 'Link a kerb list published from the console.');
     return settleReport(c, id, { status: 'published', listId });
+  });
+
+  /** A settled report opened again (owner 01/01/2027). Its list keeps what was published; the trail keeps how it was settled. */
+  r.on('POST', '/api/console/restriction-reports/:id/reopen', async (c) => {
+    await staffAuth(c, MANAGER_ROLES);
+    const id = need(str(c.params.id, 64), 'id');
+    const was = (await db.query<{ status: string; published_list_id: string | null; close_reason: string | null }>(
+      `with was as (select id, status, published_list_id, close_reason from restriction_reports where id = $1 and status <> 'open' for update)
+       update restriction_reports r set status = 'open', resolved_at = null, resolved_by = null, published_list_id = null, close_reason = null, close_note = null
+       from was where r.id = was.id returning was.status, was.published_list_id, was.close_reason`, [id])).rows[0];
+    if (!was) {
+      const exists = (await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount;
+      throw exists ? new HttpError(409, 'open', 'This report is already open.') : new HttpError(404, 'not_found', 'No such report.');
+    }
+    await audit(c, 'report_reopened', 'restriction_report', id, { was: was.status, ...(was.published_list_id ? { listId: was.published_list_id } : {}), ...(was.close_reason ? { reason: was.close_reason } : {}) });
+    return { id, status: 'open' };
   });
 
   r.on('POST', '/api/console/restriction-reports/:id/close', async (c) => {
@@ -1464,9 +1516,12 @@ export function createApp(db: Db, cfg: Config) {
     "connect-src 'self' https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
     "font-src 'self' https://fonts.gstatic.com",
     'frame-src *.google.com',
-    'worker-src blob:',
+    // Ours reads reported signs (/console/ocr/); blob: is Google's.
+    "worker-src 'self' blob:",
     "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
   ].join('; ');
+  /** The text reader's own worker (console OCR files): it compiles its WebAssembly and loads only its own files. */
+  const OCR_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
   /** The portal: one page for every branch, at /pay/<council>/<branch>/ (this context's only). */
   const payPage = cfg.pay ? `/pay/${cfg.council}/${cfg.pay.branchKey}` : null;
 
@@ -1558,7 +1613,7 @@ export function createApp(db: Db, cfg: Config) {
             'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consolePageCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
           });
         }
-        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
+        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': rel.startsWith('ocr/') ? OCR_CSP : CONSOLE_CSP, 'Cache-Control': /^(assets|ocr\/[0-9a-f]{64})\//.test(rel) ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (cfg.appDir && (await serveFile(res, cfg.appDir, decodeURIComponent(url.pathname), 'index.html'))) return;

@@ -1,11 +1,11 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
-import { allowanceEnd, offenceFor, type OffenceOffer } from '../lib/offence';
+import { allowanceEnd, issueLockedMs, offenceFor, type OffenceOffer } from '../lib/offence';
 import { canActOnSighting, timingState } from '../lib/recordSummary';
 import { spaceTypeOf } from '../lib/restriction';
 import { formatClock, formatDuration } from '../lib/time';
 import type { Observation, ScanRecord, TimedRestriction } from '../lib/types';
-import { icon, statusPill } from './components';
+import { icon, plateBadge, statusPill } from './components';
 
 function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -24,7 +24,7 @@ function barPart(duration: number, colour: string) {
   })}></span>`;
 }
 
-export function recordSightingCard({ scan, timing, now, restriction, photo, offer, canIssue, paymentNeedsEvidence, rescan, vehicleLeft, issue, dismiss }: {
+export function recordSightingCard({ scan, timing, now, restriction, photo, offer, canIssue, needsEvidence, rescan, vehicleLeft, issue, dismiss }: {
   scan: ScanRecord;
   timing: Observation;
   now: number;
@@ -32,7 +32,8 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   photo?: string;
   offer: OffenceOffer | null;
   canIssue: boolean;
-  paymentNeedsEvidence: boolean;
+  /** The offer cannot be issued without a photo of the vehicle, or of the expired ticket. */
+  needsEvidence: boolean;
   rescan?: () => void;
   vehicleLeft: () => void;
   issue: () => void;
@@ -50,8 +51,10 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const nowOffer = state === 'running' ? offenceFor(timing, now) : null;
   const checkPayment = !offer && nowOffer?.code === '702' && nowOffer.internalVariant === 'expired_session' && !scan.paymentConflict && !scan.paymentAlertDismissedAt;
   const open = canActOnSighting(scan, timing, now);
-  const paymentAction = open && !overdue && !!offer;
-  const paymentTone = 'chip border-red-400 bg-red-100 text-xs font-bold uppercase text-red-800';
+  const overstayAction = open && (offer?.code === '701' || offer?.code === '621');
+  const locked = issueLockedMs(offer, now) > 0;
+  const paymentAction = open && !overdue && offer?.code === '702';
+  const paymentTone = 'chip border-alert-border bg-alert-bg text-xs font-bold uppercase text-alert-strong';
   const status = overdue ? statusPill('overdue', `Overdue +${elapsed(now - deadline)}`)
     : scan.infringement?.status === 'issued' ? statusPill('reviewed', 'PIN issued')
     : state === 'dismissed' || scan.paymentAlertDismissedAt ? statusPill('dismissed', 'Alert dismissed')
@@ -69,7 +72,7 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const showPaidTo = !overdue && paidTo !== undefined && paidTo !== limit;
   const moments = [
     { at: first, label: 'Seen', tone: '' },
-    ...(showPaidTo ? [{ at: paidTo, label: 'Paid to', tone: unpaid ? 'text-red-700 dark:text-red-300' : '' }] : []),
+    ...(showPaidTo ? [{ at: paidTo, label: 'Paid to', tone: unpaid ? 'text-alert-strong' : '' }] : []),
     ...(limit !== undefined ? [{
       at: overdue && paidTo !== limit ? deadline : limit, label: paidTo === limit ? 'Paid & limit' : overdue ? 'Expired' : 'Limit',
       tone: overdue ? 'text-alert-strong' : 'text-neutral-600',
@@ -79,9 +82,9 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
   const base = overdue ? Math.min(end, Math.max(first, deadline)) : unpaid ? Math.min(end, Math.max(first, paidTo)) : captured;
   const progress = overdue ? now : unpaid ? captured : base;
   const space = restriction ? spaceTypeOf(restriction) : scan.payment?.source;
-  const rescanLabel = timing.redSign ? 'Re-scan' : overdue ? 'Re-scan for overstay' : 'Re-scan for payment';
+  const rescanLabel = timing.redSign || overstayAction ? 'Re-scan' : overdue ? 'Re-scan for overstay' : 'Re-scan for payment';
 
-  return html`<section class="card mt-4 min-w-0 rounded-xl" aria-label="Sighting timing" data-testid="record-sighting-card">
+  return html`<section class="card my-3 min-w-0 rounded-xl" aria-label="Sighting timing" data-testid="record-sighting-card">
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div class="flex min-w-0 items-center gap-3">
         <div class="shrink-0 text-center leading-tight text-active-strong">
@@ -101,10 +104,8 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
           : html`<div class="grid gap-x-1 ${moments.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}">
               ${moments.map((item, i) => html`<p class=${`font-plate text-sm font-bold sm:text-lg ${item.tone} ${i === 0 ? '' : i === moments.length - 1 ? 'text-right' : 'text-center'}`}>${clock(item.at, moments.length === 2)}</p>`)}
               <div class="col-span-full my-1.5 flex h-2 overflow-hidden rounded-full bg-surface-sunken" aria-hidden="true">
-                ${barPart(base - first, 'bg-slate-600')}
-                ${barPart(progress - base, overdue
-                  ? 'bg-amber-400 bg-[repeating-linear-gradient(135deg,transparent_0_5px,#f59e0b_5px_10px)]'
-                  : 'bg-red-400 bg-[repeating-linear-gradient(135deg,transparent_0_5px,#ef4444_5px_10px)]')}
+                ${barPart(base - first, 'bg-neutral-600')}
+                ${barPart(progress - base, 'bg-alert-border bg-[repeating-linear-gradient(135deg,transparent_0_5px,var(--status-alert)_5px_10px)]')}
                 ${barPart(end - progress, 'bg-surface-sunken')}
               </div>
               ${moments.map((item, i) => html`<p class=${`text-xs ${item.tone || 'text-neutral-600'} ${i === 0 ? '' : i === moments.length - 1 ? 'text-right' : 'text-center'}`}>${item.label}</p>`)}
@@ -113,14 +114,42 @@ export function recordSightingCard({ scan, timing, now, restriction, photo, offe
     </div>
     ${timing.closedReason === 'seen_elsewhere' ? html`<p class="mt-2 text-sm" data-testid="timing-seen-elsewhere">Closed · seen elsewhere${timing.closedByScanId ? html` · <a class="link" href="#/record/${timing.closedByScanId}">View scan</a>` : nothing}</p>` : nothing}
     ${open ? html`<div class="mt-4 flex flex-wrap gap-2">
+      ${overstayAction && canIssue
+        ? html`<button type="button" class="btn-primary w-full" data-testid=${`record-issue-${offer.code}`} @click=${issue}>${locked ? 'Prepare' : 'Issue'} infringement · ${offer.code} →</button>
+          ${locked ? html`<p class="w-full text-sm" data-testid="record-issue-from">Can issue from <span class="font-plate">${formatClock(offer.issueFrom!)}</span></p>` : nothing}`
+        : nothing}
+      ${overstayAction && needsEvidence ? html`<p class="w-full text-sm">Capture a photo before issuing an infringement.</p>` : nothing}
       ${paymentAction && canIssue
-        ? html`<button type="button" class="btn flex-1 bg-red-700 px-2 text-sm text-white uppercase hover:bg-red-800" data-testid="record-issue-702" @click=${issue}>${icon('file', 'h-4 w-4 shrink-0')}Issue 702 PIN</button>`
-        : (overdue || checkPayment || (paymentAction && paymentNeedsEvidence)) && rescan
-          ? html`<button type="button" class="btn flex-1 bg-amber-800 px-2 text-sm text-white hover:bg-amber-900" data-testid="record-rescan" @click=${rescan}>${icon('scan', 'h-4 w-4 shrink-0')}${rescanLabel}</button>`
+        ? html`<button type="button" class="btn-primary flex-1 px-2 text-sm uppercase" data-testid="record-issue-702" @click=${issue}>${icon('file', 'h-4 w-4 shrink-0')}Issue 702 PIN</button>`
+        : (overdue || checkPayment || (paymentAction && needsEvidence)) && rescan
+          ? html`<button type="button" class=${`${overstayAction && canIssue ? 'btn-secondary' : 'btn-primary'} flex-1 px-2 text-sm`} data-testid="record-rescan" @click=${rescan}>${icon('scan', 'h-4 w-4 shrink-0')}${rescanLabel}</button>`
           : nothing}
       ${paymentAction
         ? html`<button type="button" class="btn-secondary flex-1 px-2 text-sm" data-testid="record-dismiss-payment" @click=${dismiss}>Dismiss</button>`
         : html`<button type="button" class="btn-secondary flex-1 px-2 text-sm" data-testid="record-vehicle-left" @click=${vehicleLeft}>Vehicle left</button>`}
     </div>` : nothing}
+  </section>`;
+}
+
+/** A permit-zone scan with no valid permit that can still be acted on (728). There is no timing to show. */
+export function recordPermitCard({ scan, offer, canIssue, needsEvidence, issue, addPermit }: {
+  scan: ScanRecord;
+  offer: OffenceOffer;
+  canIssue: boolean;
+  needsEvidence: boolean;
+  issue: () => void;
+  addPermit: () => void;
+}): TemplateResult {
+  const area = scan.meta.permitZone?.rpa;
+  return html`<section class="card my-3 min-w-0 rounded-xl" aria-label="Permit check" data-testid="record-permit-card">
+    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      ${plateBadge(scan.plate, 'lg')}
+      <p class="text-sm">Permit zone${area ? html` <span class="font-plate">${area}</span>` : nothing} · seen <span class="font-plate">${formatClock(scan.meta.capturedAt)}</span></p>
+    </div>
+    <div class="mt-4 grid gap-2">
+      ${canIssue ? html`<button type="button" class="btn-primary w-full" data-testid="record-issue-728" @click=${issue}>Issue infringement · ${offer.code} →</button>` : nothing}
+      ${needsEvidence ? html`<p class="text-sm">Capture a photo before issuing an infringement.</p>` : nothing}
+      <button type="button" class="btn-secondary w-full" data-testid="record-add-permit" @click=${addPermit}>${icon('plus')} Add permit</button>
+    </div>
   </section>`;
 }

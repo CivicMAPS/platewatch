@@ -1,5 +1,5 @@
 import type { KerbSection, RedSign, SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
-import { atMinutes, localMidnight, parseHhmm } from './time';
+import { atMinutes, localMidnight, parseHhmm, timingWindowEnd } from './time';
 import { NO_PARKING_ISSUE_MINUTES, NO_PARKING_MINUTES } from './offence';
 
 export interface RestrictionInstance {
@@ -156,6 +156,11 @@ function redSignRestrictions(list: Pick<TimedList, 'restrictions' | 'untimedCont
   return [...signs, ...list.restrictions.filter((r) => r.redSign)].sort((a, b) => rank(a) - rank(b) || a.limitMinutes - b.limitMinutes);
 }
 
+/** Paid parking with no time limit (a meter or ticket control), as restrictions. */
+const paidOnlyRestrictions = (list: Pick<TimedList, 'untimedControls'>): TimedRestriction[] =>
+  (list.untimedControls ?? []).flatMap((control, index) => (control.control !== 'metered' && control.control !== 'ticket' ? []
+    : [{ ...control, spaceType: spaceTypeOfRule(control.control), id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 } as TimedRestriction]));
+
 /**
  * The restriction in force on a segment at `at`. A red sign (Clearway, No Stopping, No Parking) wins
  * over a time limit (owner 27/12/2026). When several time limits overlap, the most restrictive
@@ -176,9 +181,7 @@ export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untim
     if (!best || inst.restriction.limitMinutes < best.restriction.limitMinutes) best = inst;
   }
   if (best) return best;
-  for (const [index, control] of (list.untimedControls ?? []).entries()) {
-    if (control.control !== 'metered' && control.control !== 'ticket') continue;
-    const restriction = { ...control, spaceType: spaceTypeOfRule(control.control), id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 };
+  for (const restriction of paidOnlyRestrictions(list)) {
     const instance = instanceFor(restriction, at);
     if (instance) {
       const nextTimed = nextRestrictionStart(list, at);
@@ -196,6 +199,23 @@ export function periodInForce(periods: readonly Pick<UntimedControl, 'days' | 'a
   return periods.some((p, i) => !!instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at));
 }
 
+/** When the periods in force at `at` end (the latest of them), or null when none is. */
+export function periodsEnd(periods: readonly Pick<UntimedControl, 'days' | 'allDay' | 'startTime' | 'endTime'>[], at: number): number | null {
+  const ends = periods.flatMap((p, i) => instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at)?.end ?? []);
+  return ends.length ? Math.max(...ends) : null;
+}
+
+/** When a timed kerb stops being the permit zone it is at `at`: its PZ hours end, or a time limit, red sign or paid parking starts. */
+export function permitZoneEnd(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): number | null {
+  const end = periodsEnd([...(list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), ...list.restrictions.filter((r) => isPermitZoneCode(r.code))], at);
+  return end === null ? null : Math.min(end, nextRestrictionStart(list, at)?.start ?? end, nextStart(paidOnlyRestrictions(list), at)?.start ?? end);
+}
+
+/** The end kept on a timed kerb's permit check when it is captured (`meta.permitZone.endsAt`): as above, or midnight if sooner. */
+export function permitCheckEnd(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): number {
+  return timingWindowEnd(at, permitZoneEnd(list, at) ?? at);
+}
+
 /**
  * The PZ rules on a timed kerb in force at `at`: "PZ at all other times" beside a 2P sign, permit
  * zone hours, or a restriction row coded PZ (field report 22/12/2026).
@@ -211,9 +231,12 @@ export function permitZoneRowInForce(list: { restrictions?: readonly TimedRestri
 
 /** Next time (within 8 days) any restriction on the segment, or a red sign on the whole kerb, comes into force. */
 export function nextRestrictionStart(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, from: number): RestrictionInstance | null {
+  return nextStart([...redSignRestrictions(list), ...list.restrictions.filter((x) => !x.redSign && !isPermitZoneCode(x.code))], from);
+}
+
+function nextStart(rows: readonly TimedRestriction[], from: number): RestrictionInstance | null {
   let best: RestrictionInstance | null = null;
-  for (const r of [...redSignRestrictions(list), ...list.restrictions.filter((x) => !x.redSign)]) {
-    if (isPermitZoneCode(r.code)) continue;
+  for (const r of rows) {
     const days = new Set<number>(r.days);
     const s = r.allDay ? 0 : parseHhmm(r.startTime);
     if (s === null) continue;

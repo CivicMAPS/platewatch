@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, fillTimingMake, getObservations, getOutbox, getScan, putList, saveScan, setTimingMake, setTimingState, settleTimingMake } from '../src/lib/db';
 import { correctRecord } from '../src/lib/corrections';
 import { newObservation } from '../src/lib/engine';
+import { recordedPaymentOffer } from '../src/lib/recordSummary';
 import { confirmedMakes } from '../src/lib/logoPhotos';
 import type { Observation, ScanRecord, TimedList } from '../src/lib/types';
 import { confirmedVehicle, inheritFrom, makeSourceLabel, type VehicleRead } from '../src/lib/vehicleRead';
@@ -128,6 +129,27 @@ describe('a corrected plate', () => {
       const before = await stored();
       await expect(correctRecord(id('m'), 'ABC563', 'QVN358')).rejects.toThrow('evidence for an issued infringement');
       expect(await stored()).toBe(before);
+    });
+    it('refuses the check holding a 702\'s ticket photo, though an earlier one gives the same paid-to', async () => {
+      const paid = (ticket?: string) => ({ payment: { status: 'paid', source: 'ticket', paidTo: T + 20 * MIN, checkedAt: T, checkedBy: '4471', ...(ticket ? { ticketPhoto: { sha256: ticket, capturedAt: T + 35 * MIN } } : {}) } }) as unknown as Partial<ScanRecord>;
+      await saveScan({ ...row(id('a'), 0), ...paid() }, obs);
+      await resight('m', 35);
+      await saveScan({ ...(await get(id('m'))), ...paid('t1') });
+      await resight('b', 50);
+      await saveScan({ ...(await get(id('b'))), payment: { status: 'not_found', source: 'easypark', checkedAt: T + 50 * MIN, checkedBy: '4471' } } as unknown as ScanRecord);
+      const b = await get(id('b'));
+      const [timing] = (await getObservations(list.id)).filter((o) => o.id === obs.id);
+      const offer = recordedPaymentOffer(b, { ...timing!, status: 'active' }, [await get(id('a')), await get(id('m'))]);
+      expect(offer?.paymentEvidence).toMatchObject({ scanId: id('m'), check: { ticketPhoto: { sha256: 't1' } } });
+      const notice702 = { ...b, infringement: { status: 'issued', offenceCode: '702', offenceOverridden: false } } as unknown as ScanRecord;
+      await saveScan(notice702);
+      const before = await stored();
+      await expect(correctRecord(id('m'), 'ABC563', 'QVN358')).rejects.toThrow('evidence for an issued infringement');
+      expect(await stored()).toBe(before);
+      // A 701 was not worked out on that photo.
+      await saveScan({ ...notice702, infringement: { ...notice702.infringement!, offenceCode: '701' } });
+      await correctRecord(id('m'), 'ABC563', 'QVN358');
+      expect((await get(id('m'))).plate).toBe('ABC563');
     });
     it('refuses a sighting that would become its first photo', async () => {
       await issued();

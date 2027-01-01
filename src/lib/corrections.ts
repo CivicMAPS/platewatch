@@ -1,7 +1,7 @@
 import { isNoList, NO_LIST } from './noList';
 import { db, getSharedHotLists, queue, queued, toMidnight, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
-import { timingPaymentFromScans } from './paymentLookup';
+import { expiredSessionEvidence, timingPaymentFromScans } from './paymentLookup';
 import { timingWindowEnd } from './time';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import { expiredPermitOf } from './history';
@@ -11,14 +11,21 @@ import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord, W
 const issued = (row: ScanRecord) => !!row.infringement && row.infringement.status !== 'cancelled';
 const byTime = (a: ScanRecord, b: ScanRecord) => a.meta.capturedAt - b.meta.capturedAt || a.createdAt - b.createdAt;
 
-/** Whether a timing that goes from `before` to `after` changes what one of its issued notices was worked out on: the first photo, or the payments up to it. */
+/**
+ * Whether a timing that goes from `before` to `after` changes what one of its issued notices was worked
+ * out on: the first photo, the payments up to it, or the check (and its ticket photo) behind a 702.
+ */
 function rewritesIssued(before: readonly ScanRecord[], after: readonly ScanRecord[]): boolean {
-  const basis = (rows: readonly ScanRecord[], at: number) => {
-    const upTo = rows.filter((row) => row.meta.capturedAt <= at).sort(byTime);
+  const basis = (rows: readonly ScanRecord[], row: ScanRecord) => {
+    const upTo = rows.filter((x) => x.meta.capturedAt <= row.meta.capturedAt).sort(byTime);
     const first = upTo[0]?.id ?? '';
-    return JSON.stringify([first, timingPaymentFromScans(upTo, first)]);
+    const payment = timingPaymentFromScans(upTo, first);
+    // An equal paid-to on an earlier scan keeps the payment as it was, without the ticket photo.
+    const ticket = row.infringement?.offenceCode === '702' || row.infringement?.offenceOverridden
+      ? expiredSessionEvidence(row, upTo, payment?.paidTo) : undefined;
+    return JSON.stringify([first, payment, ticket?.scanId, ticket?.check.ticketPhoto?.sha256]);
   };
-  return before.some((row) => issued(row) && basis(before, row.meta.capturedAt) !== basis(after, row.meta.capturedAt));
+  return before.some((row) => issued(row) && basis(before, row) !== basis(after, row));
 }
 
 /** Amend the record and repair both affected sighting histories in one transaction. */

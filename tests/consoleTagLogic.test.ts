@@ -57,7 +57,9 @@ describe('new console tag logic (same as the current console)', () => {
   it('says why there is no sighting to open', () => {
     expect(withoutSighting(tag({ source: 'manual', where: { rpa: '9' } }))).toMatch(/by hand at the vehicle/);
     expect(withoutSighting(tag({ source: 'manual' }))).toMatch(/by hand on the handset/);
-    expect(withoutSighting(tag({ sourceScanId: 'gone' }))).toMatch(/no longer held/);
+    expect(withoutSighting(tag({ sourceScanId: 'gone' }))).toMatch(/^The sighting it came from is no longer held/);
+    // A permit added at the vehicle names its scan: corrected to another plate, or not sent yet (review on #207).
+    expect(withoutSighting(tag({ source: 'manual', where: { rpa: '9' }, sourceScanId: 'gone' }))).toMatch(/^Added by hand at the vehicle\. The sighting it came from is no longer held/);
     expect(withoutSighting(tag({}))).toMatch(/No sighting was recorded/);
   });
 

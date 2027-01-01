@@ -75,8 +75,9 @@ export const ofKind = (tags: Tag[], kind: string | null): Tag[] => (kind ? tags.
 
 /** How a tag with no sighting to open came about. */
 export function withoutSighting(t: Tag): string {
+  if (t.sourceScanId) return `${t.source === 'manual' ? 'Added by hand at the vehicle. ' : ''}The sighting it came from is no longer held under this plate, or has not been sent yet.`;
   if (t.source === 'manual') return t.where ? 'Added by hand at the vehicle, not from a sighting.' : 'Added by hand on the handset, not from a sighting.';
-  return t.sourceScanId ? 'The sighting it came from is no longer held under this plate, or has not been sent yet.' : 'No sighting was recorded with this tag.';
+  return 'No sighting was recorded with this tag.';
 }
 
 /** Counts for the Show choice. */

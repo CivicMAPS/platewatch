@@ -1,7 +1,7 @@
 // WS3: the sighting drawer's text and pins (ws3/designs, approved 21/12/2026). Made-up data only.
 import { describe, expect, it } from 'vitest';
 import {
-  betweenLine, clock, officerOf, resultOf, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
+  betweenLine, clock, correctedTo, officerOf, resultOf, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
 } from '../console-app/src/features/sightings/drawerLogic';
 
 const TZ = 'Australia/Melbourne';
@@ -18,6 +18,11 @@ describe('sighting drawer', () => {
       { id: 'c', n: 3, lat: -37.82, lng: 144.9, hi: false, time: '07:31' },
     ]);
     expect(pinsOf([scan('x', '09:00', null), scan('y', '08:00', here(-37.8))], TZ)[0]).toMatchObject({ n: 2, hi: false });
+  });
+
+  it('finds a sighting now held under another plate', () => {
+    const d = (plate: string) => ({ scan: { plate } });
+    expect([correctedTo('TST702', d('TST703')), correctedTo('TST702', d('tst 702')), correctedTo('TST702', undefined)]).toEqual(['TST703', null, null]);
   });
 
   it('says how many have no location only when one has none', () => {

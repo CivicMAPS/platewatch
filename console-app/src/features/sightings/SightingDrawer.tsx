@@ -9,7 +9,7 @@ import { Pill, Plate } from '../../components/ui';
 import { api, imageUrl } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import {
-  betweenLine, dayMonth, resultOf, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, clock,
+  betweenLine, correctedTo, dayMonth, resultOf, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, clock,
   type Detail, type SetScan,
 } from './drawerLogic';
 import { Officer } from './Officer';
@@ -22,22 +22,32 @@ export type Opened = { id: string; plate: string; branch?: string };
  * WS3: a sighting in a drawer from the right (ws3/designs, approved 21/12/2026): the map of the
  * set's scans on this segment, the most recent scan with the two latest crops, and the earlier scans.
  * Read-only; the only action is opening the infringement issued from it.
+ *
+ * Nothing is shown once the scan's plate is no longer the one opened (corrected since the list was
+ * loaded, or while this is open): the record is another vehicle's. `onCorrected` takes over if given.
  */
-export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: () => void }) {
+export function SightingDrawer({ opened, onClose, onCorrected }: { opened: Opened; onClose: () => void; onCorrected?: () => void }) {
   const { auth } = useAuth();
   const tz = auth?.timeZone ?? 'Australia/Melbourne';
   const q = (id: string) => `/api/console/scans/${encodeURIComponent(id)}/detail${opened.branch ? `?branch=${encodeURIComponent(opened.branch)}` : ''}`;
   const first = useQuery({ queryKey: ['sighting', opened.branch ?? '', opened.id], queryFn: () => api<Detail>('GET', q(opened.id)) });
   // The cards are the set's most recent scan: an earlier row opens the same sighting at its newest.
-  const newest = first.data?.set[0]?.id;
+  const moved = correctedTo(opened.plate, first.data);
+  const newest = moved ? undefined : first.data?.set[0]?.id;
   const later = useQuery({ queryKey: ['sighting', opened.branch ?? '', newest], enabled: !!newest && newest !== opened.id, queryFn: () => api<Detail>('GET', q(newest!)) });
-  const d = newest && newest !== opened.id ? later.data : first.data;
+  const at = newest && newest !== opened.id ? later.data : first.data;
+  const corrected = moved ?? correctedTo(opened.plate, at);
+  const d = corrected ? undefined : at;
+  const told = useRef(onCorrected);
+  told.current = onCorrected;
+  useEffect(() => { if (corrected) told.current?.(); }, [corrected]);
   const error = (first.error ?? later.error) as Error | null;
   const [big, setBig] = useState(false);
   const [viewing, setViewing] = useState<SetScan | null>(null);
 
   let body: ReactNode;
   if (error) body = <p className="text-sm text-status-emergency" data-testid="sighting-error">{error.message}</p>;
+  else if (corrected && !onCorrected) body = <p data-testid="sighting-corrected">This scan’s plate was corrected to <span className="font-plate font-semibold">{corrected}</span>, so it is not a sighting of {opened.plate}. Refresh the list.</p>;
   else if (!d) body = <p className="text-civic-neutral-600" data-testid="sighting-loading">Loading…</p>;
   else {
     const pins: MapPin[] = pinsOf(d.set, tz).map((p) => ({ ...p, title: `Scan ${p.n} at ${p.time}` }));
@@ -131,7 +141,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
         {body}
       </Drawer>
       {big && d ? <BigMap d={d} plate={opened.plate} tz={tz} onClose={() => setBig(false)} /> : null}
-      {viewing ? <Viewer s={viewing} plate={opened.plate} tz={tz} branch={opened.branch} onClose={() => setViewing(null)} /> : null}
+      {viewing && d ? <Viewer s={viewing} plate={opened.plate} tz={tz} branch={opened.branch} onClose={() => setViewing(null)} /> : null}
     </>
   );
 }

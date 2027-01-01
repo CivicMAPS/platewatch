@@ -53,12 +53,19 @@ export default function TagsPage() {
   const counts = tagCounts(typed);
   // The tag opened from its plate, and the sighting shown over it; closing gives the plate its focus back.
   const [tag, setTag] = useState<Tag | null>(null);
-  const [sighting, setSighting] = useState<Opened | null>(null);
+  const [sighting, setSighting] = useState<(Opened & { tag?: Tag }) | null>(null);
   const from = useRef<HTMLButtonElement | null>(null);
   const openTag = (t: Tag, button: HTMLButtonElement) => {
     from.current = button;
-    if (t.hasSighting && t.sourceScanId) setSighting({ id: t.sourceScanId, plate: t.plate });
+    if (t.hasSighting && t.sourceScanId) setSighting({ id: t.sourceScanId, plate: t.plate, tag: t });
     else setTag(t);
+  };
+  // The scan's plate was corrected since the list was loaded: back to the tag, never the other vehicle's record.
+  const corrected = () => {
+    if (sighting?.tag) setTag({ ...sighting.tag, hasSighting: false });
+    setSighting(null);
+    void qc.invalidateQueries({ queryKey: ['tags'] });
+    void qc.invalidateQueries({ queryKey: ['tag-sightings'] });
   };
   useEffect(() => { if (!tag && !sighting) { from.current?.focus(); from.current = null; } }, [tag, sighting]);
   const shown = filterTags(typed, ui.search, ui.show, reasons);
@@ -129,7 +136,7 @@ export default function TagsPage() {
           )}
         </div>
       </Card>
-      {sighting ? <SightingDrawer key={sighting.id} opened={sighting} onClose={() => setSighting(null)} />
+      {sighting ? <SightingDrawer key={sighting.id} opened={sighting} onClose={() => setSighting(null)} onCorrected={corrected} />
         : tag ? <TagDrawer tag={tag} onSighting={setSighting} onClose={() => setTag(null)} /> : null}
     </div>
   );

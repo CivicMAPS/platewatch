@@ -31,6 +31,15 @@ const parts = (ms: number, timeZone: string) => {
   }).formatToParts(ms).map((x) => [x.type, x.value]));
   return p as Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', string>;
 };
+/**
+ * The plate a sighting is now held under, when it is not the one it was opened as: its plate was
+ * corrected since the list was loaded, so the record is another vehicle's. Null while they agree.
+ */
+export function correctedTo(opened: string, d: { scan: { plate: string } } | undefined): string | null {
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return d && key(d.scan.plate) !== key(opened) ? d.scan.plate : null;
+}
+
 /** 10:42 in the council's time zone. */
 export const clock = (ms: number, tz: string) => { const p = parts(ms, tz); return `${p.hour}:${p.minute}`; };
 /** 19/12/2026 10:42:07 in the council's time zone. */

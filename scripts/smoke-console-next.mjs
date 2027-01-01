@@ -806,6 +806,24 @@ async function main() {
       'a supervisor removes a tag with a reason and note (Other needs one); handset removals read as such', removals);
     await p.screenshot({ path: join(shots, 'console-next-tags.png') });
     await p.select('[data-testid=tags-show]', 'active');
+    // The scan's plate is corrected after the list was loaded: its record is another vehicle's, never shown as this one's (review on #207).
+    {
+      const db = new pg.Client({ connectionString: DB }); await db.connect();
+      const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'scans' and table_schema like 'platewatch\\_%'")).rows[0];
+      const scans = `"${schema}".scans`;
+      await db.query(`insert into ${scans} (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number) values ('smk-tag5', 'SMKTAG5', 'SMKTAG5', 'reviewed', now() - interval '80 minutes', 'x', '{}', '9012')`);
+      await tagUp('SMKTAG5', { kind: 'emergency', sourceScanId: 'smk-tag5' });
+      await until(async () => (await tagRows()).includes('SMKTAG5'), 'the new tag');
+      await db.query(`update ${scans} set plate = 'SMKTAG6', plate_key = 'SMKTAG6' where id = 'smk-tag5'`);
+      await p.click('[data-testid=tag-plate][aria-label="Open SMKTAG5"]');
+      await until(() => p.evaluate(shown('[data-testid=tag-no-sighting]')), 'the tag without the corrected scan');
+      const text = await p.evaluate(() => [...document.querySelectorAll('[role=dialog]')].map((e) => e.textContent).join(' '));
+      check(text.includes('SMKTAG5') && text.includes('no longer held under this plate') && !(await p.$('[data-testid=sighting-fields]')), 'a tag whose scan was corrected since shows the tag, never the other vehicle', text);
+      await p.keyboard.press('Escape');
+      await db.query(`delete from ${scans} where id = 'smk-tag5'`);
+      await db.query(`delete from "${schema}".plate_tags where key = 'SMKTAG5'`);
+      await db.end();
+    }
 
     // Reports (Lists › Reports, decision 3c/3d): open reports from handsets; a manager links one to its
     // published list and closes another with a reason (Other needs a note). Each report keeps its own trail.

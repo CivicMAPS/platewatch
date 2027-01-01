@@ -231,18 +231,42 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('POST', '/api/console/restriction-reports/none/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(404);
     // Linked only to a kerb list published from the console.
     expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'not-a-list' } })).status).toBe(422);
-    const kerb = { id: 'kerb-trial', type: 'hot', name: 'Trial Street published', notes: '', createdAt: t(7), updatedAt: t(10), entries: [], source: { origin: 'system', importedFrom: 'kerb.json', importedAt: t(10) } };
-    expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [kerb], from: 'kerb.json' } })).json).toEqual({ published: 1 });
+    // Never to a list of vehicles: the report stays open (reported signs, brief C).
+    await db.query(`insert into lists (id, type, source, body, updated_at, change_no) select v.id, v.type, 'system', jsonb_build_object('id', v.id, 'type', v.type, 'name', v.name) || v.body, now(), 0
+      from (values ('kerb-trial', 'timed', 'Trial Street published', $1::jsonb), ('zone-trial', 'permit_zone', 'Trial Street permit zone', '{}'), ('hot-trial', 'hot', 'Trial Street vehicles', '{"entries":[]}'), ('allow-trial', 'allow', 'Trial Street permits', '{"entries":[]}')) v(id, type, name, body)`,
+    [JSON.stringify({ restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], allDay: false, startTime: '08:00', endTime: '18:00', description: '' }] })]);
+    for (const id of ['hot-trial', 'allow-trial']) expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: id } })).status, id).toBe(422);
+    expect((await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'open', publishedListType: null, publishedSigns: [] });
     expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'kerb-trial' } })).json).toEqual({ id: 'st2', status: 'published' });
     const reports = (await call('GET', '/api/console/restriction-reports', { staff: 'D1' })).json;
     expect(reports.closeReasons).toMatchObject({ duplicate: 'Duplicate report', other: 'Other' });
     expect(reports.reports.find((r: { id: string }) => r.id === 'st1')).toMatchObject({ status: 'closed', closeReason: 'duplicate', closeNote: 'Same as an earlier report', resolvedBy: expect.stringContaining('(S1)') });
-    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published' });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published', publishedListType: 'timed', publishedSigns: [expect.stringMatching(/^2P .*Mon-Fri/)] });
     expect((await trail('st2')).map((e) => e.action)).toEqual(['report_published', 'report_received']);
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
+    // Reopened by a manager (owner 01/01/2027), published or closed; the trail keeps how it was settled.
+    const report = async (id: string) => (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports.find((r: { id: string }) => r.id === id);
+    const reopen = (id: string, staff = sup) => call('POST', `/api/console/restriction-reports/${id}/reopen`, { staff });
+    expect((await reopen('st2', 'D1')).status).toBe(403);
+    expect((await reopen('st2')).json).toEqual({ id: 'st2', status: 'open' });
+    expect(await report('st2')).toMatchObject({ status: 'open', publishedListId: null, resolvedBy: null, resolvedAt: null });
+    expect((await trail('st2'))[0]).toMatchObject({ action: 'report_reopened', actor: expect.stringContaining('(S1)'), data: { was: 'published', listId: 'kerb-trial' } });
+    expect((await reopen('st2')).json).toMatchObject({ error: 'open' });
+    expect((await reopen('none')).status).toBe(404);
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'zone-trial' } })).status).toBe(200);
+    expect(await report('st2')).toMatchObject({ publishedListType: 'permit_zone', publishedSigns: [expect.stringMatching(/^permit zone/i)] });
+    // A link made to a vehicle list before that was refused, and a list deleted since.
+    await db.query("update restriction_reports set published_list_id = 'hot-trial' where id = 'st2'");
+    expect(await report('st2')).toMatchObject({ publishedListType: 'hot', publishedSigns: [] });
+    await db.query("update lists set deleted_at = now() where id = 'hot-trial'");
+    expect(await report('st2')).toMatchObject({ publishedListType: null, publishedSigns: [] });
+    expect((await reopen('st1')).json).toEqual({ id: 'st1', status: 'open' });
+    expect((await trail('st1'))[0]).toMatchObject({ data: { was: 'closed', reason: 'duplicate' } });
+    for (const id of ['st1', 'st2']) if ((await report(id)).status === 'open') await call('POST', `/api/console/restriction-reports/${id}/close`, { staff: sup, body: { reason: 'duplicate' } });
     expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
     expect((await call('GET', '/api/console/restriction-reports/none/audit', { staff: sup })).status).toBe(404);
     // Later tests count the published lists: this one goes.
-    await db.query("delete from lists where id = 'kerb-trial'");
+    await db.query("delete from lists where id like '%-trial'");
   });
 
   it('an end of a section placed on the map keeps who placed it when the kerb comes back from PostgreSQL (review of PR #197)', async () => {
@@ -301,6 +325,17 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(saved).toMatchObject({ id: out.id, name: out.name });
     const again = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
     expect(again.list).toMatchObject({ rpa: '12', restrictions: [{ id: 'r1', limitMinutes: 90 }], segment: { points: [{ lat: -37.81, lng: 144.96 }] } });
+    // A second report of this kerb: its sign is added to this list, and the report is published with it (brief C).
+    expect((await call('PUT', '/api/restriction-reports/kf2', { body: report })).json).toEqual({ id: 'kf2', received: true });
+    const loading = { id: 's1', control: 'loading_zone', extent: 'part', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', minutes: '15', description: 'Arrow left' };
+    const two = { ...draft, signs: [loading] };
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt, reportId: 'kf1' })).json).toMatchObject({ error: 'not_open' });
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt - 1, reportId: 'kf2' })).json).toMatchObject({ error: 'changed' });
+    const reports = async () => (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports as { id: string }[];
+    expect((await reports()).find((r) => r.id === 'kf2')).toMatchObject({ status: 'open' });
+    expect((await edit({ kerb: two, baseUpdatedAt: again.updatedAt, reportId: 'kf2' })).json).toMatchObject({ id: out.id, reportId: 'kf2' });
+    expect((await reports()).find((r) => r.id === 'kf2')).toMatchObject({ status: 'published', publishedListId: out.id, publishedSigns: [expect.stringContaining('2P'), expect.stringMatching(/loading zone.*15 min/i)] });
+    expect((await call('GET', `/api/console/lists/${out.id}/audit`, { staff: 'D1' })).json.audit[0]).toMatchObject({ action: 'list_edited', data: { reportId: 'kf2' } });
     // Two end points with From at the west end: refused, nothing written.
     await db.query(`update lists set body = jsonb_set(body, '{segment,points}', '[{"lat":-37.81,"lng":144.95},{"lat":-37.81,"lng":144.96}]') where id = $1`, [out.id]);
     const third = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
@@ -399,6 +434,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(of('OFC002')).toEqual(['5123', true]);
     expect(of('OFC003')).toEqual(['5123', true]);
     expect(of('OFC004')).toEqual(['4471', false]);
+    // A permit added later from the record is its adder's, not the photographer's (review on #207): known
+    // only when they sent the tag or took the photo, and only for the permit the scan still holds.
+    const later = async (key: string, permit: Record<string, unknown>, sender: string) => {
+      await seen(`ofc-${key}`, key, '5123', 'capture');
+      await db.query('update scans set data = $2 where id = $1', [`ofc-${key}`, JSON.stringify({ fieldPermit: { permitNo: 'RP1', addedAt: t(9), ...permit } })]);
+      await put(key, { kind: 'permit', source: 'manual', where: { council: 'copp' }, permit: { number: 'RP1' }, sourceScanId: `ofc-${key}` }, { 'X-Officer-Number': sender });
+      return ((await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; officerNumber: string | null }[]).find((y) => y.key === key)!.officerNumber;
+    };
+    expect(await later('OFC005', { afterScan: true, officerNumber: '4471' }, '4471')).toBe('4471');
+    expect(await later('OFC006', { afterScan: true, officerNumber: '5123' }, '4471')).toBe('5123');
+    expect(await later('OFC007', { afterScan: true, officerNumber: '6001' }, '4471')).toBeNull();
+    expect(await later('OFC008', { afterScan: true }, '4471')).toBeNull();
+    expect(await later('OFC009', { afterScan: true, officerNumber: '4471', addedAt: t(10) }, '4471')).toBeNull();
+    expect(await later('OFC010', { officerNumber: '5123' }, '4471')).toBe('5123');
     const page = (await call('GET', '/api/console/scans?page=1&size=50&plate=ofc003', { staff: sup })).json;
     expect([page.total, page.scans.map((x: { id: string }) => x.id)]).toEqual([2, ['ofc-3', 'ofc-2']]);
     // A removal on the handset names them too.

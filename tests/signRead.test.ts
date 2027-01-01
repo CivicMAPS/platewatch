@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { findPanels, type Raster } from '../src/lib/signPhoto';
 import { pgmOf, readSign } from '../src/lib/signRead';
 import { readDays, readHeading, readLimit, readPanelText, readTimes, readingOf, type ReadLine } from '../src/lib/signText';
-import { blankRestriction, kerbHasSign, kerbLines, readingLine, rowsFromSigns } from '../src/lib/signForm';
+import { blankRestriction, kerbHasSign, kerbLines, listHasSign, readingLine, rowsFromSigns } from '../src/lib/signForm';
+import type { Weekday } from '../src/lib/types';
 import { kerbProblems, emptyKerbDraft } from '../src/lib/kerbForm';
 
 const line = (text: string, again = text, confidence = 90): ReadLine => ({ text, again, confidence });
@@ -119,6 +120,13 @@ describe('a sign read as rows of the kerb form', () => {
     expect(kerbHasSign(kerb, { kind: 'limit', minutes: 120, arrow: 'left' })).toBe(true);
     expect(kerbHasSign(kerb, { kind: 'limit', minutes: 60, arrow: 'left' })).toBe(false);
     expect(kerbHasSign(kerb, { kind: 'permit', arrow: 'left' })).toBe(false);
+    // A permit zone is its own kind of list, in force at all times without a schedule.
+    const night = { days: [1, 2, 3, 4, 5] as Weekday[], allDay: false, startTime: '18:00', endTime: '22:00' };
+    expect(listHasSign({ type: 'permit_zone' }, { kind: 'permit', arrow: 'left' })).toBe(true);
+    expect(listHasSign({ type: 'permit_zone', schedule: [night] }, { kind: 'permit', days: [1, 2, 3, 4, 5], startTime: '18:00', endTime: '22:00', arrow: 'left' })).toBe(true);
+    expect(listHasSign({ type: 'permit_zone', schedule: [night] }, { kind: 'permit', days: [6], arrow: 'left' })).toBe(false);
+    expect(listHasSign({ type: 'permit_zone' }, loadingZone)).toBe(false);
+    expect(listHasSign({ type: 'timed', restrictions: [] }, loadingZone)).toBe(false);
   });
 
   it('says a sign and a list in the sign\'s words, leaving out what is not known', () => {

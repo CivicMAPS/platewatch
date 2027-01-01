@@ -683,22 +683,30 @@ export function registerLists(
   const auditIn = (q: Tx, s: { name: string; id: string; role: string }, action: string, entity: string, id: string, data: unknown) =>
     q.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [`${s.name} (${s.id})`, s.role, action, entity, id, JSON.stringify(data)]);
 
+  /** The open report a published kerb list answers, locked until the change is saved. */
+  const openReport = async (q: Tx, reportId: string) => {
+    const row = (await q.query<{ status: string; lat: number | null; lng: number | null; accuracy_m: number | null }>(
+      'select status, lat, lng, accuracy_m from restriction_reports where id = $1 for update', [reportId])).rows[0];
+    if (!row) throw new HttpError(404, 'not_found', 'No such report.');
+    if (row.status !== 'open') throw new HttpError(409, 'not_open', 'This report has already been settled.');
+    return row;
+  };
+  const reportAnswered = async (q: Tx, s: { name: string; id: string; role: string }, reportId: string, listId: string) => {
+    await q.query(`update restriction_reports set status = 'published', resolved_at = now(), resolved_by = $2, published_list_id = $3, close_reason = null, close_note = null where id = $1`,
+      [reportId, `${s.name} (${s.id})`, listId]);
+    await auditIn(q, s, 'report_published', 'restriction_report', reportId, { listId });
+  };
+  const reportIdOf = (v: unknown) => (v === undefined || v === null || v === '' ? null : str(v, 64));
+
   /** A new kerb list; with `reportId`, the open report it answers is marked published (decision 3f). */
   r.on('POST', '/api/console/lists/kerb', async (c) => {
     const s = await deps.staffAuth(c, MANAGER_ROLES);
     const b = await c.body<{ kerb?: unknown; reportId?: unknown }>();
     const d = kerbDraftOf(b.kerb);
-    const reportId = b.reportId === undefined || b.reportId === null || b.reportId === '' ? null : str(b.reportId, 64);
+    const reportId = reportIdOf(b.reportId);
     const now = (deps.now ?? Date.now)();
     return change(async (q) => {
-      let report: { lat: number | null; lng: number | null; accuracy_m: number | null } | undefined;
-      if (reportId) {
-        const row = (await q.query<{ status: string; lat: number | null; lng: number | null; accuracy_m: number | null }>(
-          'select status, lat, lng, accuracy_m from restriction_reports where id = $1 for update', [reportId])).rows[0];
-        if (!row) throw new HttpError(404, 'not_found', 'No such report.');
-        if (row.status !== 'open') throw new HttpError(409, 'not_open', 'This report has already been settled.');
-        report = row;
-      }
+      const report = reportId ? await openReport(q, reportId) : undefined;
       const id = `kerb-${randomUUID()}`;
       const location = report && report.lat !== null && report.lng !== null ? { lat: report.lat, lng: report.lng, accuracyM: report.accuracy_m } : null;
       const list = buildKerbList(d, { id, now, from: 'CommandMAPS console', ...(s.officerNumber ? { officer: s.officerNumber } : {}), ...(report ? { report: { location } } : {}) });
@@ -706,25 +714,26 @@ export function registerLists(
       await write(q, { id, type: 'timed', source: 'system', owner: null, body: list, at: now, deleted: false, by: `${s.name} (${s.id})` });
       const startsAtReport = !!location && d.startAtReport;
       await auditIn(q, s, 'list_published', 'list', id, { name: list.name, ...(reportId ? { reportId } : {}), ...(startsAtReport ? { position: 'report' } : {}) });
-      if (reportId) {
-        await q.query(`update restriction_reports set status = 'published', resolved_at = now(), resolved_by = $2, published_list_id = $3, close_reason = null, close_note = null where id = $1`,
-          [reportId, `${s.name} (${s.id})`, id]);
-        await auditIn(q, s, 'report_published', 'restriction_report', reportId, { listId: id });
-      }
+      if (reportId) await reportAnswered(q, s, reportId, id);
       return { id, name: list.name, updatedAt: now, ...(reportId ? { reportId } : {}), ...(startsAtReport ? { position: 'report' } : {}) };
     });
   });
 
-  /** A published kerb list edited in the form; refused when it changed since it was opened (`changed`). */
+  /**
+   * A published kerb list edited in the form; refused when it changed since it was opened (`changed`).
+   * With `reportId`, the reported sign was added to it and the report is marked published with it.
+   */
   r.on('PUT', '/api/console/lists/:id/kerb', async (c) => {
     const s = await deps.staffAuth(c, MANAGER_ROLES);
     const id = str(c.params.id, 128);
-    const b = await c.body<{ kerb?: unknown; baseUpdatedAt?: unknown }>();
+    const b = await c.body<{ kerb?: unknown; baseUpdatedAt?: unknown; reportId?: unknown }>();
     const d = kerbDraftOf(b.kerb);
+    const reportId = reportIdOf(b.reportId);
     const base = num(b.baseUpdatedAt);
     if (base === null) throw new HttpError(400, 'base', 'baseUpdatedAt: the version of the list that was edited is required.');
     const now = (deps.now ?? Date.now)();
     return change(async (q) => {
+      if (reportId) await openReport(q, reportId);
       const row = await current(q, id);
       if (!row || row.deleted_at || !row.body) throw new HttpError(404, 'not_found', 'This list has been deleted.');
       if (row.type !== 'timed') throw new HttpError(400, 'type', 'Only kerb lists are edited in the kerb form.');
@@ -738,8 +747,9 @@ export function registerLists(
       const list = buildKerbList(d, { id, now: stamp, base: was, from: 'CommandMAPS console', ...(s.officerNumber ? { officer: s.officerNumber } : {}) });
       await kerbChecks(q, list, id);
       await write(q, { id, type: 'timed', source: row.source, owner: row.owner_officer, body: list, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
-      await auditIn(q, s, 'list_edited', 'list', id, { name: list.name, ...(was.name !== list.name ? { renamed: true } : {}), restrictions: list.restrictions.length });
-      return { id, name: list.name, updatedAt: stamp };
+      await auditIn(q, s, 'list_edited', 'list', id, { name: list.name, ...(was.name !== list.name ? { renamed: true } : {}), restrictions: list.restrictions.length, ...(reportId ? { reportId } : {}) });
+      if (reportId) await reportAnswered(q, s, reportId, id);
+      return { id, name: list.name, updatedAt: stamp, ...(reportId ? { reportId } : {}) };
     });
   });
 

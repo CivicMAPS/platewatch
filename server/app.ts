@@ -19,7 +19,7 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
-import { scanOfficer, verifiedOfficer } from './scanOfficer';
+import { scanOfficer, taggingOfficer, verifiedOfficer } from './scanOfficer';
 import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
@@ -35,6 +35,7 @@ import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
 import { registerPay, type PayConfig } from './pay/portal';
 import type { PhotoStorage } from './photoStorage';
 import { registerPublicNotices } from './publicNotices';
+import { kerbLines } from '../src/lib/signForm';
 import type { StripeClient, StripeConfig } from './stripe';
 import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
 
@@ -806,15 +807,14 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/tags', async (c) => {
     await staffAuth(c);
-    // The sighting behind a tag, while it is held here under the tag's plate. Its officer, recorded at the
-    // shutter, is who tagged the vehicle: another may have been signed in when the handset sent the tag.
+    // The sighting behind a tag, while it is held here under the tag's plate.
     const rows = await db.query(
-      `select t.*, s.id is not null as has_sighting,
-         case when s.officer_source = 'capture' then s.officer_number else coalesce(nullif(trim(t.officer_number), ''), s.officer_number) end as officer
+      `select t.*, s.id is not null as has_sighting, s.officer_number as scan_officer, s.officer_source as scan_officer_source,
+         s.data->'fieldPermit' as field_permit
        from plate_tags t left join scans s on s.id = t.source_scan_id and s.plate_key = t.key
        order by (t.removed_at is null) desc, coalesce(t.removed_at, t.created_at) desc limit 500`);
     return {
-      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer, sourceScanId: t.source_scan_id, hasSighting: t.has_sighting, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: taggingOfficer(t), sourceScanId: t.source_scan_id, hasSighting: t.has_sighting, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
       reasons: TAG_REMOVAL_REASONS,
     };
   });
@@ -1225,10 +1225,13 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
+  /** Lists of a kerb, which a report may be linked to; the others are of vehicles. */
+  const KERB_TYPES = ['timed', 'permit_zone'];
   r.on('GET', '/api/console/restriction-reports', async (c) => {
     await staffAuth(c);
     const rows = await db.query(`select r.id, r.kind, r.officer_number, r.list_id, r.display_id, r.road_segment_id, r.street, r.from_street, r.to_street, r.suburb, r.listed_side, r.side, r.note, r.lat, r.lng, r.accuracy_m,
-        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name
+        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name,
+        case when l.deleted_at is null then l.type end as published_list_type, jsonb_build_object('type', l.type, 'restrictions', l.body->'restrictions', 'untimedControls', l.body->'untimedControls', 'schedule', l.body->'schedule') as published_signs
       from restriction_reports r left join lists l on l.id = r.published_list_id order by r.received_at desc limit 300`);
     return {
       reports: rows.rows.map((x) => ({
@@ -1236,6 +1239,8 @@ export function createApp(db: Db, cfg: Config) {
         listedSide: x.listed_side, side: x.side, sideCorrected: x.listed_side !== null && x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
         photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
         resolvedAt: ms(x.resolved_at), resolvedBy: x.resolved_by, publishedListId: x.published_list_id, publishedListName: x.published_list_name ?? null,
+        // What the list holds now, in the sign's words; the type is null once the list is deleted. A report may have been linked to a vehicle list before that was refused.
+        publishedListType: x.published_list_type ?? null, publishedSigns: KERB_TYPES.includes(x.published_list_type) ? kerbLines(x.published_signs) : [],
         closeReason: x.close_reason, closeNote: x.close_note,
       })),
       closeReasons: REPORT_CLOSE_REASONS,
@@ -1267,9 +1272,26 @@ export function createApp(db: Db, cfg: Config) {
     const id = need(str(c.params.id, 64), 'id');
     const b = await c.body<{ listId?: string }>();
     const listId = need(str(b.listId, 128), 'listId');
-    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and deleted_at is null", [listId])).rowCount;
+    // A kerb list only: against a vehicle list the report would leave Open with its restriction still missing.
+    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and type = any($2::text[]) and deleted_at is null", [listId, KERB_TYPES])).rowCount;
     if (!list) throw new HttpError(422, 'list', 'Link a kerb list published from the console.');
     return settleReport(c, id, { status: 'published', listId });
+  });
+
+  /** A settled report opened again (owner 01/01/2027). Its list keeps what was published; the trail keeps how it was settled. */
+  r.on('POST', '/api/console/restriction-reports/:id/reopen', async (c) => {
+    await staffAuth(c, MANAGER_ROLES);
+    const id = need(str(c.params.id, 64), 'id');
+    const was = (await db.query<{ status: string; published_list_id: string | null; close_reason: string | null }>(
+      `with was as (select id, status, published_list_id, close_reason from restriction_reports where id = $1 and status <> 'open' for update)
+       update restriction_reports r set status = 'open', resolved_at = null, resolved_by = null, published_list_id = null, close_reason = null, close_note = null
+       from was where r.id = was.id returning was.status, was.published_list_id, was.close_reason`, [id])).rows[0];
+    if (!was) {
+      const exists = (await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount;
+      throw exists ? new HttpError(409, 'open', 'This report is already open.') : new HttpError(404, 'not_found', 'No such report.');
+    }
+    await audit(c, 'report_reopened', 'restriction_report', id, { was: was.status, ...(was.published_list_id ? { listId: was.published_list_id } : {}), ...(was.close_reason ? { reason: was.close_reason } : {}) });
+    return { id, status: 'open' };
   });
 
   r.on('POST', '/api/console/restriction-reports/:id/close', async (c) => {

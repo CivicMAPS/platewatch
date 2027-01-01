@@ -4,10 +4,10 @@
  * a row without days and hours, so a person fills it in from the photo.
  */
 import { controlLine, restrictionLine } from './displayText';
-import { newRestrictionId, rowLimit, type KerbDraft, type RestrictionDraft, type SignDraft } from './kerbForm';
+import { draftFromList, newRestrictionId, rowLimit, type KerbDraft, type RestrictionDraft, type SignDraft } from './kerbForm';
 import { isPermitZoneCode, minutesFromCode } from './restriction';
 import type { SignReading } from './signText';
-import type { TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
+import type { PermitZoneList, PermitZonePeriod, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
 /** The fields of a row that came from the photo, as they were read. */
 export type ReadFields = Record<string, unknown>;
@@ -69,6 +69,19 @@ export function kerbHasSign(d: Pick<KerbDraft, 'restrictions' | 'signs'>, r: Sig
   return signs.some((x) => x.control === r.kind && (!r.minutes || !x.minutes || Number(x.minutes) === r.minutes) && agrees(x, r));
 }
 
+/** A published kerb list as it comes: lists from files may leave fields out. */
+export type KerbBody = Partial<Pick<TimedList, 'restrictions' | 'untimedControls' | 'segment'>> & Partial<Pick<PermitZoneList, 'schedule'>> & { type?: string };
+const ALWAYS: PermitZonePeriod = { days: [0, 1, 2, 3, 4, 5, 6], allDay: true, startTime: '00:00', endTime: '24:00' };
+/** When a permit zone list is in force: with no schedule, at all times. */
+const zonePeriods = (l: KerbBody): PermitZonePeriod[] => (l.type === 'permit_zone' ? (l.schedule?.length ? l.schedule : [ALWAYS]) : []);
+
+/** Whether a published kerb list (timed kerb or permit zone) already has the sign, as far as it was read. */
+export function listHasSign(l: KerbBody, r: SignReading): boolean {
+  const zones = [...zonePeriods(l), ...(l.untimedControls ?? []).filter((c) => c.control === 'permit_zone')];
+  if (r.kind === 'permit' && zones.some((p) => agrees(p, r))) return true;
+  return kerbHasSign(draftFromList(l as Partial<TimedList>), r);
+}
+
 const KIND: Partial<Record<NonNullable<SignReading['kind']>, string>> = {
   permit: 'Permit zone', loading_zone: 'Loading zone', bus_zone: 'Bus zone', taxi_zone: 'Taxi zone', works_zone: 'Works zone',
   accessible: 'Accessible parking', no_stopping: 'No Stopping', no_parking: 'No Parking', clearway: 'Clearway',
@@ -81,11 +94,12 @@ const lineOf = (name: string, p: Period) => {
 export const readingLine = (r: SignReading): string =>
   lineOf(`${r.kind === 'limit' ? r.code ?? 'Time limit' : r.kind ? KIND[r.kind] ?? r.kind : 'Sign'}${r.minutes && !r.code ? ` ${r.minutes} min` : ''}`, r);
 
-/** What a published kerb list holds, a line for each restriction and sign. Lists from files may leave fields out. */
-export function kerbLines(l: Partial<Pick<TimedList, 'restrictions' | 'untimedControls'>> | null | undefined): string[] {
+/** What a published kerb list holds, a line for each restriction and sign. */
+export function kerbLines(l: KerbBody | null | undefined): string[] {
   const rows = Array.isArray(l?.restrictions) ? (l.restrictions as Partial<TimedRestriction>[]) : [];
   const signs = Array.isArray(l?.untimedControls) ? (l.untimedControls as Partial<UntimedControl>[]) : [];
   return [
+    ...(l ? zonePeriods(l) : []).map((p) => lineOf('Permit zone', p)),
     ...rows.map((r) => restrictionLine({ code: r.code ?? '', days: r.days ?? [], allDay: r.allDay === true, startTime: r.startTime ?? '', endTime: r.endTime ?? '' })),
     ...signs.map((c) => lineOf(`${c.label || (c.control ?? 'Sign')}${c.signMinutes ? ` ${c.signMinutes} min` : ''}`, c)),
   ];

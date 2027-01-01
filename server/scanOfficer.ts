@@ -50,3 +50,24 @@ export function scanOfficer(meta: { officerNumber?: unknown } | undefined, legac
   const sent = (signedIn ?? str(legacy, 12).trim()) || null;
   return { officer: sent, source: sent ? 'upload' : null };
 }
+
+/**
+ * Who tagged a vehicle. A tag made at the capture is the photographer's, recorded at the shutter: another
+ * officer may have been signed in when the handset sent it. A permit added later from the record is the
+ * officer's who added it, and only when the server knows that officer (they sent the tag, or took the
+ * photo); otherwise it is not known.
+ */
+export function taggingOfficer(t: {
+  created_at: Date; tag_source: string | null; officer_number: string | null;
+  scan_officer: string | null; scan_officer_source: string | null;
+  field_permit: { addedAt?: unknown; officerNumber?: unknown; afterScan?: unknown } | null;
+}): string | null {
+  const sender = t.officer_number?.trim() || null;
+  const photographer = t.scan_officer_source === 'capture' ? t.scan_officer : null;
+  if (t.tag_source === 'manual' && t.field_permit?.afterScan === true) {
+    // The scan keeps its last permit only: a tag from another moment has no record of who added it.
+    const adder = t.field_permit.addedAt === t.created_at.getTime() ? str(t.field_permit.officerNumber, 12).trim() : '';
+    return adder ? [sender, photographer].find((o) => o && sameOfficer(o, adder)) ?? null : null;
+  }
+  return photographer ?? sender ?? t.scan_officer;
+}

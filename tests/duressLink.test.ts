@@ -294,6 +294,24 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     });
   });
 
+  it('a late retry finds its own ended alarm, not the officer\'s newer one', async () => {
+    const press = (k: string) => call('POST', '/api/safety/code1', { body: {}, key: k });
+    const sos = { id: randomUUID(), cause: 'officer_duress', at: Date.now() };
+    const key = randomUUID();
+    await asSignedIn(async () => {
+      const close = (id: string) => call('POST', `/api/code1/${id}/cancel`, { body: { reason: 'x', unlocked: true } });
+      expect((await call('POST', '/api/code1', { body: sos })).json.id).toBe(sos.id);
+      await close(sos.id);
+      expect((await press(key)).json.alert.id).toBe(key);
+      await close(key);
+      const newer = alarm();
+      await sync({ alarms: [newer] });
+      expect((await call('POST', '/api/code1', { body: sos })).json.id).toBe(sos.id);
+      expect((await press(key)).json.alert.id).toBe(key);
+      expect((await sync()).open.map((x: { id: string }) => x.id)).toEqual([newer.id]);
+    });
+  });
+
   it('the answer route waits for the officer before it holds the hit, as the CODE 1 route does', async () => {
     const h = hit('TST 004');
     await asSignedIn(async () => {

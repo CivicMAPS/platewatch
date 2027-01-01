@@ -142,10 +142,10 @@ export async function lockOfficerCode1(q: Q, who: string): Promise<void> {
   await q.query('select pg_advisory_xact_lock(hashtext($1))', [`platewatch.safety.code1:${who}`]);
 }
 
-/** The Code 1 that this very request joined before, if its answer was lost. Also once that has closed: a retry is never a new alarm. */
-export async function joinedBefore(q: Q, officer: string, requestId: string | undefined): Promise<{ id: string; created: boolean } | undefined> {
+/** The Code 1 that this very request raised or joined before, if its answer was lost. Also once that has closed: a retry is never a new alarm. */
+export async function sentBefore(q: Q, officer: string, requestId: string | undefined): Promise<{ id: string; created: boolean } | undefined> {
   if (!requestId || officer === 'unknown') return undefined;
-  const a = (await q.query<{ id: string }>("select id from alerts where kind = 'code1' and officer_number = $1 and data->'joined' ? $2 limit 1", [officer, requestId])).rows[0];
+  const a = (await q.query<{ id: string }>("select id from alerts where kind = 'code1' and officer_number = $1 and (id = $2 or data->'joined' ? $2) limit 1", [officer, requestId])).rows[0];
   return a && { id: a.id, created: false };
 }
 
@@ -217,7 +217,7 @@ export async function officerCode1ForHit(
   const soft = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested') for update", [o.hitId])).rows[0];
   await recordResponse(q, o.hitId, { response: 'code1', at: o.at, officer: o.officer, note: o.note });
   // The officer's alarm from Duress Alarm is the same emergency: it gets the hit, and no second Code 1 is raised.
-  const before = await joinedBefore(q, o.officer, o.id);
+  const before = await sentBefore(q, o.officer, o.id);
   const linked = before ?? (o.proven ? await openFromLink(q, o.officer, o.id) : undefined);
   if (linked && !before) {
     await q.query(
@@ -561,7 +561,7 @@ export function registerSafety(
 
   const sosFromLink = async (q: Q, c: Ctx, officer: string, requestId: string) => {
     await lockOfficerCode1(q, officer);
-    return await joinedBefore(q, officer, requestId) ?? (h.officerProven(c) ? await openFromLink(q, officer, requestId) : undefined);
+    return await sentBefore(q, officer, requestId) ?? (h.officerProven(c) ? await openFromLink(q, officer, requestId) : undefined);
   };
 
   /** Officer duress (from the hot-list pop-up, or any Code 1 the handset raises). */

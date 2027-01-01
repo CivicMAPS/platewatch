@@ -21,9 +21,9 @@ export async function deviceUnlockAvailable(): Promise<boolean> {
   }
 }
 
-export async function confirmDeviceUnlock(subtitle: string): Promise<boolean> {
+export async function confirmDeviceUnlock(subtitle: string, title = 'Unlock PlateWatch'): Promise<boolean> {
   try {
-    return (await plugin.confirm({ title: 'Unlock PlateWatch', subtitle })).ok;
+    return (await plugin.confirm({ title, subtitle })).ok;
   } catch {
     return false;
   }

@@ -35,6 +35,15 @@ describe('own Code 1 bar', () => {
     expect(code1Bar({ own: null, escalated: [], earlier })).toMatchObject({ kind: 'earlier', since: null, canCancel: true });
   });
 
+  it('one raised in Duress Alarm says so, and is cancelled there', () => {
+    const bar = code1Bar({ ...none, escalated: [{ id: 'e1', raisedAt: 5, status: 'active', cause: 'duress_alarm', acknowledgedBy: null }] })!;
+    expect(bar).toMatchObject({ line: 'Raised in Duress Alarm', detail: 'Cancel it in Duress Alarm', canCancel: false });
+  });
+
+  it('a cancel the server refused says where to cancel', () => {
+    expect(code1Bar({ ...none, own: own({ cancelRefused: true }) })).toMatchObject({ line: 'Sent to dispatch', detail: 'Not cancelled: cancel it in Duress Alarm', canCancel: true });
+  });
+
   it('counts up in minutes and seconds', () => {
     expect(elapsed(0, 102_900)).toBe('01:42');
     expect(elapsed(0, 4_503_000)).toBe('75:03');

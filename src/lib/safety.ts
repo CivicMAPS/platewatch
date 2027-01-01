@@ -9,6 +9,8 @@
  * The pending hit and an own Code 1 are kept in IndexedDB, so a reload or a restart shows the
  * pop-up again: the officer cannot get past it without answering.
  */
+import { FROM_DURESS_ALARM } from './code1Bar';
+import { confirmDeviceUnlock, deviceUnlockAvailable } from './deviceUnlock';
 import { getKv, putHotEvent, putKv, uid } from './db';
 import { logDiagAlways } from './diagnostics';
 import { feedback } from './feedback';
@@ -60,7 +62,7 @@ export interface SafetyState {
   /** Hits delivered, newest last (at most 200): the host each went to, so that its answer follows it. */
   sentHits?: { id: string; dest: string | null | undefined }[];
   /** `cancelRequested`: the officer cancelled before the raise was confirmed; reconciled with the host. */
-  code1: ({ id: string; cause: string; hit?: HotHitPayload; officerNumber?: string; raisedAt: number; cancelRequested?: string } & SendState) | null;
+  code1: ({ id: string; cause: string; hit?: HotHitPayload; officerNumber?: string; raisedAt: number; cancelRequested?: string; cancelUnlocked?: boolean; /** The server wants it cancelled in Duress Alarm. */ cancelRefused?: boolean } & SendState) | null;
   /**
    * Code 1s this handset raised before the current one, which the host may still hold open: a press
    * with no live proof that the last one is open raises a new one (duress is never silenced on a
@@ -68,7 +70,7 @@ export interface SafetyState {
    * not yet confirmed by the host. `at`: when its last raise attempt ended. Dropped once the host
    * cancels it, or a live poll asked after `at` shows it closed or does not list it (every open alert is listed).
    */
-  code1Earlier?: { id: string; officerNumber?: string; cancelRequested?: string; at: number }[];
+  code1Earlier?: { id: string; officerNumber?: string; cancelRequested?: string; cancelUnlocked?: boolean; at: number }[];
   own: LiveAlert[];
   branch: LiveAlert[];
   lastLiveAt?: number;
@@ -366,7 +368,7 @@ export async function raiseCode1(args: { cause: string; hit?: HotHitPayload; off
   // The Code 1 this one replaces may be open at the host (sent, or failed after a timeout the host
   // may have accepted): keep it, so that a cancel, a pending cancel included, still reaches it.
   const prev = state.code1;
-  const earlier = [...(state.code1Earlier ?? []), ...(prev && prev.status !== 'unavailable' ? [{ id: prev.id, ...(prev.officerNumber ? { officerNumber: prev.officerNumber } : {}), ...(prev.cancelRequested ? { cancelRequested: prev.cancelRequested } : {}), at: inFlight.has(prev.id) ? RAISING : prev.at }] : [])];
+  const earlier = [...(state.code1Earlier ?? []), ...(prev && prev.status !== 'unavailable' ? [{ id: prev.id, ...(prev.officerNumber ? { officerNumber: prev.officerNumber } : {}), ...(prev.cancelRequested ? { cancelRequested: prev.cancelRequested, cancelUnlocked: prev.cancelUnlocked === true } : {}), at: inFlight.has(prev.id) ? RAISING : prev.at }] : [])];
   set({ code1Earlier: earlier, code1: { id: uid(), cause: args.cause, ...(args.hit ? { hit: args.hit } : {}), ...(officer ? { officerNumber: officer } : {}), raisedAt, status: 'sending', at: raisedAt } });
   logCode1('pressed', state.code1!.id, { cause: args.cause, hasOfficer: !!officer, hasLocation: !!freshLocation(args.hit?.location ?? null) });
   geo.start();
@@ -421,19 +423,31 @@ async function sendCode1(): Promise<void> {
  * Code 1 with `cancelRequested`, stop raising it, and cancel at the host once no raise is in flight;
  * "not found" there means it never arrived. Without a host there is nothing to cancel remotely.
  */
-export async function cancelCode1(reason: string): Promise<void> {
+export async function cancelCode1(reason: string, unlocked = false): Promise<void> {
   const c = state.code1;
   const because = reason || 'raised in error';
   if (c) logCode1('cancel_pressed', c.id, { sendStatus: c.status });
   // Every Code 1 this handset raised and the host may hold is cancelled with this one.
-  const earlier = (state.code1Earlier ?? []).map((e) => (e.cancelRequested ? e : { ...e, cancelRequested: because }));
+  const earlier = (state.code1Earlier ?? []).map((e) => (e.cancelRequested ? e : { ...e, cancelRequested: because, cancelUnlocked: unlocked }));
   if (!host()?.cancelCode1) return set({ code1: null, code1Earlier: [] });
   set({ code1Earlier: earlier });
   void reconcileEarlier();
   if (!c) return;
   if (c.status === 'unavailable') return set({ code1: null });
-  set({ code1: { ...c, cancelRequested: because } });
+  set({ code1: { ...c, cancelRequested: because, cancelUnlocked: unlocked, cancelRefused: false } });
   await reconcileCancel();
+}
+
+/**
+ * The officer pressed cancel (owner 1/1/2027, as in Duress Alarm): first the phone's own unlock, so that
+ * someone else holding it cannot silence the alarm. A phone with no screen lock has none to ask for.
+ * False: not unlocked, and the Code 1 goes on.
+ */
+export async function cancelCode1Unlocked(reason: string): Promise<boolean> {
+  const asks = await deviceUnlockAvailable();
+  if (asks && !(await confirmDeviceUnlock('Raised in error', 'Cancel Code 1'))) return false;
+  await cancelCode1(reason, asks);
+  return true;
 }
 
 /** A raise that settled after another Code 1 replaced it: from now on a live poll can tell if it is open. */
@@ -453,8 +467,13 @@ async function reconcileEarlier(): Promise<void> {
     if (!e.cancelRequested || cancelling.has(e.id) || inFlight.has(e.id)) continue;
     cancelling.add(e.id);
     try {
-      await cancel(e.id, e.cancelRequested, e.officerNumber);
+      await cancel(e.id, e.cancelRequested, e.officerNumber, e.cancelUnlocked === true);
     } catch (err) {
+      if ((err as { code?: string }).code === 'unlock_required') {
+        // Still open, and shown again with its cancel.
+        set({ code1Earlier: (state.code1Earlier ?? []).map((x) => (x.id === e.id ? { ...x, cancelRequested: undefined, cancelUnlocked: undefined } : x)) });
+        continue;
+      }
       if ((err as { status?: number }).status !== 404) continue; // kept; retried with the 10 s loop
     } finally {
       cancelling.delete(e.id);
@@ -469,8 +488,13 @@ async function reconcileCancel(): Promise<void> {
   const cancel = host()?.cancelCode1;
   if (!cancel) return set({ code1: null });
   try {
-    await cancel(c.id, c.cancelRequested, c.officerNumber);
+    await cancel(c.id, c.cancelRequested, c.officerNumber, c.cancelUnlocked === true);
   } catch (e) {
+    if ((e as { code?: string }).code === 'unlock_required') {
+      logCode1('cancel_refused', c.id);
+      if (state.code1?.id === c.id) set({ code1: { ...state.code1, cancelRequested: undefined, cancelUnlocked: undefined, cancelRefused: true } });
+      return;
+    }
     if ((e as { status?: number }).status !== 404) {
       logOnce('cancel_failed', c.id);
       return; // keep it and retry with the 10 s loop
@@ -501,7 +525,7 @@ async function shareCode1Location(): Promise<void> {
   else if (c && (c.status === 'failed' || c.status === 'sending')) void sendCode1();
   if (state.code1Earlier?.some((e) => e.cancelRequested)) void reconcileEarlier();
   const earlierOpen = (state.code1Earlier ?? []).filter((e) => !e.cancelRequested).map((e) => e.id);
-  const ids = [...new Set([...(c?.status === 'sent' && !c.cancelRequested ? [c.id] : []), ...earlierOpen, ...escalatedCode1().map((a) => a.id)])];
+  const ids = [...new Set([...(c?.status === 'sent' && !c.cancelRequested ? [c.id] : []), ...earlierOpen, ...escalatedCode1().filter((a) => a.cause !== FROM_DURESS_ALARM).map((a) => a.id)])];
   if (!ids.length) return;
   geo.start();
   const loc = fixToLoc(geo.bestRecent(Date.now()));

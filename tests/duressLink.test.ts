@@ -11,6 +11,7 @@ import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { duressLink, setLinkKey } from '../server/duressLink';
 import { createFront } from '../server/front';
+import { attachPrincipal } from '../server/principal';
 import type { SafetyConfig } from '../server/safety';
 import { openContext } from '../server/tenancy';
 import { handsetFetch, newHandset } from './handset';
@@ -200,6 +201,29 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
   it('a Code 1 that is not linked is cancelled as before', async () => {
     const mine = await raiseHere();
     expect((await call('POST', `/api/code1/${mine}/cancel`, { body: { reason: 'raised in error' } })).json).toEqual({ status: 'cancelled' });
+  });
+
+  it('an SOS pressed in PlateWatch by the signed-in officer joins the one from Duress Alarm', async () => {
+    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
+    const signedIn = createServer((req, res) => {
+      attachPrincipal(req, { userId: randomUUID(), contextId: 'c0', name: 'Officer Test', officerNumber: '4471', role: 'OFFICER' });
+      void app(req, res);
+    });
+    await new Promise<void>((r) => signedIn.listen(0, r));
+    const was = base;
+    try {
+      const a = alarm();
+      await sync({ alarms: [a] });
+      base = `http://127.0.0.1:${(signedIn.address() as AddressInfo).port}`;
+      expect(await raiseHere()).toBe(a.id);
+      expect((await call('POST', `/api/code1/${a.id}/location`, { body: { lat: 0.001, lng: 0.001 } })).json).toEqual({ status: 'active' });
+      expect(await places(a.id)).toEqual([]);
+      expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x' } })).status).toBe(409);
+      expect((await call('POST', `/api/code1/${a.id}/cancel`, { body: { reason: 'x', unlocked: true } })).json).toEqual({ status: 'cancelled' });
+    } finally {
+      base = was;
+      await new Promise((r) => signedIn.close(r));
+    }
   });
 
   it('a handset with only a typed officer number cannot cancel or move an alarm from Duress Alarm', async () => {

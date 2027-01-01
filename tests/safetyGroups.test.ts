@@ -350,8 +350,8 @@ it('Review round 13: a pending cancel of the first Code 1 is kept when another i
   fail = false;
   await cancelCode1('both in error');
   await new Promise((r) => setTimeout(r, 0));
-  expect(cancelCode1Host).toHaveBeenCalledWith('c1', 'wrong plate', '4471');
-  expect(cancelCode1Host).toHaveBeenCalledWith('c2', 'both in error', '4471');
+  expect(cancelCode1Host).toHaveBeenCalledWith('c1', 'wrong plate', '4471', false);
+  expect(cancelCode1Host).toHaveBeenCalledWith('c2', 'both in error', '4471', false);
   expect(safetyState().code1Earlier).toEqual([]);
 });
 
@@ -388,7 +388,7 @@ it('Review round 14: an earlier Code 1 still being raised is not dropped by a po
   land({ id: 'c1-host' });
   await first;
   await new Promise((r) => setTimeout(r, 0));
-  expect(cancel).toHaveBeenCalledWith('c1-host', 'raised in error', '4471');
+  expect(cancel).toHaveBeenCalledWith('c1-host', 'raised in error', '4471', false);
   expect(safetyState().code1Earlier).toEqual([]);
 });
 

@@ -6,10 +6,10 @@
 import type { LiveAlert } from './host';
 
 export interface Code1BarInput {
-  own: { id: string; raisedAt: number; status: string; cancelRequested?: string; unknownHandset?: boolean } | null;
+  own: { id: string; raisedAt: number; status: string; cancelRequested?: string; cancelRefused?: boolean; unknownHandset?: boolean } | null;
   /** The host's copy of `own`, once a poll has brought it. */
   ownLive?: Pick<LiveAlert, 'acknowledgedBy'> | undefined;
-  escalated: Pick<LiveAlert, 'id' | 'raisedAt' | 'status' | 'acknowledgedBy'>[];
+  escalated: (Pick<LiveAlert, 'id' | 'raisedAt' | 'status' | 'acknowledgedBy'> & Partial<Pick<LiveAlert, 'cause'>>)[];
   earlier: { id: string }[];
 }
 
@@ -31,6 +31,8 @@ export interface Code1Bar {
 const ACTIVE = 'Code 1 active';
 const ACKNOWLEDGED = 'Dispatch acknowledged';
 const SHARING = 'Sharing your location';
+/** What the server calls a Code 1 that came over the Duress Alarm link. */
+export const FROM_DURESS_ALARM = 'duress_alarm';
 
 export function code1Bar({ own, ownLive, escalated, earlier }: Code1BarInput): Code1Bar | null {
   if (own) {
@@ -46,15 +48,17 @@ export function code1Bar({ own, ownLive, escalated, earlier }: Code1BarInput): C
             : own.unknownHandset
               ? ['Not sent: press radio duress', 'This handset is not registered with a council']
               : ['Sending: press radio duress', 'Trying again every 10 s'];
+    const shown = own.cancelRefused && !own.cancelRequested ? 'Not cancelled: cancel it in Duress Alarm' : detail;
     return {
       kind: 'own', id: own.id, status: own.status, title: ACTIVE, line,
-      detail: earlier.length && !own.cancelRequested ? `${detail}. Cancelling also cancels your earlier Code 1.` : detail,
+      detail: earlier.length && !own.cancelRequested ? `${shown}. Cancelling also cancels your earlier Code 1.` : shown,
       since: own.raisedAt, acknowledged: acknowledged && !own.cancelRequested, canCancel: !own.cancelRequested,
     };
   }
   const raised = escalated[0];
   if (raised) {
     const acknowledged = !!raised.acknowledgedBy;
+    if (raised.cause === FROM_DURESS_ALARM) return { kind: 'escalated', id: raised.id, status: raised.status, title: ACTIVE, line: acknowledged ? ACKNOWLEDGED : 'Raised in Duress Alarm', detail: 'Cancel it in Duress Alarm', since: raised.raisedAt, acknowledged, canCancel: false };
     return { kind: 'escalated', id: raised.id, status: raised.status, title: ACTIVE, line: acknowledged ? ACKNOWLEDGED : 'Raised for you: no radio reply', detail: SHARING, since: raised.raisedAt, acknowledged, canCancel: false };
   }
   const old = earlier[0];

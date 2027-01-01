@@ -74,7 +74,8 @@ export interface EnforcementMapsHost {
   raiseCode1?(args: { id: string; hit?: HotHitPayload; cause: string; at: number; location: HotHitPayload['location']; officerNumber?: string }): Promise<{ id: string }>;
   /** `officerNumber`: the officer who raised it (may have been typed on the pop-up and not yet saved). */
   code1Location?(id: string, location: NonNullable<HotHitPayload['location']> & { at: number }, officerNumber?: string): Promise<void>;
-  cancelCode1?(id: string, reason: string, officerNumber?: string): Promise<void>;
+  /** `unlocked`: the officer has just unlocked the phone. Without it the server refuses one that is also open in Duress Alarm. */
+  cancelCode1?(id: string, reason: string, officerNumber?: string, unlocked?: boolean): Promise<void>;
   /** This officer's open alerts and the branch's Code 1s. */
   liveAlerts?(): Promise<{ own: LiveAlert[]; branch_code1: LiveAlert[] }>;
   /** The officer silenced a branch Code 1 alarm. */

@@ -12,14 +12,20 @@ interface DeviceUnlockPlugin {
 
 const plugin = registerPlugin<DeviceUnlockPlugin>('DeviceUnlock');
 
-export async function deviceUnlockAvailable(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('DeviceUnlock')) return false;
+/** Whether the phone has a screen lock. Undefined where PlateWatch cannot tell. */
+async function screenLock(): Promise<boolean | undefined> {
+  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('DeviceUnlock')) return undefined;
   try {
     return (await plugin.status()).secure;
   } catch {
-    return false;
+    return undefined;
   }
 }
+
+export const deviceUnlockAvailable = async (): Promise<boolean> => (await screenLock()) === true;
+
+/** Android says that the phone has no screen lock: not the same as being unable to ask, as in a browser. */
+export const deviceHasNoLock = async (): Promise<boolean> => (await screenLock()) === false;
 
 export async function confirmDeviceUnlock(subtitle: string, title = 'Unlock PlateWatch'): Promise<boolean> {
   try {

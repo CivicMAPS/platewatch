@@ -180,8 +180,8 @@ A client licensed for both has one Code 1 in both apps. `server/duressLink.ts`.
 - **Position:** dispatch sees the newest one while the Code 1 is open. No trail is kept, and the database
   deletes it when the Code 1 closes (migration 035). No position is added to a Code 1 raised here.
 - **Cancelling:** the officer unlocks the phone first, on every Code 1 (a phone with no screen lock has
-  nothing to ask). The server refuses an unproven cancel of a linked one: `409 unlock_required`. An older
-  app therefore cannot cancel a linked Code 1; the officer cancels in Duress Alarm.
+  nothing to ask, and cancels with the reason alone, as in Duress Alarm). The server refuses an unproven cancel of a linked one: `409 unlock_required`. An older
+  app, or a browser, therefore cannot cancel a linked Code 1; the officer cancels in Duress Alarm.
 
 ## 2. Infringement numbers (I-N)
 

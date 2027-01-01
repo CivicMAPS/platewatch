@@ -2,9 +2,10 @@
 // so that someone else holding the phone cannot silence it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const phone = vi.hoisted(() => ({ available: true, ok: true, asked: [] as string[] }));
+const phone = vi.hoisted(() => ({ available: true, noLock: false, ok: true, asked: [] as string[] }));
 vi.mock('../src/lib/deviceUnlock', () => ({
   deviceUnlockAvailable: async () => phone.available,
+  deviceHasNoLock: async () => phone.noLock,
   confirmDeviceUnlock: async (_subtitle: string, title: string) => (phone.asked.push(title), phone.ok),
 }));
 import { cancelCode1, cancelCode1Unlocked, pollLiveNow, raiseCode1, resetSafety, safetyState } from '../src/lib/safety';
@@ -23,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   cancels.length = 0;
   refuse = null;
-  Object.assign(phone, { available: true, ok: true, asked: [] });
+  Object.assign(phone, { available: true, noLock: false, ok: true, asked: [] });
 });
 
 describe('cancelling a Code 1', () => {
@@ -44,12 +45,15 @@ describe('cancelling a Code 1', () => {
     expect(safetyState().code1?.cancelRequested).toBeUndefined();
   });
 
-  it('a phone with no screen lock can still cancel, and does not claim an unlock', async () => {
+  it.each([
+    ['a phone with no screen lock can still cancel, a linked Code 1 too: its officer must never be stuck with an alarm', true],
+    ['where PlateWatch cannot ask, as in a browser, it does not claim an unlock', false],
+  ])('%s', async (_what, noLock) => {
     await raise();
-    phone.available = false;
+    Object.assign(phone, { available: false, noLock });
     expect(await cancelCode1Unlocked('raised in error')).toBe(true);
     expect(phone.asked).toEqual([]);
-    expect(cancels).toEqual([['c1', 'raised in error', undefined, false]]);
+    expect(cancels).toEqual([['c1', 'raised in error', undefined, noLock]]);
   });
 
   it('a linked Code 1 the server will not cancel without an unlock stays active, and is not tried again by itself', async () => {

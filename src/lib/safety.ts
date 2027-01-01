@@ -10,7 +10,7 @@
  * pop-up again: the officer cannot get past it without answering.
  */
 import { FROM_DURESS_ALARM } from './code1Bar';
-import { confirmDeviceUnlock, deviceUnlockAvailable } from './deviceUnlock';
+import { confirmDeviceUnlock, deviceHasNoLock, deviceUnlockAvailable } from './deviceUnlock';
 import { getKv, putHotEvent, putKv, uid } from './db';
 import { logDiagAlways } from './diagnostics';
 import { feedback } from './feedback';
@@ -440,13 +440,14 @@ export async function cancelCode1(reason: string, unlocked = false): Promise<voi
 
 /**
  * The officer pressed cancel (owner 1/1/2027, as in Duress Alarm): first the phone's own unlock, so that
- * someone else holding it cannot silence the alarm. A phone with no screen lock has none to ask for.
+ * someone else holding it cannot silence the alarm. A phone with no screen lock has none to ask
+ * for, and its officer must never be stuck with an alarm: that counts as unlocked, as in Duress Alarm.
  * False: not unlocked, and the Code 1 goes on.
  */
 export async function cancelCode1Unlocked(reason: string): Promise<boolean> {
   const asks = await deviceUnlockAvailable();
   if (asks && !(await confirmDeviceUnlock('Raised in error', 'Cancel Code 1'))) return false;
-  await cancelCode1(reason, asks);
+  await cancelCode1(reason, asks || (await deviceHasNoLock()));
   return true;
 }
 

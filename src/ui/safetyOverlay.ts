@@ -15,6 +15,7 @@ import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, r
 import type { HotHitResponse } from '../lib/types';
 import type { HotProfile, LiveAlert } from '../lib/host';
 import { cancelCode1, currentOfficer, earlierCode1, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
+import { setStatusIcons, statusIconsFor } from '../lib/statusBar';
 import { formatStamp } from '../lib/time';
 import { RISK_LEVEL_LABELS, RISK_TAG_LABELS, type HotListEvent, type RiskLevel, type RiskTag } from '../lib/types';
 import type { App } from './app';
@@ -270,6 +271,8 @@ export function mountSafetyOverlay(app: App): void {
     const bars = (bar ? 1 : 0) + (branch ? 1 : 0);
     if (bars) document.documentElement.dataset.code1 = String(bars);
     else delete document.documentElement.dataset.code1;
+    // A colleague's Code 1 alarm is red and covers the amber pop-up.
+    setStatusIcons(statusIconsFor(!!s.pending && !ringing, app.settings.theme));
     render(html`${banners(bar, branch)}${bar && cardOpen === 'own' ? code1Card(bar) : branch && cardOpen === 'branch' ? branchCard(branch) : nothing}${pendingModal()}${ringing ? branchAlarm(ringing) : nothing}`, host);
   };
 

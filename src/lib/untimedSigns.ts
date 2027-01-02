@@ -3,8 +3,8 @@
  * docs/superpowers/specs/2026-12-27-untimed-signs-design.md), shared by the handset and the console.
  */
 import { saysSection, sectionPlaceName, withoutSectionWords } from './kerbSection';
-import { noParkingTimes, redSignOf, validateRestriction } from './restriction';
-import type { UntimedControl } from './types';
+import { noParkingTimes, redSignOf, redSignOfCode, validateRestriction } from './restriction';
+import type { TimedRestriction, UntimedControl } from './types';
 
 export type SignControl = UntimedControl['control'];
 
@@ -66,6 +66,55 @@ export function cleanSign(c: UntimedControl): UntimedControl {
 
 const sameSign = (a: UntimedControl, b: UntimedControl) =>
   a.control === b.control && a.allDay === b.allDay && [...a.days].sort().join() === [...b.days].sort().join() && (a.allDay || (a.startTime === b.startTime && a.endTime === b.endTime));
+
+/**
+ * A restriction row coded as a red sign ("NS", "CW", "NP"; `redSignOfCode`), as the whole-kerb sign it is
+ * (field report 03/01/2027): its days, hours and notes. On a No Parking row the minutes entered are the
+ * time on the sign; none entered (the form clears them when the code becomes NP) is the road rule's
+ * 2 minutes. Clearway and No Stopping have no time. Undefined for any other code.
+ */
+export function signOfRedRow(r: Pick<TimedRestriction, 'code' | 'limitMinutes' | 'days' | 'allDay' | 'startTime' | 'endTime' | 'description'>): UntimedControl | undefined {
+  const sign = redSignOfCode(r.code);
+  return sign ? cleanSign({
+    control: sign.sign, label: LABEL[sign.sign], days: r.days, allDay: r.allDay, startTime: r.startTime, endTime: r.endTime, description: r.description ?? '', extent: 'whole',
+    ...(sign.sign === 'no_parking' && Number.isFinite(r.limitMinutes) ? { signMinutes: r.limitMinutes } : {}),
+  }) : undefined;
+}
+
+/**
+ * The handset's "Time on sign" box on an NP row, as stored on the row (`limitMinutes`): blank is none
+ * (the road rule's 2 minutes); anything else as typed, unrounded, so `signProblems` refuses 10.4 or 120
+ * rather than saving 10 or 60 (PR #215 review).
+ */
+export const signMinutesInput = (typed: string): number => (typed.trim() ? Number(typed.trim()) : Number.NaN);
+
+/** Both notes, once each: a sign entered twice keeps what the officer wrote on either. */
+const bothNotes = (a: string, b: string) => {
+  const x = a.trim();
+  const y = b.trim();
+  return !x ? y : !y || x === y ? x : `${x} · ${y}`;
+};
+
+/**
+ * The restriction rows coded as red signs, moved to the kerb's signs before the list is saved: the rows
+ * left are time limits (and PZ), each needing its allowance. A sign the kerb already has on the whole
+ * kerb at the same days and hours (and, for No Parking, no other time on the sign) is not added twice;
+ * it takes the row's notes and time where it has none of its own (PR #215 review).
+ */
+export function moveRedSignRows<R extends TimedRestriction>(restrictions: readonly R[], signs: readonly UntimedControl[] | undefined): { restrictions: R[]; untimedControls: UntimedControl[] | undefined } {
+  const out = [...(signs ?? [])];
+  const kept: R[] = [];
+  for (const r of restrictions) {
+    const sign = signOfRedRow(r);
+    if (!sign) { kept.push(r); continue; }
+    const i = out.findIndex((c) => c.extent === 'whole' && !c.section && sameSign(c, sign)
+      && (c.signMinutes === undefined || sign.signMinutes === undefined || c.signMinutes === sign.signMinutes));
+    if (i < 0) { out.push(sign); continue; }
+    const was = out[i]!;
+    out[i] = { ...was, description: bothNotes(was.description ?? '', sign.description), ...(was.signMinutes === undefined && sign.signMinutes !== undefined ? { signMinutes: sign.signMinutes } : {}) };
+  }
+  return { restrictions: kept, untimedControls: out.length || signs ? out : undefined };
+}
 
 /**
  * A file does not say how much of the kerb a sign covers. The same sign already on the kerb keeps

@@ -26,6 +26,16 @@ export function isPermitZoneCode(code: string | undefined | null): boolean {
   return /^\s*(PZ|P\/Z|PERMIT\s*ZONE)(?![A-Z])/i.test(code ?? '');
 }
 
+/**
+ * A red sign typed as a restriction row's code ("NS", "N/S", "No stopping", "CW", "NP"), as officers
+ * enter it on a new kerb (field report 03/01/2027). It is a sign without a time limit, not a time
+ * allowance: no minutes are asked for, and the row is saved as the kerb's sign (`moveRedSignRows`).
+ */
+export function redSignOfCode(code: string | undefined | null): { sign: RedSign; code: string; label: string } | undefined {
+  const c = (code ?? '').toUpperCase().replace(/[\s./\\_-]+/g, '');
+  return c ? RED_SIGNS.find((s) => c === s.code || c === s.label.toUpperCase().replace(/\s+/g, '')) : undefined;
+}
+
 /** Infer the allowance in minutes from common Australian signage codes. */
 export function minutesFromCode(code: string): number | null {
   const c = code.toUpperCase().replace(/\s+/g, '');
@@ -283,8 +293,9 @@ function takenMinutes(restrictions: readonly TimedRestriction[]): Uint8Array {
   const taken = new Uint8Array(WEEK);
   const mark = (from: number, to: number) => { for (let m = from; m < to; m++) taken[((m % WEEK) + WEEK) % WEEK] = 1; };
   for (const r of restrictions) {
-    // A PZ row is a permit zone already: it takes no time from "all other times".
-    if (isPermitZoneCode(r.code)) continue;
+    // A PZ row is a permit zone already: it takes no time from "all other times". A red sign typed as a
+    // row is saved as a sign, and signs take none either.
+    if (isPermitZoneCode(r.code) || redSignOfCode(r.code)) continue;
     for (const d of r.days) {
       const base = d * DAY;
       if (r.allDay) { mark(base, base + DAY); continue; }

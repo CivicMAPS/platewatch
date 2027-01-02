@@ -8,7 +8,7 @@ import { autoSegmentName } from './displayText';
 import { normalisePayment, paymentConfigurationError, prunePaidBy, withPrunedPaidBy } from './payment';
 import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
-import { cleanSign, newSign, signProblems, withControl } from './untimedSigns';
+import { cleanSign, moveRedSignRows, newSign, signOfRedRow, signProblems, withControl } from './untimedSigns';
 import { readSection } from './kerbSection';
 import type { KerbSection, PaymentAreas, SectionPoint, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
@@ -222,6 +222,18 @@ export function rowLimit(r: Pick<RestrictionDraft, 'code' | 'limit'>): number | 
   return minutesFromCode(r.code);
 }
 
+/**
+ * A row coded NS, CW or NP as the whole-kerb sign it is published as (field report 03/01/2027). On a
+ * No Parking row the minutes typed are the time on the sign, checked as typed (1 to 60); blank is the
+ * road rule's 2 minutes. Undefined for a time limit row.
+ */
+export function redSignOfDraft(r: RestrictionDraft): UntimedControl | undefined {
+  const sign = signOfRedRow(restrictionOf(r, undefined, undefined));
+  if (sign?.control !== 'no_parking') return sign;
+  const { signMinutes: _m, ...rest } = sign;
+  return r.limit.trim() ? { ...rest, signMinutes: Number(r.limit.trim()) } : rest;
+}
+
 function restrictionOf(r: RestrictionDraft, kept: TimedRestriction | undefined, payment: PaymentAreas | undefined): TimedRestriction {
   // Which EasyPark areas or PayStay zones pay this sign is not on the form: kept, but only those the
   // list's payment still has (as the handset list form does), or payments to new numbers go unseen.
@@ -321,6 +333,13 @@ export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<s
   if (!d.noTimedRestrictions && !d.restrictions.length && !d.signs?.length) e.restrictions = 'Add at least one parking restriction or sign, or tick No timed restrictions.';
   if (!d.noTimedRestrictions) {
     for (const r of d.restrictions) {
+      // A red sign typed as a row (NS, CW, NP) has no allowance: it is checked as the sign it is saved as (field report 03/01/2027).
+      const sign = redSignOfDraft(r);
+      if (sign) {
+        const errs = signProblems(sign);
+        if (errs.length) e[`r-${r.id}`] = errs.join(' ');
+        continue;
+      }
       const limit = rowLimit(r);
       const errs = limit === null ? ['Enter the allowance: the sign code does not give one.'] : validateRestriction(restrictionOf(r, undefined, undefined));
       if (r.grace.trim() && !/^\d+$/.test(r.grace.trim())) errs.push('Grace is a whole number of minutes.');
@@ -376,7 +395,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   };
   const payment = paymentOf(d, base?.payment);
   const bayPoints = bayPointsOf(d, base, bays);
-  const restrictions = d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment));
+  const rows = d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment));
   // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
   const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
@@ -393,9 +412,12 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   };
   const signs = signsOf(d, base?.untimedControls)?.map((c) => withPrunedPaidBy(c, payment))
     .map((c) => (c.section ? { ...c, section: { ...c.section, ...(c.section.a ? { a: placed(c.section.a)! } : {}), ...(c.section.b ? { b: placed(c.section.b)! } : {}) } } : c));
+  // Rows coded NS, CW or NP are the kerb's signs, not time limits (field report 03/01/2027), as on the handset.
+  const moved = moveRedSignRows(rows, signs);
+  const restrictions = moved.restrictions;
   const untimedControls = pz.length && pz.every(isAllOtherTimes)
-    ? [...(signs ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
-    : signs;
+    ? [...(moved.untimedControls ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
+    : moved.untimedControls;
   const optional = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
   const {
     segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, acceptedAreas: _aa, roadSegmentId: _rs,

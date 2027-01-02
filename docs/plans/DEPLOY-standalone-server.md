@@ -1253,6 +1253,8 @@ before the D26 data move (server). Nothing under `deploy/` changed. The native c
 | P7 | Live checks (03:44 UTC) | `GET /api/health` ok, 1.17.0, `watchdog.stale: false`; the nine pages of §36 and `/api/app/release` 200. The link endpoint was not called and the `duress-link` command was not run on the live data |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5) on the new APK, plus: a patrol in Multi mode ends with fewer reviews; and the checks still open in §35 and §36 | Open |
-| P10 | Tag `v1.17.0` on `d3d1e70` | Waiting for the owner |
+| P10 | Tag `v1.17.0` on `d3d1e70`, by the owner's GitHub release "PlateWatch 1.17.0" | Done 02/01/2027. Tag build (run 53264185923) green, 4 of 4 jobs. Published for in-app updates 07:16 UTC as an APK: version code 1023, signed with the same key as before (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
+
+**Duress Alarm link.** Turned on for `com/parking` on the owner's word, with the `duress-link` command in a one-off task, at 03:56 UTC. The owner's end-to-end test passed.
 
 **Rollback.** Set the service back to task definition `:39` (R3). The database schema did not change.

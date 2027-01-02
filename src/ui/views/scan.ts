@@ -790,7 +790,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     ) });
   };
   /** The latest capture read as `plate`, or the car such a capture was merged into. */
-  const captureOf = (plate: string) => [...queue].reverse().find((q) => q.s.plate === plate || q.plates?.includes(plate) || q.aliases?.includes(plate));
+  const captureOf = (plate: string) => {
+    const latest = [...queue].reverse();
+    return latest.find((q) => q.s.plate === plate) ?? latest.find((q) => q.plates?.includes(plate)) ?? latest.find((q) => q.aliases?.includes(plate));
+  };
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
    * state fill gaps) and release its frame. The window rolls from the latest repeat.

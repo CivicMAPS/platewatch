@@ -52,6 +52,8 @@ export const DOUBTFUL_WINDOW_MS = 2_000;
 
 /** How two sightings are linked as one car, if they are: by plate (earlier rule), within 2 edits, or within 3 when one is doubtful. */
 export type CarLink = 'plate' | 'plate2' | 'plate3';
+/** Closest first. */
+const LINKS: readonly CarLink[] = ['plate', 'plate2', 'plate3'];
 
 export function carLink(a: Pick<DedupCandidate, 'plate' | 'doubtful'>, b: Pick<DedupCandidate, 'plate' | 'doubtful'>): CarLink | null {
   if (samePlate(a.plate, b.plate)) return 'plate';
@@ -135,7 +137,15 @@ export type DedupResult =
 
 /** What to do with `incoming` given the sightings already queued. */
 export function dedupSighting(queued: readonly DedupCandidate[], incoming: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP, isProtected?: Protected): DedupResult {
-  const index = queued.findIndex((q) => isDuplicate(q, incoming, config, isProtected));
+  // Review of #212: the closest plate wins, not the first in the queue: the same plate, a variant of it,
+  // within 2 edits. Within 3 only when no queued car is closer, whenever that one was seen.
+  const ranks = queued.map((q) => (plateKey(q.plate) === plateKey(incoming.plate) ? 0 : LINKS.indexOf(carLink(q, incoming)!) + 1 || Infinity));
+  const closer = ranks.some((r) => r < 3);
+  let index = -1;
+  queued.forEach((q, i) => {
+    if ((closer && ranks[i] === 3) || !isDuplicate(q, incoming, config, isProtected)) return;
+    if (index < 0 || ranks[i]! < ranks[index]!) index = i;
+  });
   if (index < 0) return { action: 'add' };
   return incoming.manual && !queued[index]!.manual ? { action: 'replace', index } : { action: 'drop', index };
 }

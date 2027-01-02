@@ -3512,6 +3512,12 @@ async function main() {
     await sleep(1500);
     // A quiet timing and an initially confident permit both need manual review.
     await sight('QVN358');
+    // Field test 2/1/2027: a doubtful reading 3 edits away is the same car, and what is read under
+    // that plate afterwards still reaches its review (Codex review of #212).
+    await sightNow('QVNBSB');
+    await sleep(300);
+    await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'QVNBSB', variant: 'QVN356' }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'QVNBSB', leader: 'QVNBSB', frames: 9, votes: { QVNBSB: 9 } }));
     await waitConfirm('QVN358');
     await sight('HTD453');
     await waitConfirm('HTD453');
@@ -3605,6 +3611,8 @@ async function main() {
     if (poorFix !== '15:false') throw new Error(`timing saved on a ±15 m fix: ${poorFix}`);
     await p2.click('[data-testid=dismiss]');
     await waitPlate('QVN358');
+    const merged = await p2.$eval('[data-testid=plate-input]', (e) => e.closest('main, body').textContent);
+    if (!/QVNBSB/.test(merged) || !/QVN356/.test(merged)) throw new Error('the review misses a reading sent under a plate merged as doubtful');
     await p2.waitForFunction(() => /Mazda.*Read from the logo/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 });
     await p2.screenshot({ path: join(shots, 'patrol-review-make.png') });
     await p2.click('[data-testid=check]');

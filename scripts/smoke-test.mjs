@@ -3517,7 +3517,15 @@ async function main() {
     await sightNow('QVNBSB');
     await sleep(300);
     await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'QVNBSB', variant: 'QVN356' }));
-    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'QVNBSB', leader: 'QVNBSB', frames: 9, votes: { QVNBSB: 9 } }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'QVNBSB', leader: 'QVNBSB', frames: 9, votes: { QVNBSB: 9 }, car: 901 }));
+    // Review of #212: most frames read JWR308 under the timing started for JWR306. The shutter then
+    // takes JWR308: the officer confirms it, the saved timing is another plate's.
+    await sight('JWR306');
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'JWR306' && o.status === 'active')); };
+    }), { timeout: 20000, polling: 500 });
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'JWR306', leader: 'JWR308', frames: 11, votes: { JWR306: 2, JWR308: 9 }, car: 902 }));
+    await sight('JWR308', undefined, true);
     await waitConfirm('QVN358');
     await sight('HTD453');
     await waitConfirm('HTD453');
@@ -3576,7 +3584,11 @@ async function main() {
     // cleanly and its timing is accepted at the end of the run with no review screen.
     await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'MWD552', variant: 'MWD562' }));
     // Phase 02b: the reader's frame counts for the car arrive while it stays in view.
-    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 4, votes: { MWD552: 3, MWD562: 1 } }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 4, votes: { MWD552: 2, MWD562: 2 }, car: 903 }));
+    // Review of #212: Multi off and on starts the camera's count again. Both counts are this car's (10 of 13).
+    await sight('MWD552');
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 5, votes: { MWD552: 4, MWD562: 1 }, car: 904 }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 9, votes: { MWD552: 8, MWD562: 1 }, car: 904 }));
     await sight('LKT308');
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };
@@ -3584,7 +3596,7 @@ async function main() {
     // Field test 2/1/2027: one odd frame out of ten no longer sends a plate to review.
     await p2.evaluate(() => {
       window.__patrol.emit('variant', { plate: 'LKT308', variant: 'LKT306' });
-      window.__patrol.emit('votes', { plate: 'LKT308', leader: 'LKT308', frames: 10, votes: { LKT308: 9, LKT306: 1 } });
+      window.__patrol.emit('votes', { plate: 'LKT308', leader: 'LKT308', frames: 10, votes: { LKT308: 9, LKT306: 1 }, car: 905 });
     });
     // The control: the same shutter capture, with both fixes within the limits, is still accepted.
     await sleep(2000);
@@ -3627,6 +3639,8 @@ async function main() {
     if ((await calls('readLogo')).length !== logosRead) throw new Error('a logo read on patrol was read again');
     await sleep(3000);
     await p2.click('[data-testid=next-scan]');
+    await waitPlate('JWR308');
+    await p2.click('[data-testid=dismiss]');
     await waitPlate('HTD453');
     await badgeInReview('HTD453');
     await p2.click('[data-testid=dismiss]');

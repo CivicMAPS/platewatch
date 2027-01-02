@@ -1015,6 +1015,7 @@ public class PatrolCamera extends Plugin {
     private void sendVotes(ReadVotes.Car car) {
         JSObject event = new JSObject();
         event.put("plate",car.captured);
+        event.put("car",car.id);
         event.put("leader",car.leader());
         event.put("frames",car.frames());
         JSObject counts = new JSObject();

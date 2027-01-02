@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Field test 15/12/2026, phase 02b (docs/plans/FIELD-TEST-2026-12-15.md): the readings of one car,
@@ -20,7 +21,12 @@ import java.util.Map;
  * within `windowMs` of its last read. Pure Java (no Android), tested in ReadVotesTest.
  */
 final class ReadVotes {
+    /** The last car number given out: never used twice while the app runs, whatever is cleared. */
+    private static final AtomicInteger IDS = new AtomicInteger();
+
     static final class Car {
+        /** Which count a report belongs to: one car counted again after `clear` has a new number. */
+        final int id = IDS.incrementAndGet();
         private final LinkedHashMap<String,Integer> counts = new LinkedHashMap<>();
         private final Map<String,Long> lastAt = new HashMap<>();
         private long last;

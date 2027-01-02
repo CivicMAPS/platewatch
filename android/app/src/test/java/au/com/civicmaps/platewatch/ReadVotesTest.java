@@ -140,4 +140,16 @@ public class ReadVotesTest {
         assertSame(owed,last.get(0));
         assertTrue(v.settle().isEmpty());
     }
+
+    /** Review of #212: counts started again after a reset are another tally, never an update of the first. */
+    @Test public void everyCarKeepsItsOwnIdAfterAReset() {
+        ReadVotes v = new ReadVotes();
+        ReadVotes.Car first = v.add("ABC123",0,10_000);
+        assertEquals(first.id,v.add("ABC123",100,10_000).id);
+        v.clear();
+        ReadVotes.Car second = v.add("ABC123",200,10_000);
+        assertTrue(first.id>0);
+        assertTrue(second.id>first.id);
+        assertTrue(new ReadVotes().add("ABC123",300,10_000).id>second.id);
+    }
 }

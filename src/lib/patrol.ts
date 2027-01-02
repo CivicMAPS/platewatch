@@ -140,6 +140,8 @@ export interface PlateVotes {
   leader:string;
   frames:number;
   votes:Record<string, number>;
+  /** The camera's own number for this car: a later report with it replaces this one; another number is another count. */
+  car:number;
   /** Silent Q tail check, with diagnostics on (QTail.java). */
   tails?:TailScore[];
 }
@@ -167,7 +169,7 @@ export function votedReadings(plate:string, candidates:readonly string[], votes:
   return { plate:primary, candidates:[primary, ...order.filter((r) => r !== primary)] };
 }
 
-/** One car's frame counts, added up over the captures merged into it (by captured plate). */
+/** One car's frame counts, added up over the captures merged into it (by the camera's number for the car). */
 export function totalVotes(tallies:Readonly<Record<string, Readonly<Record<string, number>>>>):Record<string, number> {
   const total:Record<string, number> = {};
   for (const votes of Object.values(tallies)) for (const [r, n] of Object.entries(votes)) total[r] = (total[r] ?? 0) + n;

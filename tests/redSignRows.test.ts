@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildKerbList, draftFromList, emptyKerbDraft, emptyRestriction, kerbProblems, type KerbDraft } from '../src/lib/kerbForm';
 import { allOtherTimes, redSignOfCode, restrictionInForce, validateRestriction } from '../src/lib/restriction';
-import { moveRedSignRows, signOfRedRow, signProblems } from '../src/lib/untimedSigns';
+import { moveRedSignRows, signMinutesInput, signOfRedRow, signProblems } from '../src/lib/untimedSigns';
 import type { TimedRestriction, UntimedControl, Weekday } from '../src/lib/types';
 
 // Field report 03/01/2027: a new timed list whose only sign is an untimed No Stopping could not be
@@ -44,6 +44,13 @@ describe('red sign codes typed as a restriction row', () => {
     expect(signOfRedRow(row({ code: 'NP' }))).not.toHaveProperty('signMinutes');
     expect(signOfRedRow(row({ code: 'NP', limitMinutes: 10 }))).toMatchObject({ control: 'no_parking', signMinutes: 10 });
     expect(signProblems(signOfRedRow(row({ code: 'NP', limitMinutes: 120 }))!)).toContain('Time on the sign is 1 to 60 minutes, or blank.');
+    // The handset's Time on sign box (PR #215 review): checked as typed, never rounded into range.
+    const typed = (v: string) => signProblems(signOfRedRow(row({ code: 'NP', limitMinutes: signMinutesInput(v) }))!);
+    expect(typed('')).toEqual([]);
+    expect(typed('10')).toEqual([]);
+    expect(typed(' 60 ')).toEqual([]);
+    for (const bad of ['10.4', '60.4', '0', '61', '120']) expect(typed(bad)).toContain('Time on the sign is 1 to 60 minutes, or blank.');
+    expect(signOfRedRow(row({ code: 'NP', limitMinutes: signMinutesInput('') }))).not.toHaveProperty('signMinutes');
     // Clearway and No Stopping have no time.
     expect(signOfRedRow(row({ code: 'NS', limitMinutes: 10 }))).not.toHaveProperty('signMinutes');
     expect(signOfRedRow(row({ code: '2P' }))).toBeUndefined();

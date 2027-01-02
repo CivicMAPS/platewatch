@@ -1,4 +1,4 @@
-import { cleanSign, hasSignMinutes, moveRedSignRows, newSign, OTHER_SIGNS, signEffect, signOfRedRow, signProblems, withControl } from '../../lib/untimedSigns';
+import { cleanSign, hasSignMinutes, moveRedSignRows, newSign, OTHER_SIGNS, signEffect, signMinutesInput, signOfRedRow, signProblems, withControl } from '../../lib/untimedSigns';
 import { RED_SIGNS, redSignOf } from '../../lib/restriction';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import type { KerbSection, UntimedControl } from '../../lib/types';
@@ -412,7 +412,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
               <label class="field-label" for="limit-${r.id}">Time on sign (min)</label>
               <input id="limit-${r.id}" class="field" type="number" inputmode="numeric" min="1" max="60" placeholder="2" data-testid="red-sign-minutes"
                 .value=${Number.isFinite(r.limitMinutes) ? String(r.limitMinutes) : ''}
-                @input=${(e: Event) => { const v = (e.target as HTMLInputElement).value.trim(); update({ limitMinutes: v ? Math.round(Number(v)) : Number.NaN }); }} />
+                @input=${(e: Event) => update({ limitMinutes: signMinutesInput((e.target as HTMLInputElement).value) })} />
             </div>`
           : redSign
           ? html`<div>

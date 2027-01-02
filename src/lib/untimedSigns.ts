@@ -81,6 +81,13 @@ export function signOfRedRow(r: Pick<TimedRestriction, 'code' | 'limitMinutes' |
   }) : undefined;
 }
 
+/**
+ * The handset's "Time on sign" box on an NP row, as stored on the row (`limitMinutes`): blank is none
+ * (the road rule's 2 minutes); anything else as typed, unrounded, so `signProblems` refuses 10.4 or 120
+ * rather than saving 10 or 60 (PR #215 review).
+ */
+export const signMinutesInput = (typed: string): number => (typed.trim() ? Number(typed.trim()) : Number.NaN);
+
 /** Both notes, once each: a sign entered twice keeps what the officer wrote on either. */
 const bothNotes = (a: string, b: string) => {
   const x = a.trim();

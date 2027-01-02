@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
 import { tx, type Db } from '../server/db';
 import { duressLink, duressLinkCli, setLinkKey } from '../server/duressLink';
@@ -22,6 +22,7 @@ const CONSOLE = 'console-token-for-tests-0123456789';
 const SAFETY: SafetyConfig = { timeZone: 'Australia/Melbourne', defaultBranch: 'parking', hotAckSeconds: 60, watchdogGraceSeconds: 20, radioEscalateSeconds: 0 };
 const KEY = 'k'.repeat(43);
 const OTHER_KEY = 'o'.repeat(43);
+const SETUP_KEY = 's'.repeat(43);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
@@ -67,7 +68,7 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     const front = createFront(names.map((branchKey, i) => ({
       id: `c${i}`, legacy: i === 0, db: dbs[i]!, councilCode: 'com', branchKey,
       handler: createApp(dbs[i]!, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY }),
-      duressLink: duressLink(dbs[i]!, SAFETY),
+      duressLink: duressLink(dbs[i]!, SAFETY, i === 0 ? sha(SETUP_KEY) : undefined),
     })));
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
@@ -95,6 +96,133 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     expect((await post({}, KEY, 'nowhere')).status).toBe(404);
     await setLinkKey(dbs[1]!, null);
     expect((await post({}, OTHER_KEY, 'local-laws')).status).toBe(401);
+  });
+
+  /** Contract: docs/contracts/platewatch-link-control.md in the Duress Alarm repository, part 2. */
+  describe('making and removing the link', () => {
+    const control = async (method: string, key: string, body?: unknown, branch = 'parking') => {
+      const res = await fetch(`${front0}/api/duress-link/com/${branch}/key`, { method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: res.status, json: (await res.json()) as Record<string, any> };
+    };
+    const put = (hash: unknown, key = SETUP_KEY, branch?: string) => control('PUT', key, { keySha256: hash }, branch);
+    const remove = (key = KEY, branch?: string) => control('DELETE', key, undefined, branch);
+    const records = async () => (await db.query("select actor, role, action, data from audit_log where entity = 'duress_link' order by id")).rows;
+    beforeEach(async () => {
+      await db.query("delete from audit_log where entity = 'duress_link'");
+      await setLinkKey(db, null);
+    });
+    afterAll(async () => {
+      await setLinkKey(dbs[0]!, sha(KEY));
+      await setLinkKey(dbs[1]!, sha(OTHER_KEY));
+    });
+
+    it('links a branch once: the same key again is fine, a different one is refused and changes nothing', async () => {
+      expect(await put(sha(KEY))).toEqual({ status: 200, json: { linked: true } });
+      const since = (await db.query('select set_at from duress_link')).rows[0]!.set_at;
+      expect(await put(sha(KEY))).toEqual({ status: 200, json: { linked: true } });
+      expect(await put(sha(OTHER_KEY))).toMatchObject({ status: 409, json: { error: 'already_linked' } });
+      expect((await db.query('select set_at from duress_link')).rows[0]!.set_at).toEqual(since);
+      expect((await post({}, KEY)).status).toBe(200);
+      expect((await post({}, OTHER_KEY)).status).toBe(401);
+      expect(await records()).toEqual([{ actor: 'Duress Alarm', role: 'system', action: 'duress_link_made', data: null }]);
+    });
+
+    it('two links asked for at once: one wins', async () => {
+      const both = await Promise.all([put(sha(KEY)), put(sha(OTHER_KEY))]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect((await post({}, both[0]!.status === 200 ? KEY : OTHER_KEY)).status).toBe(200);
+    });
+
+    it('takes each key for its own work only, and no sign-in of either product', async () => {
+      for (const key of [KEY, CONSOLE, DEVICE, '']) expect(await put(sha(KEY), key)).toMatchObject({ status: 401, json: { error: 'setup_key' } });
+      await put(sha(KEY));
+      expect((await post({}, SETUP_KEY)).status).toBe(401);
+      for (const key of [SETUP_KEY, OTHER_KEY, CONSOLE, DEVICE, '']) expect(await remove(key)).toMatchObject({ status: 401, json: { error: 'link_key' } });
+      expect((await post({}, KEY)).status).toBe(200);
+    });
+
+    it('refuses what is not a hash, another branch and another method', async () => {
+      for (const bad of [undefined, 'x', sha(KEY).toUpperCase(), 7]) expect(await put(bad)).toMatchObject({ status: 422, json: { error: 'invalid' } });
+      expect(await put(sha(KEY), SETUP_KEY, 'nowhere')).toMatchObject({ status: 404, json: { error: 'not_found' } });
+      for (const method of ['GET', 'POST']) expect((await fetch(`${front0}/api/duress-link/com/parking/key`, { method, headers: { Authorization: `Bearer ${SETUP_KEY}` } })).status).toBe(404);
+    });
+
+    it('without a set-up key no link can be made, and one made by command can still be removed', async () => {
+      await setLinkKey(dbs[1]!, sha(OTHER_KEY));
+      expect(await put(sha(KEY), SETUP_KEY, 'local-laws')).toMatchObject({ status: 404, json: { error: 'not_found' } });
+      expect(await remove(OTHER_KEY, 'local-laws')).toEqual({ status: 200, json: { linked: false } });
+      expect((await post({}, OTHER_KEY, 'local-laws')).status).toBe(401);
+    });
+
+    it('removes the link, and a repeat or a link made since is told apart', async () => {
+      await put(sha(KEY));
+      expect(await remove()).toEqual({ status: 200, json: { linked: false } });
+      expect((await post({}, KEY)).status).toBe(401);
+      expect(await remove()).toMatchObject({ status: 401, json: { error: 'link_key' } });
+      await put(sha(OTHER_KEY));
+      expect(await remove()).toMatchObject({ status: 401, json: { error: 'link_key' } });
+      expect((await post({}, OTHER_KEY)).status).toBe(200);
+      expect((await records()).map((r) => r.action)).toEqual(['duress_link_made', 'duress_link_removed', 'duress_link_made']);
+    });
+
+    it('stays while a joined Code 1 is open, and goes once it has closed', async () => {
+      await put(sha(KEY));
+      const a = alarm();
+      const id = (await sync({ alarms: [a] })).linked[0].alert;
+      expect(await remove()).toMatchObject({ status: 409, json: { error: 'alarm_open' } });
+      await sync({ ended: [ended(a, { alerts: [id] })] });
+      expect((await row(id)).status).toBe('cleared');
+      expect((await remove()).status).toBe(200);
+      expect((await row(id)).data.duressAlarm).toBe(a.id);
+    });
+
+    it('a Code 1 that is not joined does not hold it up, and works the same afterwards', async () => {
+      await put(sha(KEY));
+      const mine = await raiseHere();
+      expect((await remove()).status).toBe(200);
+      expect((await row(mine)).status).toBe('active');
+      await db.query("update alerts set status = 'cleared', closed_at = now() where id = $1", [mine]);
+      expect((await row(await raiseHere())).status).toBe('active');
+    });
+
+    it('an exchange under way finishes first, and the removal then sees its Code 1', async () => {
+      await put(sha(KEY));
+      const a = alarm();
+      let removal!: Promise<{ status: number }>;
+      let sent!: Promise<Record<string, any>>;
+      await tx(db, async (q) => {
+        // The exchange waits here for the officer, with the link already in its hands.
+        await lockOfficerCode1(q, '4471');
+        sent = sync({ alarms: [a] });
+        await expect.poll(async () => (await db.query("select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted")).rows[0]!.n).toBeGreaterThan(0);
+        removal = remove();
+        await new Promise((r) => setTimeout(r, 200));
+      });
+      expect((await sent).linked).toHaveLength(1);
+      expect((await removal).status).toBe(409);
+    });
+
+    it('an item that comes after the removal raises nothing', async () => {
+      await put(sha(KEY));
+      const a = alarm();
+      let sent!: Promise<{ status: number }>;
+      await tx(db, async (q) => {
+        await q.query('select 1 from duress_link for update');
+        sent = post({ alarms: [a], ended: [], received: [] });
+        await expect.poll(async () => (await db.query("select count(*)::int as n from pg_locks where locktype in ('tuple', 'transactionid') and not granted")).rows[0]!.n).toBeGreaterThan(0);
+        await q.query('delete from duress_link');
+      });
+      expect((await sent).status).toBe(401);
+      expect((await db.query("select 1 from alerts where data->>'duressAlarm' = $1", [a.id])).rowCount).toBe(0);
+    });
+
+    it('an officer raising a Code 1 never waits for the link', async () => {
+      await put(sha(KEY));
+      await tx(db, async (q) => {
+        await q.query('select 1 from duress_link for update');
+        expect((await row(await raiseHere())).status).toBe('active');
+      });
+    });
   });
 
   /** Live 2/1/2027: no branch is registered before the data move (D26), and the command found nothing. */
@@ -126,6 +254,60 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
       // It only looks: nothing is registered, and an empty database is not taken for an unmoved one.
       expect(await run('--council com --branch parking', control, `${schemas[0]}_none`)).toEqual({ code: 1, said: [] });
       expect(await listContexts(ctl)).toEqual([]);
+    }));
+
+    it('--off waits for a joined Code 1 to close, unless --now is given', () => inControl(async (control) => {
+      const a = alarm();
+      const id = (await sync({ alarms: [a] })).linked[0].alert;
+      expect(await run('--council com --branch parking --off', control, schemas[0])).toEqual({ code: 1, said: [] });
+      expect((await post({}, KEY)).status).toBe(200);
+      expect(await run('--council com --branch parking --off --now', control, schemas[0])).toMatchObject({ code: 0, said: [{ duressLink: 'off' }] });
+      expect((await row(id)).status).toBe('active');
+      expect((await run('--council com --branch parking --now', control, schemas[0])).code).toBe(2);
+    }));
+
+    it('--off on a branch that is not linked leaves a link made at that moment', () => inControl(async (control) => {
+      for (const now of ['', ' --now']) {
+        await setLinkKey(dbs[0]!, null);
+        const setup = new pg.Client({ connectionString: URL_! });
+        await setup.connect();
+        try {
+          // This lock lets the command look for a link, and stops it where it would delete one.
+          await setup.query('begin');
+          await setup.query(`lock table "${schemas[0]}".duress_link in share mode`);
+          const pid = (await setup.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+          let done = false;
+          const off = run(`--council com --branch parking --off${now}`, control, schemas[0]).finally(() => { done = true; });
+          await vi.waitFor(async () => {
+            const waits = (await admin.query('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rowCount;
+            expect(done || waits).toBeTruthy();
+          }, { timeout: 10_000 });
+          await setup.query(`insert into "${schemas[0]}".duress_link (key_sha256) values ($1)`, [sha(KEY)]);
+          await setup.query('commit');
+          expect((await off).code).toBe(0);
+        } finally {
+          await setup.end();
+        }
+        // The new link works, and an alarm joined over it can still end.
+        const a = alarm();
+        const id = (await sync({ alarms: [a] })).linked[0].alert;
+        await sync({ ended: [{ ...a, alerts: [id], status: 'cleared' }] });
+        expect((await row(id)).status).toBe('cleared');
+      }
+    }));
+
+    it('records a link made or removed once, however often the command is repeated', () => inControl(async (control) => {
+      const events = async () => (await dbs[0]!.query<{ action: string }>("select action from audit_log where entity = 'duress_link' order by id")).rows.map((r) => r.action);
+      const twice = async (args: string) => [await run(`--council com --branch parking ${args}`, control, schemas[0]), await run(`--council com --branch parking ${args}`, control, schemas[0])];
+      await setLinkKey(dbs[0]!, null);
+      const before = (await events()).length;
+      const [made, again] = await twice(`--key-sha256 ${sha(KEY)}`);
+      expect(again).toEqual(made);
+      await run(`--council com --branch parking --key-sha256 ${sha('r')}`, control, schemas[0]);
+      const [removed, still] = await twice('--off');
+      expect(still).toEqual(removed);
+      expect(removed).toMatchObject({ code: 0, said: [{ duressLink: 'off' }] });
+      expect((await events()).slice(before)).toEqual(['duress_link_made', 'duress_link_made', 'duress_link_removed']);
     }));
 
     it('links a registered branch, and then no longer takes the old place', () => inControl(async (control, ctl) => {

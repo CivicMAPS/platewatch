@@ -9,6 +9,7 @@
     "radioEscalateSeconds": 0,
     "listMode": "development",
     "sharedHistory": "off",
+    "duressSetupSha256": "",
     "testIssues": "on",
     "googleMaps": "on"
   }

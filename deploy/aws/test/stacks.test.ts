@@ -59,6 +59,7 @@ test('server environment matches server/main.ts: auth mode, list mode, S3 photos
   assert.equal(env.PLATEWATCH_LIST_MODE, 'development');
   assert.equal(env.PLATEWATCH_SHARED_HISTORY, 'off');
   assert.equal(env.PLATEWATCH_TEST_ISSUES, 'on');
+  assert.equal(env.PLATEWATCH_DURESS_SETUP_SHA256, undefined);
   assert.equal(env.PLATEWATCH_PHOTO_STORAGE, 's3');
   assert.ok(env.S3_BUCKET && env.S3_REGION);
   for (const k of Object.keys(env)) assert.ok(!k.startsWith('S3_ACCESS') && !k.startsWith('S3_SECRET'), `${k}: the task role supplies S3 credentials`);
@@ -115,8 +116,9 @@ test('review R3: no alarms or standby database unless asked for', () => {
 test('review R3: with an alarm address, server down, watchdog, database CPU and storage alarms email it', () => {
   const app2 = new cdk.App();
   const dns2 = new DnsStack(app2, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
-  const s2 = new AppStack(app2, 'App', { env, zone: dns2.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: '', githubOidcExists: false, alarmEmail: 'ops@example.org', dbMultiAz: true });
+  const s2 = new AppStack(app2, 'App', { env, zone: dns2.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, duressSetupSha256: 'a'.repeat(64), releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: '', githubOidcExists: false, alarmEmail: 'ops@example.org', dbMultiAz: true });
   const t2 = Template.fromStack(s2);
+  t2.hasResourceProperties('AWS::ECS::TaskDefinition', { ContainerDefinitions: Match.arrayWith([Match.objectLike({ Environment: Match.arrayWith([{ Name: 'PLATEWATCH_DURESS_SETUP_SHA256', Value: 'a'.repeat(64) }]) })]) });
   t2.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.org' });
   t2.resourceCountIs('AWS::CloudWatch::Alarm', 4);
   t2.hasResourceProperties('AWS::Logs::MetricFilter', { FilterPattern: '?"[watchdog] error" ?"[watchdog] stale"' });

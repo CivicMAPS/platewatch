@@ -296,7 +296,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     // Managers only; the form's own checks apply on the server too.
     expect((await publish({ kerb, reportId: 'kf1' }, 'D1')).status).toBe(403);
     expect((await publish({ kerb: { ...kerb, toStreet: '' }, reportId: 'kf1' })).json).toMatchObject({ error: 'kerb', details: { problems: { toStreet: 'Required.' } } });
-    expect((await publish({ kerb: { ...kerb, restrictions: [{ ...row, code: 'NS', limit: '' }] } })).json).toMatchObject({ error: 'kerb', message: expect.stringContaining('allowance') });
+    // A code that gives no allowance needs one typed. NS is a sign without a time limit (field report 03/01/2027, tests/redSignRows.test.ts).
+    expect((await publish({ kerb: { ...kerb, restrictions: [{ ...row, code: 'LZ', limit: '' }] } })).json).toMatchObject({ error: 'kerb', message: expect.stringContaining('allowance') });
     expect((await publish({ kerb, reportId: 'none' })).status).toBe(404);
     const out = (await publish({ kerb, reportId: 'kf1' })).json;
     expect(out).toMatchObject({ id: expect.stringMatching(/^kerb-/), name: 'N SAMPLE ST, demo rd & example pde', reportId: 'kf1', position: 'report' });

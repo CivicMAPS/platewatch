@@ -150,6 +150,7 @@ is published with a warning you confirm.
 | `hotAckSeconds` | `60` | Seconds to answer the hot-list pop-up before the soft Code 1 (BE-4) |
 | `radioEscalateSeconds` | `0` | Auto-escalate to Code 1 with no radio response (0 = manual) |
 | `listMode` | `development` | List sharing, above |
+| `duressSetupSha256` | empty | SHA-256 of the Duress Alarm server's set-up key. Empty: CivicMAPS Platform cannot make a link, only remove one |
 | `sharedHistory` | `off` | `on`: officers see every officer's sightings of a plate (WS3 4.2) |
 | `testIssues` | `off` (`on` in `cdk.json`) | `on`: a test server. The signed app issues and prints test notices against it, each marked TEST - NOT A VALID NOTICE (owner 15/12/2026). Set `off` when live issuance is approved |
 

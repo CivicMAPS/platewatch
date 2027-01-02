@@ -94,6 +94,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
 | `PLATEWATCH_LIST_MODE` | no | `development` | How lists sync (WS5). `development`: every list both ways between all handsets. `enforcementmaps`: system lists only from the console (handsets read-only); each officer's own lists kept for that officer |
+| `PLATEWATCH_DURESS_SETUP_SHA256` | no | — | SHA-256 of the Duress Alarm server's set-up key (§1b). Unset: no link can be made over the network |
 | `PLATEWATCH_TEST_ISSUES` | no | `off` | `on`: a test server (owner 15/12/2026). `/api/health` lists `test-issues`; the signed app then issues and prints against it, every notice signed as a test record and printed TEST - NOT A VALID NOTICE at the top and the bottom, and every evidence package page marked. `off`: the app refuses live issues until the ZQ310 gate closes |
 | `PLATEWATCH_PAYMENT_PROVIDER` | no | `off` | `off`, `test` (console-entered sessions) or `live` (the gateways in `PLATEWATCH_PAYMENT_PROVIDERS`; see `docs/PAYMENT-PROVIDERS.md`) |
 | `PLATEWATCH_PAYMENT_PROVIDERS` | with `live` | — | JSON `[{ source: easypark\|paystay\|council, url (https), tokenEnv, timeoutMs? }]`; each token is read from the variable `tokenEnv` names |
@@ -175,6 +176,13 @@ A client licensed for both has one Code 1 in both apps. `server/duressLink.ts`.
   --key-sha256 <hex>` (`--off` ends it; no option says whether it is on). No restart is needed.
   Before the data move (D26) `list-contexts` is empty; the command then takes the server's own council
   and branch (`PLATEWATCH_COUNCIL`, `PLATEWATCH_DEFAULT_BRANCH`).
+- **From CivicMAPS Platform** (owner 2/1/2027), through the Duress Alarm server; the commands stay as the
+  backup. `PUT …/<council>/<branch>/key` with the set-up key makes the link and never replaces one;
+  `DELETE` with the link key removes it. Contract: `docs/contracts/platewatch-link-control.md` in the
+  Duress Alarm repository. Each link made or removed is in `audit_log` (`duress_link`), without the key.
+- **Removing never cuts off an alarm:** refused (`409 alarm_open`) while a shared Code 1 is open. `--off`
+  is refused then too; `--off --now` is for a key that leaked. Nothing else is deleted, and PlateWatch's
+  own Code 1 works the same with or without a link.
 - **The Duress Alarm server does all the talking:** every 2 seconds, and at once on a change, it sends
   its active and ended alarms and reads the open Code 1s. Sending again changes nothing.
 - An alarm raised there is a Code 1 here with cause `duress_alarm`. The officer's Code 1 that is already

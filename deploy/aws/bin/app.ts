@@ -28,6 +28,7 @@ new AppStack(app, 'PlateWatchApp', {
   radioEscalateSeconds: Number(ctx('radioEscalateSeconds') ?? 0),
   listMode,
   sharedHistory: String(ctx('sharedHistory') ?? 'off') === 'on',
+  duressSetupSha256: String(ctx('duressSetupSha256') ?? '') || undefined,
   // Test notices, marked TEST - NOT A VALID NOTICE, until live issuance is approved (owner 15/12/2026).
   testIssues: testIssues === 'on',
   // Review R3: -c alarmEmail=ops@example.org for alarms by email; -c dbMultiAz=true for a standby database.

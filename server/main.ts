@@ -21,6 +21,7 @@
  *                                Also lists from the console only: handset lists stay on the handset (decision 3c)
  *   PLATEWATCH_PAYID_DOMAIN      pay portal: each council's default PayID is <council>@<this domain>
  *   PLATEWATCH_TRUST_PROXY       on: behind a load balancer (the pay portal reads X-Forwarded-For); default off
+ *   PLATEWATCH_DURESS_SETUP_SHA256  SHA-256 of the Duress Alarm server's set-up key; without it no link can be made over the network
  *   PORT                         default 8787
  *
  * `node server.mjs move-data --dry-run|--apply|--rollback` moves the data into its context's schema
@@ -121,6 +122,8 @@ const liveGateways = paymentMode === 'live' ? gatewaysFromEnv(env.PLATEWATCH_PAY
 const testIssuesEnv = env.PLATEWATCH_TEST_ISSUES?.trim() || 'off';
 if (testIssuesEnv !== 'on' && testIssuesEnv !== 'off') throw new Error('PLATEWATCH_TEST_ISSUES must be on or off.');
 const testIssues = testIssuesEnv === 'on';
+const duressSetup = env.PLATEWATCH_DURESS_SETUP_SHA256?.trim() || undefined;
+if (duressSetup && !/^[0-9a-f]{64}$/.test(duressSetup)) throw new Error('PLATEWATCH_DURESS_SETUP_SHA256 must be 64 lower-case hex digits.');
 const appDirCandidate = resolve(env.PLATEWATCH_APP_DIR ?? resolve(here, '../dist'));
 const consoleDir = [resolve(here, 'console'), resolve(here, '../dist-console')].find((d) => existsSync(resolve(d, 'index.html')));
 const payDir = [resolve(here, 'pay'), resolve(here, '../server/pay/public')].find((d) => existsSync(resolve(d, 'index.html')));
@@ -226,7 +229,7 @@ const front = createFront(opened.map((o) => ({
   branchKey: o.branchKey,
   councilName: o.councilName,
   branchName: o.branchName,
-  duressLink: duressLink(o.db, o.safety),
+  duressLink: duressLink(o.db, o.safety, duressSetup),
   handler: createApp(o.db, {
     watchdog: () => watchdogState.get(o.id)!,
     locationAccess: identity?.locationAccess,

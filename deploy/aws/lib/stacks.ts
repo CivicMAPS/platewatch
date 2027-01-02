@@ -65,6 +65,8 @@ export interface AppStackProps extends cdk.StackProps {
   listMode: 'development' | 'enforcementmaps';
   /** PLATEWATCH_SHARED_HISTORY: every officer's sightings of a plate (WS3 4.2); off by default. */
   sharedHistory: boolean;
+  /** PLATEWATCH_DURESS_SETUP_SHA256: the SHA-256 of the Duress Alarm server's set-up key. Not a secret. */
+  duressSetupSha256?: string;
   /** PLATEWATCH_TEST_ISSUES: a test server; handsets issue and print notices marked TEST (owner 15/12/2026). */
   testIssues: boolean;
   /**
@@ -224,6 +226,7 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_LIST_MODE: props.listMode,
           PLATEWATCH_SHARED_HISTORY: props.sharedHistory ? 'on' : 'off',
           PLATEWATCH_TEST_ISSUES: props.testIssues ? 'on' : 'off',
+          ...(props.duressSetupSha256 ? { PLATEWATCH_DURESS_SETUP_SHA256: props.duressSetupSha256 } : {}),
           // Behind the load balancer: the pay portal limits failed look-ups by the payer's address.
           PLATEWATCH_TRUST_PROXY: 'on',
           // Photos in S3 with the task role's credentials (no keys in the environment).

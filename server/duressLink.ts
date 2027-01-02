@@ -4,7 +4,12 @@
  * it sends the whole state of its active alarms and of those that ended, and reads what is open here.
  * Sending it again changes nothing, so a lost answer or a restart on either side loses nothing.
  *
- *   POST /api/duress-link/<council>/<branch>    Authorization: Bearer <the branch's link key>
+ *   POST   /api/duress-link/<council>/<branch>        Authorization: Bearer <the branch's link key>
+ *   PUT    /api/duress-link/<council>/<branch>/key    Bearer <the set-up key>: makes the link
+ *   DELETE /api/duress-link/<council>/<branch>/key    Bearer <the branch's link key>: removes it
+ *
+ * The last two let CivicMAPS Platform link and unlink through the Duress Alarm server (owner 2/1/2027).
+ * The contract is docs/contracts/platewatch-link-control.md in the Duress Alarm repository.
  *
  * A soft Code 1 never crosses. An officer's Code 1 already open here is joined, not doubled. Only the
  * newest position is kept, while the Code 1 is open (migration 035 deletes it when it closes).
@@ -32,10 +37,49 @@ export async function setLinkKey(db: Pick<Db, 'query'>, keySha256: string | null
   else await db.query('insert into duress_link (key_sha256) values ($1) on conflict (id) do update set key_sha256 = excluded.key_sha256, set_at = now()', [keySha256]);
 }
 
-async function checkKey(db: Db, req: IncomingMessage): Promise<void> {
+const HASH = /^[0-9a-f]{64}$/;
+/** Whether the request carries the key with this SHA-256. */
+function hasKey(req: IncomingMessage, hash: string | undefined): boolean {
   const key = /^Bearer (\S{20,200})$/.exec(req.headers.authorization ?? '')?.[1];
-  const row = key ? (await db.query<{ key_sha256: string }>('select key_sha256 from duress_link')).rows[0] : undefined;
-  if (!key || !row || !timingSafeEqual(sha256(key), Buffer.from(row.key_sha256, 'hex'))) throw new HttpError(401, 'link_key', 'This link key is not accepted.');
+  return !!key && !!hash && timingSafeEqual(sha256(key), Buffer.from(hash, 'hex'));
+}
+
+/**
+ * The link key, read under a lock that lasts as long as the transaction: each item of an exchange shares
+ * it, and the removal of the link holds it alone. So an item comes wholly before the removal or not at
+ * all. An officer's own Code 1 never touches this row, so it never waits.
+ */
+async function checkKey(q: Pick<Tx, 'query'>, req: IncomingMessage, lock: '' | 'for share' | 'for update' = ''): Promise<void> {
+  const row = (await q.query<{ key_sha256: string }>(`select key_sha256 from duress_link ${lock}`)).rows[0];
+  if (!hasKey(req, row?.key_sha256)) throw new HttpError(401, 'link_key', 'This link key is not accepted.');
+}
+
+/** When a link was made or removed, and by what. Never a key or its hash. */
+const noteLink = (q: Pick<Tx, 'query'>, actor: string, action: 'duress_link_made' | 'duress_link_removed') =>
+  q.query("insert into audit_log (actor, role, action, entity, entity_id) values ($1, 'system', $2, 'duress_link', '1')", [actor, action]);
+
+/** An alarm under way is never cut off: the link stays until its Code 1 has closed. Call with the link locked. */
+const alarmOpen = async (q: Tx): Promise<boolean> =>
+  !!(await q.query(`select 1 from alerts a where a.kind = 'code1' and a.data->>'duressAlarm' is not null and ${OPEN} limit 1`)).rowCount;
+
+async function makeLink(db: Db, hash: string): Promise<void> {
+  await tx(db, async (q) => {
+    // The key that is there stays; the update only reads it back, also when two requests arrive at once.
+    const row = (await q.query<{ key_sha256: string; made: boolean }>(
+      `insert into duress_link (key_sha256) values ($1) on conflict (id) do update set key_sha256 = duress_link.key_sha256
+       returning key_sha256, xmax = 0 as made`, [hash])).rows[0]!;
+    if (row.key_sha256 !== hash) throw new HttpError(409, 'already_linked', 'This branch is already linked.');
+    if (row.made) await noteLink(q, 'Duress Alarm', 'duress_link_made');
+  });
+}
+
+async function removeLink(db: Db, req: IncomingMessage): Promise<void> {
+  await tx(db, async (q) => {
+    await checkKey(q, req, 'for update');
+    if (await alarmOpen(q)) throw new HttpError(409, 'alarm_open', 'A Code 1 shared with Duress Alarm is still open.');
+    await q.query('delete from duress_link');
+    await noteLink(q, 'Duress Alarm', 'duress_link_removed');
+  });
 }
 
 interface Alarm { id: string; officer: string; alerts: string[] }
@@ -112,15 +156,20 @@ async function receive(q: Tx, sent: Item): Promise<void> {
   );
 }
 
-async function sync(db: Db, cfg: SafetyConfig, b: Item) {
+async function sync(db: Db, cfg: SafetyConfig, b: Item, req: IncomingMessage) {
   let failed = 0;
   // Each on its own, so that one bad item never holds up another officer's alarm.
   const each = async <T>(items: Item[], work: (q: Tx, item: Item) => Promise<T>): Promise<T[]> => {
     const out: T[] = [];
     for (const item of items) {
       try {
-        out.push(await tx(db, (q) => work(q, item)));
+        out.push(await tx(db, async (q) => {
+          await checkKey(q, req, 'for share');
+          return work(q, item);
+        }));
       } catch (e) {
+        // The link was removed meanwhile: nothing more of this exchange counts.
+        if (e instanceof HttpError && e.code === 'link_key') throw e;
         failed++;
         console.error('[duress-link] error', e instanceof HttpError ? e.message : e);
       }
@@ -144,18 +193,33 @@ async function sync(db: Db, cfg: SafetyConfig, b: Item) {
   };
 }
 
-export function duressLink(db: Db, cfg: SafetyConfig): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+async function jsonBody(req: IncomingMessage, most: number): Promise<Item> {
+  try {
+    return (JSON.parse((await readBody(req, most)).toString('utf8')) ?? {}) as Item;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'invalid', 'The body is not JSON.');
+  }
+}
+
+/** `setupSha256` is the SHA-256 of the set-up key. Without it no link can be made here, only removed. */
+export function duressLink(db: Db, cfg: SafetyConfig, setupSha256?: string): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     try {
-      await checkKey(db, req);
-      let body: unknown;
-      try {
-        body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8'));
-      } catch (e) {
-        if (e instanceof HttpError) throw e;
-        throw new HttpError(400, 'invalid', 'The body is not JSON.');
+      if (req.method === 'PUT') {
+        if (!setupSha256) throw new HttpError(404, 'not_found', 'No such endpoint.');
+        if (!hasKey(req, setupSha256)) throw new HttpError(401, 'setup_key', 'This set-up key is not accepted.');
+        const { keySha256 } = await jsonBody(req, 1024);
+        if (typeof keySha256 !== 'string' || !HASH.test(keySha256)) throw new HttpError(422, 'invalid', 'keySha256 must be 64 lower-case hex digits.');
+        await makeLink(db, keySha256);
+        return send(res, 200, { linked: true });
       }
-      send(res, 200, await sync(db, cfg, (body ?? {}) as Item));
+      if (req.method === 'DELETE') {
+        await removeLink(db, req);
+        return send(res, 200, { linked: false });
+      }
+      await checkKey(db, req);
+      send(res, 200, await sync(db, cfg, await jsonBody(req, 1024 * 1024), req));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       send(res, e.status, { error: e.code, message: e.message });
@@ -164,9 +228,10 @@ export function duressLink(db: Db, cfg: SafetyConfig): (req: IncomingMessage, re
 }
 
 /**
- * `node dist-server/server.mjs duress-link --council com --branch parking --key-sha256 <hex> | --off`
+ * `node dist-server/server.mjs duress-link --council com --branch parking --key-sha256 <hex> | --off [--now]`
  * Run by CivicMAPS. The Duress Alarm server makes the key and shows only this SHA-256, so the key
  * itself never passes through anyone's hands. With neither option it says whether the link is on.
+ * `--off` is refused while a shared Code 1 is open; `--now` does it all the same, for a key that leaked.
  * Before the data move (D26) no branch is registered: the server's own council and branch are then the
  * data in `source`, as server/main.ts serves it. Exit 0 done, 1 refused, 2 usage.
  */
@@ -179,8 +244,9 @@ export async function duressLinkCli(argv: readonly string[], env: NodeJS.Process
   const branch = opt('--branch')?.toLowerCase();
   const key = opt('--key-sha256')?.toLowerCase();
   const off = argv.includes('--off');
-  if (!council || !branch || (argv.includes('--key-sha256') && (off || !/^[0-9a-f]{64}$/.test(key ?? '')))) {
-    console.error('Usage: duress-link --council <code> --branch <key> [--key-sha256 <64 hex digits> | --off]');
+  const now = argv.includes('--now');
+  if (!council || !branch || (now && !off) || (argv.includes('--key-sha256') && (off || !HASH.test(key ?? '')))) {
+    console.error('Usage: duress-link --council <code> --branch <key> [--key-sha256 <64 hex digits> | --off [--now]]');
     return 2;
   }
   const conn = { url: env.DATABASE_URL?.trim() || undefined, ca: env.PLATEWATCH_DB_CA_FILE ? readFileSync(env.PLATEWATCH_DB_CA_FILE, 'utf8') : undefined };
@@ -196,7 +262,17 @@ export async function duressLinkCli(argv: readonly string[], env: NodeJS.Process
     }
     const db = context ? (await openContext(conn, context.schema, { max: 1 })).db : createPool(conn.url, { ca: conn.ca, searchPath: source, max: 1 });
     try {
-      if (key || off) await setLinkKey(db, key ?? null);
+      const held = (key || off) && await tx(db, async (q) => {
+        await q.query('select 1 from duress_link for update');
+        if (off && !now && await alarmOpen(q)) return true;
+        await setLinkKey(q, key ?? null);
+        await noteLink(q, 'CivicMAPS', off ? 'duress_link_removed' : 'duress_link_made');
+        return false;
+      });
+      if (held) {
+        console.error('[duress-link] A Code 1 shared with Duress Alarm is still open. Close it first, or add --now.');
+        return 1;
+      }
       const on = (await db.query<{ set_at: Date }>('select set_at from duress_link')).rows[0];
       log(JSON.stringify({ context: `${council}/${branch}`, duressLink: on ? 'on' : 'off', keySetAt: on?.set_at ?? null }));
     } finally {

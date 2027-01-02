@@ -1218,7 +1218,10 @@ change, so phones on 1.15.0 get 1.16.0 as a **live update**, not a new APK.
 | P7 | Live checks (02:17 UTC) | `GET /api/health` ok, 1.16.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/console/reports`, `/console/tags`, `/notices/`, `/api/app/release` 200. The link endpoint was not called |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: status bar icons are readable; with a screen lock set, cancelling a test Code 1 asks for the fingerprint or PIN, and refusing it leaves the Code 1 open; and the checks still open in §35 | Open |
-| P10 | Tag `v1.16.0` on `4be95a2` | Waiting for the owner |
+| P10 | Tag `v1.16.0` on `4be95a2` by the owner; release build 53237088701 | Passed, 4 of 4 jobs. Web build 1015 published 02:49 UTC for the same native code (`6c0efccb…`), so no new APK. The owner reports the handsets updated by themselves |
 
 **Rollback.** Set the service back to task definition `:38`: that image runs on the migrated schema (R3). Or restore
 `pre-v1160-20270102`, losing later writes.
+
+**Found after the deploy:** the `duress-link` command answers "No context for com/parking" on the live data, which has not had
+the D26 move, so the link cannot be turned on with 1.16.0. Nothing else is affected. Fixed in #212, for the next server deploy.

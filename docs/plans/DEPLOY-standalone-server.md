@@ -1189,3 +1189,39 @@ The native code changed (Capacitor's App plugin), so 1.15.0 is a **new APK**.
 
 **Rollback.** Set the service back to task definition `:37`: that image runs on this schema (R3). Or restore
 `pre-v1150-20270101`, losing later writes.
+
+## 36. Deploy log, 02/01/2027: `4be95a2` (1.16.0)
+
+Agent-run (Claude Code) on the owner's word (01/01/2027: "take over the final stages to deployment", then the AWS sign-in on
+02/01/2027). It deploys `main` at `4be95a2ee9231fdef279579c81c13b95d6703487`.
+
+**What it contains (#208–#211):** the Duress Alarm link, off until a branch has a key (`docs/BACKEND.md` §1b); the phone's own
+unlock before an officer cancels a Code 1; white status bar icons. Nothing under `deploy/` changed. The native code did not
+change, so phones on 1.15.0 get 1.16.0 as a **live update**, not a new APK.
+
+**Migrations:** `035_duress_link` (additive: `duress_link`, `duress_ended`, and a trigger on alerts).
+
+**How it was run:** as in §35, except that R3 follows R2, as there is a migration.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `4be95a2` (test, backend, infrastructure, apk). #211's head `0d2111f`: CI green, Codex completed with no findings, no open threads | Green |
+| P2 | The owner was told to finish the patrol first and to stay off patrol, then signed in | Acknowledged before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:38` (image `ed865866…`, 1.15.0); manual snapshot `pre-v1160-20270102` | Available |
+| P4 | `cdk deploy --method=prepare-change-set` (`pw-4be95a2-v1160`) to publish the image, a field-by-field template comparison, and `cdk diff PlateWatchApp PlateWatchDns` | `PlateWatchApp`: image `ed865866…` → `86416049febff973dc8a81091d0a336955e5a6d0bc14070c747fe3d3558fd3dd`, nothing else; `cdk diff` counted 1 stack with differences and omitted 3 changes as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1160-20270102` to `platewatch-rehearsal-v1160` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `86416049…`, live configuration with `PGHOST` pointed at the copy | Applied `035_duress_link`; `listening`; no error lines |
+| R3 | One-off task, previous image `ed865866…`, on the migrated copy, after R2 | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:38` and the synthesised template holds `86416049…` | Stack updated 02:17 UTC |
+| P6 | Rollout | Task definition `:39`, rollout `COMPLETED`, 1 of 1 running on `86416049…`, no failed tasks. Task log: applied `035_duress_link`, `listening on :8787`, no error lines |
+| P7 | Live checks (02:17 UTC) | `GET /api/health` ok, 1.16.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/console/reports`, `/console/tags`, `/notices/`, `/api/app/release` 200. The link endpoint was not called |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: status bar icons are readable; with a screen lock set, cancelling a test Code 1 asks for the fingerprint or PIN, and refusing it leaves the Code 1 open; and the checks still open in §35 | Open |
+| P10 | Tag `v1.16.0` on `4be95a2` by the owner; release build 53237088701 | Passed, 4 of 4 jobs. Web build 1015 published 02:49 UTC for the same native code (`6c0efccb…`), so no new APK. The owner reports the handsets updated by themselves |
+
+**Rollback.** Set the service back to task definition `:38`: that image runs on the migrated schema (R3). Or restore
+`pre-v1160-20270102`, losing later writes.
+
+**Found after the deploy:** the `duress-link` command answers "No context for com/parking" on the live data, which has not had
+the D26 move, so the link cannot be turned on with 1.16.0. Nothing else is affected. Fixed in #212, for the next server deploy.

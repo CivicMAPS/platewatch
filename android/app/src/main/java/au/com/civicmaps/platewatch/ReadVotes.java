@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Field test 15/12/2026, phase 02b (docs/plans/FIELD-TEST-2026-12-15.md): the readings of one car,
@@ -20,7 +21,12 @@ import java.util.Map;
  * within `windowMs` of its last read. Pure Java (no Android), tested in ReadVotesTest.
  */
 final class ReadVotes {
+    /** The last car number given out: never used twice while the app runs, whatever is cleared. */
+    private static final AtomicInteger IDS = new AtomicInteger();
+
     static final class Car {
+        /** Which count a report belongs to: one car counted again after `clear` has a new number. */
+        final int id = IDS.incrementAndGet();
         private final LinkedHashMap<String,Integer> counts = new LinkedHashMap<>();
         private final Map<String,Long> lastAt = new HashMap<>();
         private long last;
@@ -93,6 +99,8 @@ final class ReadVotes {
     }
 
     private final List<Car> cars = new ArrayList<>();
+    /** Captured cars forgotten before their last counts were reported. */
+    private final List<Car> left = new ArrayList<>();
 
     /** Count one frame's reading. Returns the car it belongs to. */
     Car add(String reading,long now,long windowMs) { return add(reading,now,windowMs,now); }
@@ -121,10 +129,35 @@ final class ReadVotes {
 
     /** Forget cars not read for `windowMs`. */
     void prune(long now,long windowMs) {
-        for (Iterator<Car> it = cars.iterator(); it.hasNext();) if (now-it.next().last>windowMs) it.remove();
+        for (Iterator<Car> it = cars.iterator(); it.hasNext();) {
+            Car car = it.next();
+            if (now-car.last<=windowMs) continue;
+            it.remove();
+            if (owed(car)) left.add(car);
+        }
     }
 
-    void clear() { cars.clear(); }
+    /**
+     * Field test 2/1/2027: a car that left view between two reports never had its last frames
+     * counted. Cars forgotten since the last call that are still owed a report, each once.
+     */
+    List<Car> departed() {
+        List<Car> out = new ArrayList<>(left);
+        left.clear();
+        return out;
+    }
+
+    /** The patrol (or Multi) is ending: every car still owed a report, each once. */
+    List<Car> settle() {
+        List<Car> out = departed();
+        for (Car car:cars) if (owed(car)) { out.add(car); car.reported = car.counts.toString(); }
+        return out;
+    }
+
+    /** Captured, with counts that changed since they were last reported. */
+    private static boolean owed(Car car) { return car.captured!=null && !car.counts.toString().equals(car.reported); }
+
+    void clear() { cars.clear(); left.clear(); }
 
     int size() { return cars.size(); }
 

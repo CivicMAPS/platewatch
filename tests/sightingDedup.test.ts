@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dedupSighting, DismissedNearby, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
+import { carLink, dedupSighting, DismissedNearby, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
 import type { GeoFix } from '../src/lib/types';
 
 const fix = (latitude: number, longitude: number): GeoFix => ({ latitude, longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 });
@@ -130,5 +130,38 @@ describe('mergeReadState (PR #18 review)', () => {
     const inferred = { state: 'VIC', stateSource: 'inferred' as const };
     mergeReadState(inferred, { state: 'NSW', stateSource: 'inferred' });
     expect(inferred.state).toBe('VIC');
+  });
+});
+
+describe('a doubtful reading 3 characters from the same car (field test 2/1/2027)', () => {
+  const first: DedupCandidate = { plate: 'ABC123', at: 1_000, manual: false, location: here };
+  const second = (over: Partial<DedupCandidate> = {}): DedupCandidate => ({ plate: 'A8G12B', at: 1_500, manual: false, location: near, doubtful: true, ...over });
+
+  it('is one queue entry, whichever of the two is doubtful', () => {
+    expect(carLink(first, second())).toBe('plate3');
+    expect(dedupSighting([first], second())).toEqual({ action: 'drop', index: 0 });
+    expect(dedupSighting([{ ...first, doubtful: true }], second({ doubtful: false }))).toEqual({ action: 'drop', index: 0 });
+  });
+  it('stays two entries when both are clean plates, over 2 s apart, too far apart, or 4 characters apart', () => {
+    expect(dedupSighting([first], second({ doubtful: false })).action).toBe('add');
+    expect(dedupSighting([first], second({ at: 3_001 })).action).toBe('add');
+    expect(dedupSighting([first], second({ location: far })).action).toBe('add');
+    expect(dedupSighting([first], second({ plate: 'X8G12B' })).action).toBe('add');
+  });
+  // Review of #212: LKT306 and LKT879 parked together; the shutter took LKT879 again, its raw text with an extra character.
+  it('goes to the closest queued plate, and is no match at all while a closer one is queued', () => {
+    const one: DedupCandidate = { plate: 'LKT306', at: 1_000, manual: false, location: here };
+    const two: DedupCandidate = { plate: 'LKT879', at: 1_200, manual: false, location: near };
+    const again: DedupCandidate = { plate: 'LKT879', at: 2_000, manual: true, location: near, doubtful: true };
+    expect(dedupSighting([one, two], again)).toEqual({ action: 'replace', index: 1 });
+    expect(dedupSighting([two, one], again)).toEqual({ action: 'replace', index: 0 });
+    // Two edits from the first, the same plate as the second.
+    expect(dedupSighting([{ ...one, plate: 'LKT8B6' }, two], again)).toEqual({ action: 'replace', index: 1 });
+    // Its own car was last seen too long ago to merge: a new entry, never the other car.
+    expect(dedupSighting([one, { ...two, at: -20_000 }], again)).toEqual({ action: 'add' });
+  });
+  it('never merges a hot-list plate', () => {
+    expect(dedupSighting([first], second(), undefined, (p) => p === 'ABC123').action).toBe('add');
+    expect(dedupSighting([first], second(), undefined, (p) => p === second().plate).action).toBe('add');
   });
 });

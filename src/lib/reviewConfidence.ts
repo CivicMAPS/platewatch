@@ -12,6 +12,8 @@ import { fitsPlateFormat, normalisePlate } from './plate';
  * - other readings of the same car (variants) arrived: 31 of 57 such reads were corrected,
  *   against 7 of 35 reads with none;
  * - the clean-up changed the characters read (beyond the VIC emblem or a plate-edge glyph).
+ * Field test 2/1/2027 (owner): one odd frame held a plate every other frame agreed on. With frame
+ * counts, a reading the plate clearly outvotes (clearMajority) no longer counts as a variant.
  * At 80 and above none of the reads the officer corrected would have been accepted (3 of 119 reads
  * scored that high: read quality, not the level, limits the gain). The score only ever lowers: a
  * read nothing counts against scores 100.
@@ -32,6 +34,8 @@ export interface ReadForConfidence {
   raw?: string;
   /** Other readings of the same car. */
   variants?: readonly string[];
+  /** How many frames read each reading of this car (`votes` event), the plate's own included. */
+  votes?: Readonly<Record<string, number>>;
   /** State of registration, read or inferred. */
   state?: string;
   /** Where the state came from: 'ocr' when it was printed on the plate and read. */
@@ -82,6 +86,19 @@ function maybeWa(read: ReadForConfidence, plate: string): boolean {
     && /^[LI1T]/.test(normalisePlate(read.raw ?? '')) && normalisePlate(read.raw ?? '').slice(1) === plate;
 }
 
+/** Frames needed, and the share of them that must agree, before a plate outvotes its other readings. */
+export const MAJORITY_FRAMES = 5;
+export const MAJORITY_SHARE = 0.8;
+
+/** The readings `plate` clearly outvotes: none without enough frames or a strong enough majority. */
+function outvoted(plate: string, votes: ReadForConfidence['votes']): Set<string> {
+  const counts = Object.entries(votes ?? {}).map(([r, n]) => [normalisePlate(r), n] as const);
+  const frames = counts.reduce((sum, [, n]) => sum + n, 0);
+  const own = counts.reduce((sum, [r, n]) => (r === plate ? sum + n : sum), 0);
+  if (frames < MAJORITY_FRAMES || own < frames * MAJORITY_SHARE) return new Set();
+  return new Set(counts.map(([r]) => r));
+}
+
 /** How sure the read is (see the module comment). */
 export function readConfidence(read: ReadForConfidence): ReadConfidence {
   const plate = normalisePlate(read.plate);
@@ -96,7 +113,9 @@ export function readConfidence(read: ReadForConfidence): ReadConfidence {
     score = Math.min(score, 40);
     reasons.push('format');
   }
-  const others = [...new Set((read.variants ?? []).map(normalisePlate).filter((v) => v && v !== plate))];
+  // A reading without a frame count (a dropped leading character, a doubtful merge) is never outvoted.
+  const settled = outvoted(plate, read.votes);
+  const others = [...new Set((read.variants ?? []).map(normalisePlate).filter((v) => v && v !== plate && !settled.has(v)))];
   for (let i = 0; i < others.length; i++) lower(25, 'variants');
   if (!readAsIs(read.raw, plate) || maybeWa(read, plate)) lower(30, 'format_fix');
   if (/[OQ]/.test(plate)) lower(30, 'o_q');
@@ -105,6 +124,11 @@ export function readConfidence(read: ReadForConfidence): ReadConfidence {
   const vic = !read.state || read.state === 'VIC';
   if (vic && /^\d[A-Z]{2}\d[A-Z]{2}$/.test(plate) && !/^[12]/.test(plate)) lower(50, 'vic_series');
   return { score: Math.max(0, Math.min(100, score)), reasons };
+}
+
+/** The reading itself is doubtful, whatever the other frames read: not a plate format, or corrected to fit one. */
+export function doubtfulRead(read: Omit<ReadForConfidence, 'variants' | 'votes'>): boolean {
+  return readConfidence({ ...read, variants: [] }).reasons.some((r) => r === 'format' || r === 'format_fix' || r === 'vic_series');
 }
 
 /** Whether a read clears the officer's threshold (0 = automatic review off). */

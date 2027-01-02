@@ -3492,15 +3492,15 @@ async function main() {
       await sleep(150);
       return sightNow(plate, manual, captureMode, badge);
     };
-    const sightNow = (plate, manual = false, captureMode = 'multi', badge = undefined) => p2.evaluate((plate, manual, captureMode, badge) => {
+    const sightNow = (plate, manual = false, captureMode = 'multi', badge = undefined, raw = plate) => p2.evaluate((plate, manual, captureMode, badge, raw) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');
       g.fillStyle = manual ? '#565' : '#556'; g.fillRect(0, 0, 1280, 720); // the shutter's is another photo
       g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
-      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1, ...(badge ? { badge } : {}) });
-    }, plate, manual, captureMode, badge);
+      window.__patrol.emit('sighting', { plate, raw, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode, manual, zoom: 1, ...(badge ? { badge } : {}) });
+    }, plate, manual, captureMode, badge, raw);
 
     const waitConfirm = (plate) => p2.waitForFunction((p) => window.__patrol.calls.some((c) => c.method === 'showConfirm' && c.options.plate === p), { timeout: 20000 }, plate);
     // PR #186 review: a shutter capture replaces the queue entry of a timing saved on a ±15 m fix. Its own
@@ -3512,6 +3512,25 @@ async function main() {
     await sleep(1500);
     // A quiet timing and an initially confident permit both need manual review.
     await sight('QVN358');
+    // Field test 2/1/2027: a doubtful reading 3 edits away is the same car, and what is read under
+    // that plate afterwards still reaches its review (Codex review of #212).
+    await sightNow('QVNBSB');
+    await sleep(300);
+    await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'QVNBSB', variant: 'QVN356' }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'QVNBSB', leader: 'QVNBSB', frames: 9, votes: { QVNBSB: 9 }, car: 901 }));
+    // Review of #212: most frames read JWR308 under the timing started for JWR306. The shutter then
+    // takes JWR308: the officer confirms it, the saved timing is another plate's.
+    await sight('JWR306');
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'JWR306' && o.status === 'active')); };
+    }), { timeout: 20000, polling: 500 });
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'JWR306', leader: 'JWR308', frames: 11, votes: { JWR306: 2, JWR308: 9 }, car: 902 }));
+    await sight('JWR308', undefined, true);
+    // Review of #212: two cars parked together, 3 characters apart. The shutter takes the second one
+    // again with an extra character: it is the second car's, and both timings stay.
+    await sight('HYW306');
+    await sight('HYW879');
+    await sightNow('HYW879', true, 'multi', undefined, '1HYW879');
     await waitConfirm('QVN358');
     await sight('HTD453');
     await waitConfirm('HTD453');
@@ -3570,11 +3589,20 @@ async function main() {
     // cleanly and its timing is accepted at the end of the run with no review screen.
     await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'MWD552', variant: 'MWD562' }));
     // Phase 02b: the reader's frame counts for the car arrive while it stays in view.
-    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 4, votes: { MWD552: 3, MWD562: 1 } }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 4, votes: { MWD552: 2, MWD562: 2 }, car: 903 }));
+    // Review of #212: Multi off and on starts the camera's count again. Both counts are this car's (10 of 13).
+    await sight('MWD552');
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 5, votes: { MWD552: 4, MWD562: 1 }, car: 904 }));
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 9, votes: { MWD552: 8, MWD562: 1 }, car: 904 }));
     await sight('LKT308');
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };
     }), { timeout: 20000, polling: 500 });
+    // Field test 2/1/2027: one odd frame out of ten no longer sends a plate to review.
+    await p2.evaluate(() => {
+      window.__patrol.emit('variant', { plate: 'LKT308', variant: 'LKT306' });
+      window.__patrol.emit('votes', { plate: 'LKT308', leader: 'LKT308', frames: 10, votes: { LKT308: 9, LKT306: 1 }, car: 905 });
+    });
     // The control: the same shutter capture, with both fixes within the limits, is still accepted.
     await sleep(2000);
     await sight('LKT308', 8, true);
@@ -3600,6 +3628,8 @@ async function main() {
     if (poorFix !== '15:false') throw new Error(`timing saved on a ±15 m fix: ${poorFix}`);
     await p2.click('[data-testid=dismiss]');
     await waitPlate('QVN358');
+    const merged = await p2.$eval('[data-testid=plate-input]', (e) => e.closest('main, body').textContent);
+    if (!/QVNBSB/.test(merged) || !/QVN356/.test(merged)) throw new Error('the review misses a reading sent under a plate merged as doubtful');
     await p2.waitForFunction(() => /Mazda.*Read from the logo/s.test(document.querySelector('[data-testid=review-make]')?.textContent ?? ''), { timeout: 10000 });
     await p2.screenshot({ path: join(shots, 'patrol-review-make.png') });
     await p2.click('[data-testid=check]');
@@ -3613,6 +3643,17 @@ async function main() {
     if (!(await calls('readLogo')).every((c) => c.image?.startsWith('data:image/jpeg'))) throw new Error('the logo reader was not given a picture');
     if ((await calls('readLogo')).length !== logosRead) throw new Error('a logo read on patrol was read again');
     await sleep(3000);
+    await p2.click('[data-testid=next-scan]');
+    await waitPlate('JWR308');
+    await p2.click('[data-testid=dismiss]');
+    await waitPlate('HYW879');
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
+    await p2.click('[data-testid=advance-stay]');
+    const bothTimings = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.filter((o) => o.plate.startsWith('HYW')).map((o) => `${o.plate}:${o.status}`).sort().join()); };
+    }));
+    if (bothTimings !== 'HYW306:active,HYW879:active') throw new Error(`timings of two cars parked together: ${bothTimings}`);
     await p2.click('[data-testid=next-scan]');
     await waitPlate('HTD453');
     await badgeInReview('HTD453');
@@ -3633,11 +3674,11 @@ async function main() {
     const note = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     const remaining = await p2.$eval('[data-testid=review-remaining]', (e) => e.textContent.trim());
     if (note !== 'On patrol: Hot list: SAFE & CLEAR') throw new Error(`review note: ${note}`);
-    if (remaining !== '2 more to review · 2 accepted') throw new Error(`review queue after the run: ${remaining}`);
+    if (remaining !== '2 more to review · 3 accepted') throw new Error(`review queue after the run: ${remaining}`);
     const autoReviewed = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.reviewAuto).map((x) => `${x.plate}:${x.reviewAuto.confidence}`).sort().join()); };
     }));
-    if (autoReviewed !== 'LKT308:100,RES001:100') throw new Error(`scans accepted without review: ${autoReviewed}`);
+    if (autoReviewed !== 'HYW306:100,LKT308:100,RES001:100') throw new Error(`scans accepted without review: ${autoReviewed}`);
     await p2.screenshot({ path: join(shots, 'patrol-review-note.png') });
     // Owner 13/12/2026: the app swiped away with the review open. The timing started at the read
     // (MWD552) comes back for review on the next start, from its saved photo, and is kept on Check.

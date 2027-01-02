@@ -17,9 +17,12 @@
  *    23/12/2026, review PW02): two cars of one make parked together are each checked;
  *  - 2.2 a plate typed at review that matches another queued sighting merges it into the one
  *    record (`typedMerge`), and a record is never within_allowance against one from the same merge.
+ * Field test 2/1/2027 (owner): two readings 3 edits apart were twice the same car, queued twice.
+ * They are one car within 2 s when at least one is doubtful (not a plate format, or corrected to fit
+ * one); two clean plates never are, as they can be two cars in one frame. The officer still reviews it.
  * The suppression of dismissed plates keeps the earlier rule (samePlate), unchanged.
  */
-import { isPlateVariant, isSameCarPlate, plateKey } from './plate';
+import { editDistance, isPlateVariant, isSameCarPlate, plateKey } from './plate';
 import type { GeoFix } from './types';
 
 export interface DedupConfig {
@@ -40,15 +43,24 @@ export interface DedupCandidate {
   /** Queued entries: time and fix of the latest repeat merged into it (rolling window). */
   lastAt?: number;
   lastLocation?: GeoFix | null;
+  /** The reading itself is doubtful: not a plate format, or corrected to fit one. */
+  doubtful?: boolean;
 }
 
-/** How two sightings are linked as one car, if they are: by plate (earlier rule), or by plate within 2 edits. */
-export type CarLink = 'plate' | 'plate2';
+/** The longest two readings 3 edits apart can be separated and still be one car. */
+export const DOUBTFUL_WINDOW_MS = 2_000;
 
-export function carLink(a: Pick<DedupCandidate, 'plate'>, b: Pick<DedupCandidate, 'plate'>): CarLink | null {
+/** How two sightings are linked as one car, if they are: by plate (earlier rule), within 2 edits, or within 3 when one is doubtful. */
+export type CarLink = 'plate' | 'plate2' | 'plate3';
+/** Closest first. */
+const LINKS: readonly CarLink[] = ['plate', 'plate2', 'plate3'];
+
+export function carLink(a: Pick<DedupCandidate, 'plate' | 'doubtful'>, b: Pick<DedupCandidate, 'plate' | 'doubtful'>): CarLink | null {
   if (samePlate(a.plate, b.plate)) return 'plate';
   const x = plateKey(a.plate), y = plateKey(b.plate);
-  return x && y && isSameCarPlate(x, y) ? 'plate2' : null;
+  if (!x || !y) return null;
+  if (isSameCarPlate(x, y)) return 'plate2';
+  return (a.doubtful || b.doubtful) && Math.min(x.length, y.length) >= 5 && editDistance(x, y, 3) <= 3 ? 'plate3' : null;
 }
 
 /** Within the window (from either's latest repeat) and the radius. Without both GPS fixes, never. */
@@ -89,7 +101,8 @@ export function isDuplicate(a: DedupCandidate, b: DedupCandidate, config: DedupC
   if (!link) return false;
   if (link !== 'plate' && isProtected && (isProtected(a.plate) || isProtected(b.plate))) return false;
   if (isProtected?.(b.plate) && plateKey(a.plate) !== plateKey(b.plate)) return false;
-  if (Math.abs((a.lastAt ?? a.at) - b.at) > config.windowMs) return false;
+  const windowMs = link === 'plate3' ? Math.min(config.windowMs, DOUBTFUL_WINDOW_MS) : config.windowMs;
+  if (Math.abs((a.lastAt ?? a.at) - b.at) > windowMs) return false;
   const near = a.lastLocation ?? a.location;
   if (!near || !b.location) return false;
   return distanceM(near, b.location) <= config.radiusM;
@@ -124,7 +137,15 @@ export type DedupResult =
 
 /** What to do with `incoming` given the sightings already queued. */
 export function dedupSighting(queued: readonly DedupCandidate[], incoming: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP, isProtected?: Protected): DedupResult {
-  const index = queued.findIndex((q) => isDuplicate(q, incoming, config, isProtected));
+  // Review of #212: the closest plate wins, not the first in the queue: the same plate, a variant of it,
+  // within 2 edits. Within 3 only when no queued car is closer, whenever that one was seen.
+  const ranks = queued.map((q) => (plateKey(q.plate) === plateKey(incoming.plate) ? 0 : LINKS.indexOf(carLink(q, incoming)!) + 1 || Infinity));
+  const closer = ranks.some((r) => r < 3);
+  let index = -1;
+  queued.forEach((q, i) => {
+    if ((closer && ranks[i] === 3) || !isDuplicate(q, incoming, config, isProtected)) return;
+    if (index < 0 || ranks[i]! < ranks[index]!) index = i;
+  });
   if (index < 0) return { action: 'add' };
   return incoming.manual && !queued[index]!.manual ? { action: 'replace', index } : { action: 'drop', index };
 }

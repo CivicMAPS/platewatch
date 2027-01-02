@@ -12,10 +12,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { tx, type Db, type Tx } from './db';
+import { createPool, tx, type Db, type Tx } from './db';
 import { HttpError, need, num, readBody, send, str } from './http';
 import { event, LINK_DEVICE, lockOfficerCode1, loc, OPEN, raiseAlert, type SafetyConfig } from './safety';
-import { CONTROL_SCHEMA, listContexts, openContext, openControl } from './tenancy';
+import { CONTROL_SCHEMA, listContexts, openContext, openControl, schemaHasObjects } from './tenancy';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** More than a branch could ever have at once. */
@@ -167,9 +167,10 @@ export function duressLink(db: Db, cfg: SafetyConfig): (req: IncomingMessage, re
  * `node dist-server/server.mjs duress-link --council com --branch parking --key-sha256 <hex> | --off`
  * Run by CivicMAPS. The Duress Alarm server makes the key and shows only this SHA-256, so the key
  * itself never passes through anyone's hands. With neither option it says whether the link is on.
- * Exit 0 done, 1 refused, 2 usage.
+ * Before the data move (D26) no branch is registered: the server's own council and branch are then the
+ * data in `source`, as server/main.ts serves it. Exit 0 done, 1 refused, 2 usage.
  */
-export async function duressLinkCli(argv: readonly string[], env: NodeJS.ProcessEnv, log: (s: string) => void = console.log): Promise<number> {
+export async function duressLinkCli(argv: readonly string[], env: NodeJS.ProcessEnv, log: (s: string) => void = console.log, source = 'public'): Promise<number> {
   const opt = (name: string) => {
     const i = argv.indexOf(name);
     return i >= 0 ? argv[i + 1]?.trim() : undefined;
@@ -185,12 +186,15 @@ export async function duressLinkCli(argv: readonly string[], env: NodeJS.Process
   const conn = { url: env.DATABASE_URL?.trim() || undefined, ca: env.PLATEWATCH_DB_CA_FILE ? readFileSync(env.PLATEWATCH_DB_CA_FILE, 'utf8') : undefined };
   const ctl = await openControl(conn, env.PLATEWATCH_CONTROL_SCHEMA?.trim() || CONTROL_SCHEMA);
   try {
-    const context = (await listContexts(ctl)).find((c) => c.councilCode === council && c.branchKey === branch);
-    if (!context) {
+    const contexts = await listContexts(ctl);
+    const context = contexts.find((c) => c.councilCode === council && c.branchKey === branch);
+    const unmoved = !contexts.length && council === (env.PLATEWATCH_COUNCIL ?? 'com').trim() && branch === (env.PLATEWATCH_DEFAULT_BRANCH ?? 'parking')
+      && await schemaHasObjects(ctl, source);
+    if (!context && !unmoved) {
       console.error(`[duress-link] No context for ${council}/${branch}.`);
       return 1;
     }
-    const { db } = await openContext(conn, context.schema, { max: 1 });
+    const db = context ? (await openContext(conn, context.schema, { max: 1 })).db : createPool(conn.url, { ca: conn.ca, searchPath: source, max: 1 });
     try {
       if (key || off) await setLinkKey(db, key ?? null);
       const on = (await db.query<{ set_at: Date }>('select set_at from duress_link')).rows[0];

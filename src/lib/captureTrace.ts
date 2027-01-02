@@ -46,7 +46,7 @@ export function captureTraceEnabled(diagnosticsOn: boolean): boolean {
  * `alert`: opened from a patrol alert during the run; `suppressed`: dismissed earlier this session
  * nearby; `closed`: still queued when the scan screen closed (reviewed after the next start).
  */
-export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'threshold_off' | 'timing_closed' | 'alert' | 'suppressed' | 'closed';
+export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'other_plate' | 'threshold_off' | 'timing_closed' | 'alert' | 'suppressed' | 'closed';
 
 /** What the pipeline did with one capture. No plate strings (see the module comment). */
 export interface StageTrace {

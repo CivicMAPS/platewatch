@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -106,5 +107,49 @@ public class ReadVotesTest {
         Map<String,Integer> votes = a.votes();
         assertEquals(Integer.valueOf(3),votes.get("1OV6HR"));
         assertEquals(Integer.valueOf(2),votes.get("1QV6HR"));
+    }
+
+    /** Field test 2/1/2027: frames read after the last report were never counted once the car left view. */
+    @Test public void aCarThatLeavesViewReportsItsLastCounts() {
+        ReadVotes v = new ReadVotes();
+        ReadVotes.Car a = v.add("UFH308",0,WINDOW);
+        v.add("UFH308",50,WINDOW);
+        a.captured = "UFH308";
+        assertTrue(v.reportDue(a,60,500));
+        for (int t=100;t<=400;t+=50) v.add("UFH308",t,WINDOW);
+        assertFalse("too soon",v.reportDue(a,410,500));
+        assertTrue("still in view",v.departed().isEmpty());
+        v.add("1NW7LM",401+WINDOW,WINDOW);
+        List<ReadVotes.Car> left = v.departed();
+        assertEquals(1,left.size());
+        assertSame(a,left.get(0));
+        assertEquals(9,left.get(0).count("UFH308"));
+        assertTrue("sent once",v.departed().isEmpty());
+    }
+
+    @Test public void theEndOfThePatrolReportsEveryCarStillOwedOne() {
+        ReadVotes v = new ReadVotes();
+        ReadVotes.Car reported = v.add("UFH308",0,WINDOW);
+        reported.captured = "UFH308";
+        assertTrue(v.reportDue(reported,10,500));
+        ReadVotes.Car owed = v.add("TGS392",20,WINDOW);
+        owed.captured = "TGS392";
+        v.add("1NW7LM",30,WINDOW); // never captured
+        List<ReadVotes.Car> last = v.settle();
+        assertEquals(1,last.size());
+        assertSame(owed,last.get(0));
+        assertTrue(v.settle().isEmpty());
+    }
+
+    /** Review of #212: counts started again after a reset are another tally, never an update of the first. */
+    @Test public void everyCarKeepsItsOwnIdAfterAReset() {
+        ReadVotes v = new ReadVotes();
+        ReadVotes.Car first = v.add("ABC123",0,10_000);
+        assertEquals(first.id,v.add("ABC123",100,10_000).id);
+        v.clear();
+        ReadVotes.Car second = v.add("ABC123",200,10_000);
+        assertTrue(first.id>0);
+        assertTrue(second.id>first.id);
+        assertTrue(new ReadVotes().add("ABC123",300,10_000).id>second.id);
     }
 }

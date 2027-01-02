@@ -1,4 +1,4 @@
-import { patrol, hasPatrol, frameUrlFor, variantCheck, votedReadings, type PlateVariant, type Sighting, type TailScore } from '../../lib/patrol';
+import { patrol, hasPatrol, frameUrlFor, variantCheck, totalVotes, votedReadings, type PlateVariant, type Sighting, type TailScore } from '../../lib/patrol';
 import { isNoList, NO_LIST, openTimings } from '../../lib/noList';
 import { markListUsed } from '../../lib/recentLists';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
@@ -129,7 +129,7 @@ import {
   type StatusKind,
 } from '../components';
 import { evidenceViewer } from '../evidenceViewer';
-import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
+import { clearsThreshold, doubtfulRead, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 import { showSoftKeyboard } from '../../lib/softKeyboard';
 
@@ -488,7 +488,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
   /** `photo`: brought back after the app was closed (owner 13/12/2026): reviewed from the saved evidence photo, no native frame. */
-  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; votes?:Record<string, number>; tails?:TailScore[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; votes?:Record<string, number>; /** `votes` by the camera's number for the car: one car can be counted more than once. */ tallies?:Record<string, Record<string, number>>; /** Other plates merged in as this car. */ plates?:string[]; /** Plates merged in on a doubtful reading: their later readings belong here, their counts never do. */ aliases?:string[]; tails?:TailScore[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
   /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
   type AutoTiming = SavedFix & { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
   /** What the real-time check found for a capture, and what the officer did on the banner. */
@@ -515,7 +515,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
   const queue: Queued[] = [];
-  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation});
+  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation,
+    doubtful:doubtfulRead({ plate: q.s.plate, raw: q.s.raw, state: q.s.state, stateSource: q.s.stateSource })});
   /** Hot-list plates while patrolling: never merged into another car by the 2.1 link (2 edits). */
   let patrolHot = new Set<string>();
   const isHot = (plate: string) => patrolHot.has(plateKey(plate));
@@ -788,6 +789,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       { decidedAt: Date.now(), accepted, held, confidence: c.score, reasons: c.reasons, gate, recordKind: kind },
     ) });
   };
+  /** The latest capture read as `plate`, or the car such a capture was merged into. */
+  const captureOf = (plate: string) => {
+    const latest = [...queue].reverse();
+    return latest.find((q) => q.s.plate === plate) ?? latest.find((q) => q.plates?.includes(plate)) ?? latest.find((q) => q.aliases?.includes(plate));
+  };
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
@@ -795,6 +801,18 @@ export function scanView(params: Record<string, string>, app: App): View {
   const mergeQueued = (kept: Queued, dropped: Queued, how: Record<string, unknown>) => {
     traces.merge(kept, dropped);
     mergeRt(kept, dropped);
+    // Both captures' frames count for the one car. A doubtful merge only takes the other capture's
+    // plates as aliases: its later readings still arrive here, and the officer always sees this car.
+    const doubtfulMerge = carLink(asCandidate(kept), asCandidate(dropped)) === 'plate3';
+    const aliases = [...kept.aliases ?? [], ...dropped.aliases ?? [], ...(doubtfulMerge ? [dropped.s.plate, ...dropped.plates ?? []] : [])];
+    if (aliases.length) kept.aliases = [...new Set(aliases)];
+    if (!doubtfulMerge) {
+      kept.plates = [...new Set([...kept.plates ?? [], ...dropped.plates ?? [], dropped.s.plate])];
+      if (kept.tallies || dropped.tallies) {
+        kept.tallies = { ...dropped.tallies, ...kept.tallies };
+        kept.votes = totalVotes(kept.tallies);
+      }
+    }
     for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
     kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
     if (!kept.badge && dropped.badge) {
@@ -1114,7 +1132,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** Field test 15/12/2026: how sure the patrol read is (src/lib/reviewConfidence.ts). */
-  const confidenceOf = (q: Queued) => readConfidence({ plate: q.s.plate, raw: q.s.raw, variants: q.variants, state: q.s.state, stateSource: q.s.stateSource });
+  const confidenceOf = (q: Queued) => readConfidence({ plate: q.s.plate, raw: q.s.raw, variants: q.variants, votes: q.aliases ? undefined : q.votes, state: q.s.state, stateSource: q.s.stateSource });
   /**
    * The confidence a valid permit needs to be recorded with no review: the officer's threshold, and
    * never below the calibrated 80 even with automatic review off (a misread matching another car's
@@ -1128,12 +1146,16 @@ export function scanView(params: Record<string, string>, app: App): View {
   const needsReview = (q: Queued, hot: readonly HotList[], gate: number): HeldBecause | null => {
     if (q.photo) return 'restored';
     if (!q.rt?.auto && !q.rt?.permit) return 'no_record_at_read';
-    if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
+    // Any reading of the car, outvoted or not: a listed plate is never accepted unseen.
+    if (hot.some((h) => h.entries.some((e) => [q.s.plate, ...q.variants].some((p) => comparePlates(p, e.plate) !== 'none')))) return 'hot';
     if (q.rt.hotHits?.length) return 'hot';
     if (q.rt.verdict?.level === 'action') return 'action';
     // Owner 26/12/2026: never accepted unseen on a fix older than 2 s or worse than 10 m (5 m when the
     // permit was matched to its registered address), for this capture and for the record saved at the read.
     if (!fixesAcceptable(gradeFix(q.meta.location, q.meta.capturedAt), q.rt.permit ?? q.rt.auto)) return 'location';
+    // Review of #212: the shutter read another plate than the record saved at the read; its confidence
+    // says nothing about that record.
+    if (!hasOwnRecord(q)) return 'other_plate';
     const c = confidenceOf(q);
     return clearsThreshold(c, gate) ? null : 'confidence';
   };
@@ -1293,7 +1315,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         traceDecision(q, false, why, c, gate, kind);
         if (!autoReviewLogged.has(q)) {
           autoReviewLogged.add(q);
-          void logDiag('review_kept', { plate: q.s.plate, kind, why, confidence: c.score, reasons: c.reasons, gate });
+          void logDiag('review_kept', { plate: q.s.plate, kind, why, confidence: c.score, reasons: c.reasons, gate, ...(q.votes ? { votes: q.votes } : {}) });
         }
         continue;
       }
@@ -1307,7 +1329,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       traceDecision(q, true, null, c, gate, kind);
       queue.splice(i, 1);
       accepted.push(q.s.plate);
-      void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate });
+      void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate, ...(q.votes ? { votes: q.votes } : {}) });
       if (q.s.path) readMakeThenRelease(q);
       for (const v of q.variantFrames) void patrol.release({path:v.path});
     }
@@ -1480,7 +1502,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('variant', v => {
         void logDiag('variant', { mode, plate: v.plate, variant: v.variant });
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
-        const item = [...queue].reverse().find(q => q.s.plate === v.plate);
+        const item = captureOf(v.plate);
         if (item && !item.variants.includes(v.variant)) item.variants.push(v.variant);
         if (item) persistReadings(item);
         if (v.path) {
@@ -1489,11 +1511,14 @@ export function scanView(params: Record<string, string>, app: App): View {
           else void patrol.release({path:v.path});
         }
       }));
-      // Phase 02b: frame counts for a captured car, kept for its review (latest report wins).
+      // Phase 02b: frame counts for a captured car, kept for its review (the latest report of each count wins).
       listeners.push(await patrol.addListener('votes', v => {
-        const item = [...queue].reverse().find(q => q.s.plate === v.plate);
+        const item = captureOf(v.plate);
         if (!item) return;
-        item.votes = { ...v.votes };
+        if (!item.aliases?.includes(v.plate)) {
+          item.tallies = { ...item.tallies, [v.car]: { ...v.votes } };
+          item.votes = totalVotes(item.tallies);
+        }
         if (v.tails) item.tails = v.tails;
         for (const r of Object.keys(v.votes)) if (r !== item.s.plate && !item.variants.includes(r)) item.variants.push(r);
         persistReadings(item);
@@ -1501,7 +1526,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('badge', b => {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
         // Badge read just after the capture: the make of the latest capture of that plate.
-        const item = [...queue].reverse().find(q => q.s.plate === b.plate);
+        const item = captureOf(b.plate);
         if (item && !item.badge) {
           item.badge = b.badge;
           void saveLateMake(item, makeFromText(b.badge), 'badge');

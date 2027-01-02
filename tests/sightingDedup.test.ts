@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dedupSighting, DismissedNearby, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
+import { carLink, dedupSighting, DismissedNearby, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
 import type { GeoFix } from '../src/lib/types';
 
 const fix = (latitude: number, longitude: number): GeoFix => ({ latitude, longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 });
@@ -130,5 +130,26 @@ describe('mergeReadState (PR #18 review)', () => {
     const inferred = { state: 'VIC', stateSource: 'inferred' as const };
     mergeReadState(inferred, { state: 'NSW', stateSource: 'inferred' });
     expect(inferred.state).toBe('VIC');
+  });
+});
+
+describe('a doubtful reading 3 characters from the same car (field test 2/1/2027)', () => {
+  const first: DedupCandidate = { plate: 'ABC123', at: 1_000, manual: false, location: here };
+  const second = (over: Partial<DedupCandidate> = {}): DedupCandidate => ({ plate: 'A8G12B', at: 1_500, manual: false, location: near, doubtful: true, ...over });
+
+  it('is one queue entry, whichever of the two is doubtful', () => {
+    expect(carLink(first, second())).toBe('plate3');
+    expect(dedupSighting([first], second())).toEqual({ action: 'drop', index: 0 });
+    expect(dedupSighting([{ ...first, doubtful: true }], second({ doubtful: false }))).toEqual({ action: 'drop', index: 0 });
+  });
+  it('stays two entries when both are clean plates, over 2 s apart, too far apart, or 4 characters apart', () => {
+    expect(dedupSighting([first], second({ doubtful: false })).action).toBe('add');
+    expect(dedupSighting([first], second({ at: 3_001 })).action).toBe('add');
+    expect(dedupSighting([first], second({ location: far })).action).toBe('add');
+    expect(dedupSighting([first], second({ plate: 'X8G12B' })).action).toBe('add');
+  });
+  it('never merges a hot-list plate', () => {
+    expect(dedupSighting([first], second(), undefined, (p) => p === 'ABC123').action).toBe('add');
+    expect(dedupSighting([first], second(), undefined, (p) => p === second().plate).action).toBe('add');
   });
 });

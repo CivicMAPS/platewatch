@@ -167,6 +167,13 @@ export function votedReadings(plate:string, candidates:readonly string[], votes:
   return { plate:primary, candidates:[primary, ...order.filter((r) => r !== primary)] };
 }
 
+/** One car's frame counts, added up over the captures merged into it (by captured plate). */
+export function totalVotes(tallies:Readonly<Record<string, Readonly<Record<string, number>>>>):Record<string, number> {
+  const total:Record<string, number> = {};
+  for (const votes of Object.values(tallies)) for (const [r, n] of Object.entries(votes)) total[r] = (total[r] ?? 0) + n;
+  return total;
+}
+
 /** What the officer kept at review when a capture had other readings (field test item 8). */
 export interface VariantCheck {
   /** Readings offered: the capture's own first, then its variants. */

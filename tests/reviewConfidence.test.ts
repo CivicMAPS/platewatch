@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
 import { listedReading, reviewReadings, vicSeriesFix } from '../src/lib/plate';
-import { votedReadings } from '../src/lib/patrol';
+import { totalVotes, votedReadings } from '../src/lib/patrol';
 import { withOqReadings } from '../src/lib/plate';
 import { DEFAULT_SETTINGS } from '../src/lib/types';
 
@@ -167,4 +167,39 @@ describe('silent Q tail check in the calibration', () => {
       record('ABC123', [{ at: 1, frames: 2, score: 0.3 }]),
     ]).tails).toEqual({ 0: { plates: 1, lowest: 0.01, middle: 0.01, highest: 0.01 }, Q: { plates: 2, lowest: 0.2, middle: 0.4, highest: 0.4 }, D: { plates: 1, lowest: -0.1, middle: -0.1, highest: -0.1 } });
   });
+});
+
+describe('a reading outvoted by the other frames (field test 2/1/2027)', () => {
+  const read = (votes: Record<string, number> | undefined, extra: object = {}) =>
+    readConfidence({ plate: 'ABC123', raw: 'ABC123', state: 'VIC', variants: Object.keys(votes ?? { ABC128: 1 }).filter((v) => v !== 'ABC123'), votes, ...extra });
+
+  it('no longer holds a plate at least 5 frames were read for and at least 80% agree on', () => {
+    const strong: Record<string, number>[] = [{ ABC123: 8, ABC128: 1 }, { ABC123: 4, ABC128: 1 }, { ABC123: 16, ABC128: 2, A8C123: 2 }];
+    for (const votes of strong) {
+      expect(read(votes)).toEqual({ score: 100, reasons: [] });
+      expect(clearsThreshold(read(votes), 90)).toBe(true);
+    }
+  });
+  it('still holds too few frames, a weaker majority, or a plate most frames did not read', () => {
+    const weak: Record<string, number>[] = [{ ABC123: 3, ABC128: 1 }, { ABC123: 5, ABC128: 2 }, { ABC123: 9, ABC128: 4, ABC12B: 4 }, { ABC123: 1, ABC128: 9 }, { ABC128: 9 }];
+    for (const votes of weak) {
+      expect(read(votes).reasons, JSON.stringify(votes)).toContain('variants');
+      expect(clearsThreshold(read(votes), 70)).toBe(false);
+    }
+  });
+  it('still holds a reading no frame count covers', () => {
+    const c = read({ ABC123: 20 }, { variants: ['1ABC123'] });
+    expect(c.reasons).toEqual(['variants']);
+    expect(read(undefined).reasons).toEqual(['variants']);
+  });
+  it('leaves every other check in place, however many frames agree', () => {
+    expect(clearsThreshold(readConfidence({ plate: '1QV6HR', raw: '1QV6HR', variants: ['1OV6HR'], votes: { '1QV6HR': 30, '1OV6HR': 1 } }), 90)).toBe(false);
+    expect(clearsThreshold(readConfidence({ plate: '11AB2CD', raw: '11AB2CD', variants: ['1AB2CD'], votes: { '11AB2CD': 30, '1AB2CD': 1 } }), 90)).toBe(false);
+    expect(clearsThreshold(readConfidence({ plate: '7NW7LM', raw: '7NW7LM', state: 'VIC', variants: ['1NW7LM'], votes: { '7NW7LM': 30, '1NW7LM': 1 } }), 90)).toBe(false);
+  });
+});
+
+it('adds up the frame counts of captures merged as one car', () => {
+  expect(totalVotes({ ABC123: { ABC123: 6, ABC128: 1 }, ABC128: { ABC128: 2 } })).toEqual({ ABC123: 6, ABC128: 3 });
+  expect(totalVotes({})).toEqual({});
 });

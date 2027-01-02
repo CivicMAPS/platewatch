@@ -93,6 +93,8 @@ final class ReadVotes {
     }
 
     private final List<Car> cars = new ArrayList<>();
+    /** Captured cars forgotten before their last counts were reported. */
+    private final List<Car> left = new ArrayList<>();
 
     /** Count one frame's reading. Returns the car it belongs to. */
     Car add(String reading,long now,long windowMs) { return add(reading,now,windowMs,now); }
@@ -121,10 +123,35 @@ final class ReadVotes {
 
     /** Forget cars not read for `windowMs`. */
     void prune(long now,long windowMs) {
-        for (Iterator<Car> it = cars.iterator(); it.hasNext();) if (now-it.next().last>windowMs) it.remove();
+        for (Iterator<Car> it = cars.iterator(); it.hasNext();) {
+            Car car = it.next();
+            if (now-car.last<=windowMs) continue;
+            it.remove();
+            if (owed(car)) left.add(car);
+        }
     }
 
-    void clear() { cars.clear(); }
+    /**
+     * Field test 2/1/2027: a car that left view between two reports never had its last frames
+     * counted. Cars forgotten since the last call that are still owed a report, each once.
+     */
+    List<Car> departed() {
+        List<Car> out = new ArrayList<>(left);
+        left.clear();
+        return out;
+    }
+
+    /** The patrol (or Multi) is ending: every car still owed a report, each once. */
+    List<Car> settle() {
+        List<Car> out = departed();
+        for (Car car:cars) if (owed(car)) { out.add(car); car.reported = car.counts.toString(); }
+        return out;
+    }
+
+    /** Captured, with counts that changed since they were last reported. */
+    private static boolean owed(Car car) { return car.captured!=null && !car.counts.toString().equals(car.reported); }
+
+    void clear() { cars.clear(); left.clear(); }
 
     int size() { return cars.size(); }
 

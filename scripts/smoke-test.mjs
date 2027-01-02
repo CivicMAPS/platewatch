@@ -3575,6 +3575,11 @@ async function main() {
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };
     }), { timeout: 20000, polling: 500 });
+    // Field test 2/1/2027: one odd frame out of ten no longer sends a plate to review.
+    await p2.evaluate(() => {
+      window.__patrol.emit('variant', { plate: 'LKT308', variant: 'LKT306' });
+      window.__patrol.emit('votes', { plate: 'LKT308', leader: 'LKT308', frames: 10, votes: { LKT308: 9, LKT306: 1 } });
+    });
     // The control: the same shutter capture, with both fixes within the limits, is still accepted.
     await sleep(2000);
     await sight('LKT308', 8, true);

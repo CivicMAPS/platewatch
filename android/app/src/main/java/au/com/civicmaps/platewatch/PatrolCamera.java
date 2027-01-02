@@ -574,7 +574,10 @@ public class PatrolCamera extends Plugin {
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
-        panel=null;lastSeen.clear();emitted.clear();recent.clear();hotPlates.reset();variantsReported.clear();pendingVariants.clear();votes.clear();shutterRequested=false;
+        panel=null;lastSeen.clear();emitted.clear();recent.clear();hotPlates.reset();variantsReported.clear();pendingVariants.clear();
+        // Before "finished": the review that follows decides on these counts.
+        for(ReadVotes.Car car:votes.settle()) sendVotes(car);
+        votes.clear();shutterRequested=false;
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
@@ -755,7 +758,7 @@ public class PatrolCamera extends Plugin {
         row.addView(shutter,sp);
 
         modeButton = button("","Capture mode. Tap to switch between Multi and Single.");
-        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); hotPlates.reset(); variantsReported.clear(); votes.clear(); badges.reset(); showStatus(); });
+        modeButton.setOnClickListener(v -> { multi = !multi; for (ReadVotes.Car car:votes.settle()) sendVotes(car); emitted.clear(); lastSeen.clear(); recent.clear(); hotPlates.reset(); variantsReported.clear(); votes.clear(); badges.reset(); showStatus(); });
         row.addView(modeButton,new LinearLayout.LayoutParams(0,-2,1f));
         controls.addView(row,new LinearLayout.LayoutParams(-1,-2));
         panel.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -1006,7 +1009,10 @@ public class PatrolCamera extends Plugin {
 
     /** Phase 02b: a captured car's reading counts to the web layer ("votes" event), when due. */
     private void reportVotes(ReadVotes.Car car,long now) {
-        if (!votes.reportDue(car,now,VOTE_REPORT_GAP_MS)) return;
+        if (votes.reportDue(car,now,VOTE_REPORT_GAP_MS)) sendVotes(car);
+    }
+
+    private void sendVotes(ReadVotes.Car car) {
         JSObject event = new JSObject();
         event.put("plate",car.captured);
         event.put("leader",car.leader());
@@ -1180,6 +1186,7 @@ public class PatrolCamera extends Plugin {
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
                 ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
+                for (ReadVotes.Car gone:votes.departed()) sendVotes(gone);
                 if (diagnostics) measureTails(frame,rotation,line,read,plate,car);
                 // No state read on the plate: it may be a WA 1ABC123, so the officer sees that reading too.
                 if (edgeRead!=null && !edgeRead.equals(plate) && regState.isEmpty()) car.asRead.add(edgeRead);

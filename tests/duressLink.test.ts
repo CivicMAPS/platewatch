@@ -9,11 +9,11 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
 import { tx, type Db } from '../server/db';
-import { duressLink, setLinkKey } from '../server/duressLink';
+import { duressLink, duressLinkCli, setLinkKey } from '../server/duressLink';
 import { createFront } from '../server/front';
 import { attachPrincipal } from '../server/principal';
 import { lockOfficerCode1, type SafetyConfig } from '../server/safety';
-import { openContext } from '../server/tenancy';
+import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { handsetFetch, newHandset } from './handset';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -95,6 +95,50 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
     expect((await post({}, KEY, 'nowhere')).status).toBe(404);
     await setLinkKey(dbs[1]!, null);
     expect((await post({}, OTHER_KEY, 'local-laws')).status).toBe(401);
+  });
+
+  /** Live 2/1/2027: no branch is registered before the data move (D26), and the command found nothing. */
+  describe('the duress-link command', () => {
+    const run = async (args: string, control: string, source?: string) => {
+      const said: string[] = [];
+      const code = await duressLinkCli(args.split(' '), { DATABASE_URL: URL_!, PLATEWATCH_CONTROL_SCHEMA: control }, (s) => said.push(s), source);
+      return { code, said: said.map((s) => JSON.parse(s)) };
+    };
+    const inControl = async (f: (control: string, ctl: Db) => Promise<void>) => {
+      const control = `platewatch_link_ctl_${randomBytes(5).toString('hex')}`;
+      const ctl = await openControl({ url: URL_! }, control);
+      try { await f(control, ctl); } finally {
+        await ctl.end();
+        await admin.query(`drop schema if exists "${control}" cascade`);
+        await setLinkKey(dbs[0]!, sha(KEY));
+        await setLinkKey(dbs[1]!, sha(OTHER_KEY));
+      }
+    };
+
+    it('turns the link on and off while the data has not moved, for that council and branch only', () => inControl(async (control, ctl) => {
+      const next = 'n'.repeat(43);
+      expect(await run(`--council com --branch parking --key-sha256 ${sha(next)}`, control, schemas[0])).toMatchObject({ code: 0, said: [{ context: 'com/parking', duressLink: 'on' }] });
+      expect((await post({}, next)).status).toBe(200);
+      for (const other of ['--council com --branch local-laws', '--council other --branch parking']) expect(await run(`${other} --off`, control, schemas[0])).toEqual({ code: 1, said: [] });
+      expect((await post({}, next)).status).toBe(200);
+      expect(await run('--council com --branch parking --off', control, schemas[0])).toMatchObject({ code: 0, said: [{ duressLink: 'off' }] });
+      expect((await post({}, next)).status).toBe(401);
+      // It only looks: nothing is registered, and an empty database is not taken for an unmoved one.
+      expect(await run('--council com --branch parking', control, `${schemas[0]}_none`)).toEqual({ code: 1, said: [] });
+      expect(await listContexts(ctl)).toEqual([]);
+    }));
+
+    it('links a registered branch, and then no longer takes the old place', () => inControl(async (control, ctl) => {
+      const { schema } = await insertContext(ctl, control, { council: { code: 'com', name: 'Test', timeZone: 'Australia/Melbourne' }, branch: { key: 'local-laws', name: 'Local laws' }, contextId: randomUUID() });
+      try {
+        expect(await run(`--council com --branch local-laws --key-sha256 ${sha('m')}`, control, schemas[0])).toMatchObject({ code: 0, said: [{ context: 'com/local-laws', duressLink: 'on' }] });
+        expect((await admin.query(`select key_sha256 from "${schema}".duress_link`)).rows).toEqual([{ key_sha256: sha('m') }]);
+        expect(await run('--council com --branch parking --off', control, schemas[0])).toEqual({ code: 1, said: [] });
+        expect((await post({})).status).toBe(200);
+      } finally {
+        await admin.query(`drop schema if exists "${schema}" cascade`);
+      }
+    }));
   });
 
   it('raises the Code 1 once, for dispatch, however often it is sent', async () => {

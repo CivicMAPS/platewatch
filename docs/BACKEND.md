@@ -173,6 +173,8 @@ A client licensed for both has one Code 1 in both apps. `server/duressLink.ts`.
 - **Off until a branch has a key.** The Duress Alarm server makes the key and shows only its SHA-256.
   CivicMAPS then runs `node dist-server/server.mjs duress-link --council <code> --branch <key>
   --key-sha256 <hex>` (`--off` ends it; no option says whether it is on). No restart is needed.
+  Before the data move (D26) `list-contexts` is empty; the command then takes the server's own council
+  and branch (`PLATEWATCH_COUNCIL`, `PLATEWATCH_DEFAULT_BRANCH`).
 - **The Duress Alarm server does all the talking:** every 2 seconds, and at once on a change, it sends
   its active and ended alarms and reads the open Code 1s. Sending again changes nothing.
 - An alarm raised there is a Code 1 here with cause `duress_alarm`. The officer's Code 1 that is already

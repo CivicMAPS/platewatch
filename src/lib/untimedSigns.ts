@@ -3,8 +3,8 @@
  * docs/superpowers/specs/2026-12-27-untimed-signs-design.md), shared by the handset and the console.
  */
 import { saysSection, sectionPlaceName, withoutSectionWords } from './kerbSection';
-import { noParkingTimes, redSignOf, validateRestriction } from './restriction';
-import type { UntimedControl } from './types';
+import { noParkingTimes, redSignOf, redSignOfCode, validateRestriction } from './restriction';
+import type { TimedRestriction, UntimedControl } from './types';
 
 export type SignControl = UntimedControl['control'];
 
@@ -66,6 +66,34 @@ export function cleanSign(c: UntimedControl): UntimedControl {
 
 const sameSign = (a: UntimedControl, b: UntimedControl) =>
   a.control === b.control && a.allDay === b.allDay && [...a.days].sort().join() === [...b.days].sort().join() && (a.allDay || (a.startTime === b.startTime && a.endTime === b.endTime));
+
+/**
+ * A restriction row coded as a red sign ("NS", "CW", "NP"; `redSignOfCode`), as the whole-kerb sign it is
+ * (field report 03/01/2027): its days, hours and notes. A No Parking sign takes the road rule's time;
+ * the row's allowance is not the sign's. Undefined for any other code.
+ */
+export function signOfRedRow(r: Pick<TimedRestriction, 'code' | 'days' | 'allDay' | 'startTime' | 'endTime' | 'description'>): UntimedControl | undefined {
+  const sign = redSignOfCode(r.code);
+  return sign ? cleanSign({
+    control: sign.sign, label: LABEL[sign.sign], days: r.days, allDay: r.allDay, startTime: r.startTime, endTime: r.endTime, description: r.description ?? '', extent: 'whole',
+  }) : undefined;
+}
+
+/**
+ * The restriction rows coded as red signs, moved to the kerb's signs before the list is saved: the rows
+ * left are time limits (and PZ), each needing its allowance. A sign the kerb already has on the whole
+ * kerb at the same days and hours is not added twice.
+ */
+export function moveRedSignRows<R extends TimedRestriction>(restrictions: readonly R[], signs: readonly UntimedControl[] | undefined): { restrictions: R[]; untimedControls: UntimedControl[] | undefined } {
+  const out = [...(signs ?? [])];
+  const kept: R[] = [];
+  for (const r of restrictions) {
+    const sign = signOfRedRow(r);
+    if (!sign) { kept.push(r); continue; }
+    if (!out.some((c) => c.extent === 'whole' && !c.section && sameSign(c, sign))) out.push(sign);
+  }
+  return { restrictions: kept, untimedControls: out.length || signs ? out : undefined };
+}
 
 /**
  * A file does not say how much of the kerb a sign covers. The same sign already on the kerb keeps

@@ -1,4 +1,4 @@
-import { cleanSign, hasSignMinutes, newSign, OTHER_SIGNS, signEffect, signProblems, withControl } from '../../lib/untimedSigns';
+import { cleanSign, hasSignMinutes, moveRedSignRows, newSign, OTHER_SIGNS, signEffect, signOfRedRow, signProblems, withControl } from '../../lib/untimedSigns';
 import { RED_SIGNS, redSignOf } from '../../lib/restriction';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import type { KerbSection, UntimedControl } from '../../lib/types';
@@ -12,7 +12,7 @@ import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/segmentText';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy, withPrunedPaidBy } from '../../lib/payment';
-import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, isPermitZoneCode, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
+import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, isPermitZoneCode, minutesFromCode, redSignOfCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -214,7 +214,9 @@ export function listFormView(params: Record<string, string>, app: App): View {
         if (errs.length) e[`s-${i}`] = errs.join(' ');
       });
       l.restrictions.forEach((r) => {
-        const errs = validateRestriction(r);
+        // A red sign typed as a row (NS, CW, NP) has no allowance: it is checked as the sign it is saved as.
+        const sign = signOfRedRow(r);
+        const errs = sign ? signProblems(sign) : validateRestriction(r);
         if (errs.length) e[`r-${r.id}`] = errs.join(' ');
       });
     }
@@ -319,6 +321,12 @@ export function listFormView(params: Record<string, string>, app: App): View {
       document.querySelector('.field-invalid, [data-error]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
+    // Field report 03/01/2027: rows coded NS, CW or NP are saved as the kerb's signs, not time limits.
+    if (cleaned.type === 'timed' && !cleaned.noTimedRestrictions) {
+      const moved = moveRedSignRows(cleaned.restrictions, cleaned.untimedControls);
+      cleaned.restrictions = moved.restrictions;
+      if (moved.untimedControls) cleaned.untimedControls = moved.untimedControls;
+    }
     saving = true;
     app.update();
     try {
@@ -376,14 +384,14 @@ export function listFormView(params: Record<string, string>, app: App): View {
       set(() => {
         l.restrictions = l.restrictions.map((x) => (x.id === r.id ? { ...x, ...patch } : x));
       });
+    const redSign = redSignOfCode(r.code);
+    // Every row can be removed, the first too (field report 03/01/2027): a kerb with signs only, such as No Stopping.
     return html`<div class="rounded-md border ${errors[`r-${r.id}`] ? 'border-2 border-alert-strong' : 'border-neutral-300'} bg-neutral-50 p-3">
       <div class="mb-3 flex items-center justify-between">
         <p class="text-sm font-bold text-neutral-800">Restriction ${idx + 1}</p>
-        ${l.restrictions.length > 1
-          ? html`<button type="button" class="btn-ghost min-h-11 px-2 py-1 text-sm" @click=${() => set(() => (l.restrictions = l.restrictions.filter((x) => x.id !== r.id)))}>
-              ${icon('trash', 'h-4 w-4')} Remove
-            </button>`
-          : nothing}
+        <button type="button" class="btn-ghost min-h-11 px-2 py-1 text-sm" data-testid="restriction-remove" @click=${() => set(() => (l.restrictions = l.restrictions.filter((x) => x.id !== r.id)))}>
+          ${icon('trash', 'h-4 w-4')} Remove
+        </button>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
@@ -392,11 +400,17 @@ export function listFormView(params: Record<string, string>, app: App): View {
             @input=${(e: Event) => {
               const code = (e.target as HTMLInputElement).value.toUpperCase();
               // A PZ row is a permit zone, not a time limit (field report 22/12/2026): no allowance to type.
-              const mins = isPermitZoneCode(code) ? 1440 : minutesFromCode(code);
+              // A red sign (NS, CW, NP) has none either (field report 03/01/2027).
+              const mins = redSignOfCode(code) ? null : isPermitZoneCode(code) ? 1440 : minutesFromCode(code);
               update(mins ? { code, limitMinutes: mins } : { code });
             }} />
         </div>
-        ${isPermitZoneCode(r.code)
+        ${redSign
+          ? html`<div>
+              <p class="field-label">Allowance</p>
+              <p class="min-h-12 text-sm text-neutral-800" data-testid="allowance-red-sign">${redSign.label} · no time allowance. Saved under Signs without a time limit.</p>
+            </div>`
+          : isPermitZoneCode(r.code)
           ? html`<div>
               <p class="field-label">Allowance</p>
               <p class="min-h-12 text-sm text-neutral-800" data-testid="allowance-permit-zone">Permit zone · no timer. A vehicle with no permit for the area is checked for 728.</p>
@@ -442,7 +456,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
             </div>
           </div>`}
       <div class="mt-3 grid grid-cols-2 gap-3">
-        <div>
+        ${redSign ? nothing : html`<div>
           <label class="field-label" for="grace-${r.id}">Grace (min)</label>
           <input id="grace-${r.id}" class="field" type="number" inputmode="numeric" min="0" max="120" .value=${String(r.graceMinutes)}
             @input=${(e: Event) => update({ graceMinutes: Math.round(Number((e.target as HTMLInputElement).value)) })} />
@@ -453,15 +467,15 @@ export function listFormView(params: Record<string, string>, app: App): View {
             @change=${(e: Event) => update({ spaceType: (e.target as HTMLSelectElement).value as SpaceType })}>
             ${(Object.keys(SPACE_TYPE_LABEL) as SpaceType[]).map((k) => html`<option value=${k} ?selected=${spaceTypeOf(r) === k}>${SPACE_TYPE_LABEL[k]}</option>`)}
           </select>
-        </div>
+        </div>`}
         <div>
           <label class="field-label" for="desc-${r.id}">Notes</label>
           <input id="desc-${r.id}" class="field" .value=${r.description} placeholder="e.g. Permit zone 12 excepted" maxlength="120"
             @input=${(e: Event) => update({ description: (e.target as HTMLInputElement).value })} />
         </div>
       </div>
-      ${paidWith(l, r, update)}
-      <p class="mt-2 text-xs text-neutral-600">${describeRestriction(r)}${r.graceMinutes ? ` · +${r.graceMinutes}m grace` : ''}${paidByLabel(r.paidBy) ? ` · paid with ${paidByLabel(r.paidBy)}` : ''}</p>
+      ${redSign ? nothing : paidWith(l, r, update)}
+      <p class="mt-2 text-xs text-neutral-600">${describeRestriction(r)}${!redSign && r.graceMinutes ? ` · +${r.graceMinutes}m grace` : ''}${paidByLabel(r.paidBy) ? ` · paid with ${paidByLabel(r.paidBy)}` : ''}</p>
       ${err(`r-${r.id}`)}
     </div>`;
   };

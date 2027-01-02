@@ -8,7 +8,7 @@ import {
   type KerbDraft, type RestrictionDraft, type SignDraft,
 } from '../../../../src/lib/kerbForm';
 import { blankRestriction, type ReadFields, type SignDifference, type SignForForm } from '../../../../src/lib/signForm';
-import { redSignOf, RED_SIGNS } from '../../../../src/lib/restriction';
+import { redSignOf, redSignOfCode, RED_SIGNS } from '../../../../src/lib/restriction';
 import { SectionPanel } from './SectionPanel';
 import { SignStatus } from './SignStatus';
 import { hasSignMinutes, OTHER_SIGNS, signEffect } from '../../../../src/lib/untimedSigns';
@@ -133,7 +133,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
     return (
       <div key={r.id} className={`grid grid-cols-2 items-start gap-2 border-t border-civic-neutral-100 py-2 xl:grid-cols-[3.75rem_4.5rem_17rem_9.75rem_3.25rem_minmax(6.5rem,1fr)_auto] ${e ? 'rounded bg-status-emergency/5' : ''}`} data-testid="kerb-restriction" data-row={r.id}>
         <input className={`${input} font-mono font-bold uppercase ${gold(r, 'code')}`} {...mark(r, 'code')} aria-label="Sign code" data-testid="kerb-r-code" placeholder="2P" value={r.code} onChange={(x) => setRow(r.id, { code: x.target.value })} />
-        <input className={`${input} ${gold(r, 'limit')}`} {...mark(r, 'limit')} aria-label="Allowance (minutes)" data-testid="kerb-r-limit" inputMode="numeric" placeholder={limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />
+        <input className={`${input} ${gold(r, 'limit')}`} {...mark(r, 'limit')} aria-label="Allowance (minutes)" data-testid="kerb-r-limit" inputMode="numeric" placeholder={redSignOfCode(r.code) ? 'no time' : limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />
         <div className={`col-span-2 flex gap-0.5 xl:col-span-1 ${goldDays(r)}`} {...mark(r, 'days')} role="group" aria-label="Days">
           {DAYS.map(([n, l, full]) => {
             const on = r.days.includes(n);

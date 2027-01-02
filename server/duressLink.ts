@@ -31,10 +31,13 @@ type Item = Record<string, unknown>;
 const list = (v: unknown): Item[] => (Array.isArray(v) ? v.slice(0, MOST).map((x) => (x ?? {}) as Item) : []);
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 50).map((x) => str(x, 64)).filter(Boolean) : []);
 
-/** Turns the link of a branch on with the SHA-256 of its key, or off with null. */
-export async function setLinkKey(db: Pick<Db, 'query'>, keySha256: string | null): Promise<void> {
-  if (!keySha256) await db.query('delete from duress_link');
-  else await db.query('insert into duress_link (key_sha256) values ($1) on conflict (id) do update set key_sha256 = excluded.key_sha256, set_at = now()', [keySha256]);
+/** Turns the link of a branch on with the SHA-256 of its key, or off with null. Whether that changed anything. */
+export async function setLinkKey(db: Pick<Db, 'query'>, keySha256: string | null): Promise<boolean> {
+  const done = keySha256
+    ? await db.query(`insert into duress_link (key_sha256) values ($1) on conflict (id) do update set key_sha256 = excluded.key_sha256, set_at = now()
+        where duress_link.key_sha256 <> excluded.key_sha256`, [keySha256])
+    : await db.query('delete from duress_link');
+  return !!done.rowCount;
 }
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -263,10 +266,11 @@ export async function duressLinkCli(argv: readonly string[], env: NodeJS.Process
     const db = context ? (await openContext(conn, context.schema, { max: 1 })).db : createPool(conn.url, { ca: conn.ca, searchPath: source, max: 1 });
     try {
       const held = (key || off) && await tx(db, async (q) => {
-        await q.query('select 1 from duress_link for update');
+        const locked = (await q.query('select 1 from duress_link for update')).rowCount;
+        // With no link there is no lock either: one made after this look was never checked, so it stays.
+        if (off && !locked) return false;
         if (off && !now && await alarmOpen(q)) return true;
-        await setLinkKey(q, key ?? null);
-        await noteLink(q, 'CivicMAPS', off ? 'duress_link_removed' : 'duress_link_made');
+        if (await setLinkKey(q, key ?? null)) await noteLink(q, 'CivicMAPS', off ? 'duress_link_removed' : 'duress_link_made');
         return false;
       });
       if (held) {

@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
 import { tx, type Db } from '../server/db';
 import { duressLink, duressLinkCli, setLinkKey } from '../server/duressLink';
@@ -264,6 +264,50 @@ describe.runIf(!!URL_)('Duress Alarm link (PostgreSQL)', () => {
       expect(await run('--council com --branch parking --off --now', control, schemas[0])).toMatchObject({ code: 0, said: [{ duressLink: 'off' }] });
       expect((await row(id)).status).toBe('active');
       expect((await run('--council com --branch parking --now', control, schemas[0])).code).toBe(2);
+    }));
+
+    it('--off on a branch that is not linked leaves a link made at that moment', () => inControl(async (control) => {
+      for (const now of ['', ' --now']) {
+        await setLinkKey(dbs[0]!, null);
+        const setup = new pg.Client({ connectionString: URL_! });
+        await setup.connect();
+        try {
+          // This lock lets the command look for a link, and stops it where it would delete one.
+          await setup.query('begin');
+          await setup.query(`lock table "${schemas[0]}".duress_link in share mode`);
+          const pid = (await setup.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+          let done = false;
+          const off = run(`--council com --branch parking --off${now}`, control, schemas[0]).finally(() => { done = true; });
+          await vi.waitFor(async () => {
+            const waits = (await admin.query('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rowCount;
+            expect(done || waits).toBeTruthy();
+          }, { timeout: 10_000 });
+          await setup.query(`insert into "${schemas[0]}".duress_link (key_sha256) values ($1)`, [sha(KEY)]);
+          await setup.query('commit');
+          expect((await off).code).toBe(0);
+        } finally {
+          await setup.end();
+        }
+        // The new link works, and an alarm joined over it can still end.
+        const a = alarm();
+        const id = (await sync({ alarms: [a] })).linked[0].alert;
+        await sync({ ended: [{ ...a, alerts: [id], status: 'cleared' }] });
+        expect((await row(id)).status).toBe('cleared');
+      }
+    }));
+
+    it('records a link made or removed once, however often the command is repeated', () => inControl(async (control) => {
+      const events = async () => (await dbs[0]!.query<{ action: string }>("select action from audit_log where entity = 'duress_link' order by id")).rows.map((r) => r.action);
+      const twice = async (args: string) => [await run(`--council com --branch parking ${args}`, control, schemas[0]), await run(`--council com --branch parking ${args}`, control, schemas[0])];
+      await setLinkKey(dbs[0]!, null);
+      const before = (await events()).length;
+      const [made, again] = await twice(`--key-sha256 ${sha(KEY)}`);
+      expect(again).toEqual(made);
+      await run(`--council com --branch parking --key-sha256 ${sha('r')}`, control, schemas[0]);
+      const [removed, still] = await twice('--off');
+      expect(still).toEqual(removed);
+      expect(removed).toMatchObject({ code: 0, said: [{ duressLink: 'off' }] });
+      expect((await events()).slice(before)).toEqual(['duress_link_made', 'duress_link_made', 'duress_link_removed']);
     }));
 
     it('links a registered branch, and then no longer takes the old place', () => inControl(async (control, ctl) => {

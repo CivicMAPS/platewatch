@@ -222,6 +222,18 @@ export function rowLimit(r: Pick<RestrictionDraft, 'code' | 'limit'>): number | 
   return minutesFromCode(r.code);
 }
 
+/**
+ * A row coded NS, CW or NP as the whole-kerb sign it is published as (field report 03/01/2027). On a
+ * No Parking row the minutes typed are the time on the sign, checked as typed (1 to 60); blank is the
+ * road rule's 2 minutes. Undefined for a time limit row.
+ */
+export function redSignOfDraft(r: RestrictionDraft): UntimedControl | undefined {
+  const sign = signOfRedRow(restrictionOf(r, undefined, undefined));
+  if (sign?.control !== 'no_parking') return sign;
+  const { signMinutes: _m, ...rest } = sign;
+  return r.limit.trim() ? { ...rest, signMinutes: Number(r.limit.trim()) } : rest;
+}
+
 function restrictionOf(r: RestrictionDraft, kept: TimedRestriction | undefined, payment: PaymentAreas | undefined): TimedRestriction {
   // Which EasyPark areas or PayStay zones pay this sign is not on the form: kept, but only those the
   // list's payment still has (as the handset list form does), or payments to new numbers go unseen.
@@ -322,7 +334,7 @@ export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<s
   if (!d.noTimedRestrictions) {
     for (const r of d.restrictions) {
       // A red sign typed as a row (NS, CW, NP) has no allowance: it is checked as the sign it is saved as (field report 03/01/2027).
-      const sign = signOfRedRow(restrictionOf(r, undefined, undefined));
+      const sign = redSignOfDraft(r);
       if (sign) {
         const errs = signProblems(sign);
         if (errs.length) e[`r-${r.id}`] = errs.join(' ');

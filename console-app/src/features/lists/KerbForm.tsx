@@ -4,7 +4,7 @@ import { Button, inputClass } from '../../components/form';
 import { MapLink } from '../../components/ui';
 import { api } from '../../lib/api';
 import {
-  KERB_SIDES, SPACE_TYPES, emptyRestriction, emptySign, kerbName, kerbProblems, rowLimit,
+  KERB_SIDES, SPACE_TYPES, emptyRestriction, emptySign, kerbName, kerbProblems, redSignOfDraft, rowLimit,
   type KerbDraft, type RestrictionDraft, type SignDraft,
 } from '../../../../src/lib/kerbForm';
 import { blankRestriction, type ReadFields, type SignDifference, type SignForForm } from '../../../../src/lib/signForm';
@@ -130,10 +130,20 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
   const row = (r: RestrictionDraft) => {
     const limit = rowLimit(r);
     const e = shown[`r-${r.id}`];
+    // NS, CW and NP are signs without a time limit (field report 03/01/2027): published as whole-kerb signs.
+    const red = redSignOfCode(r.code);
+    const redSign = red ? redSignOfDraft(r) : undefined;
     return (
       <div key={r.id} className={`grid grid-cols-2 items-start gap-2 border-t border-civic-neutral-100 py-2 xl:grid-cols-[3.75rem_4.5rem_17rem_9.75rem_3.25rem_minmax(6.5rem,1fr)_auto] ${e ? 'rounded bg-status-emergency/5' : ''}`} data-testid="kerb-restriction" data-row={r.id}>
-        <input className={`${input} font-mono font-bold uppercase ${gold(r, 'code')}`} {...mark(r, 'code')} aria-label="Sign code" data-testid="kerb-r-code" placeholder="2P" value={r.code} onChange={(x) => setRow(r.id, { code: x.target.value })} />
-        <input className={`${input} ${gold(r, 'limit')}`} {...mark(r, 'limit')} aria-label="Allowance (minutes)" data-testid="kerb-r-limit" inputMode="numeric" placeholder={redSignOfCode(r.code) ? 'no time' : limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />
+        <input className={`${input} font-mono font-bold uppercase ${gold(r, 'code')}`} {...mark(r, 'code')} aria-label="Sign code" data-testid="kerb-r-code" placeholder="2P" value={r.code} onChange={(x) => {
+          const code = x.target.value;
+          // The allowance left from the code before is not the time on a No Parking sign (PR #215 review).
+          setRow(r.id, redSignOfCode(code) && !red ? { code, limit: '' } : { code });
+        }} />
+        {red && red.sign !== 'no_parking'
+          ? <span className="py-1.5 text-sm text-civic-neutral-500" data-testid="kerb-r-limit-none">No time</span>
+          : <input className={`${input} ${gold(r, 'limit')}`} {...mark(r, 'limit')} aria-label={red ? 'Time on sign (minutes)' : 'Allowance (minutes)'} data-testid="kerb-r-limit" inputMode="numeric"
+            placeholder={red ? '2 min' : limit !== null && !Number.isNaN(limit) && !r.limit ? `${limit} min` : 'min'} value={r.limit} onChange={(x) => setRow(r.id, { limit: x.target.value })} />}
         <div className={`col-span-2 flex gap-0.5 xl:col-span-1 ${goldDays(r)}`} {...mark(r, 'days')} role="group" aria-label="Days">
           {DAYS.map(([n, l, full]) => {
             const on = r.days.includes(n);
@@ -153,12 +163,13 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
             </>
           )}
         </div>
-        <input className={input} aria-label="Grace (minutes)" data-testid="kerb-r-grace" inputMode="numeric" placeholder="0" value={r.grace} onChange={(x) => setRow(r.id, { grace: x.target.value })} />
-        <select className={`${input} ${gold(r, 'spaceType')}`} {...mark(r, 'spaceType')} aria-label="Space type" data-testid="kerb-r-space" value={r.spaceType} onChange={(x) => setRow(r.id, { spaceType: x.target.value as SpaceType })}>
+        {red ? <span /> : <input className={input} aria-label="Grace (minutes)" data-testid="kerb-r-grace" inputMode="numeric" placeholder="0" value={r.grace} onChange={(x) => setRow(r.id, { grace: x.target.value })} />}
+        {red ? <span /> : <select className={`${input} ${gold(r, 'spaceType')}`} {...mark(r, 'spaceType')} aria-label="Space type" data-testid="kerb-r-space" value={r.spaceType} onChange={(x) => setRow(r.id, { spaceType: x.target.value as SpaceType })}>
           {Object.entries(SPACE_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
+        </select>}
         <Button aria-label="Remove restriction" data-testid="kerb-r-remove" onClick={() => set({ restrictions: d.restrictions.filter((x) => x.id !== r.id) })}>✕</Button>
         <input className={`${input} col-span-2 xl:col-span-7 ${gold(r, 'description')}`} {...mark(r, 'description')} aria-label="Notes" data-testid="kerb-r-notes" placeholder="Notes (optional)" value={r.description} onChange={(x) => setRow(r.id, { description: x.target.value })} />
+        {redSign ? <span className="col-span-2 text-xs text-civic-neutral-600 xl:col-span-7" data-testid="kerb-r-red-sign">{red!.label}: published as a sign on the whole kerb. {signEffect(redSign)}.</span> : null}
         {fromPhoto(r, 'xl:col-span-7')}
         {e ? <span className="col-span-2 text-xs text-status-emergency xl:col-span-7" data-testid="kerb-r-error">{e}</span> : null}
       </div>

@@ -69,20 +69,30 @@ const sameSign = (a: UntimedControl, b: UntimedControl) =>
 
 /**
  * A restriction row coded as a red sign ("NS", "CW", "NP"; `redSignOfCode`), as the whole-kerb sign it is
- * (field report 03/01/2027): its days, hours and notes. A No Parking sign takes the road rule's time;
- * the row's allowance is not the sign's. Undefined for any other code.
+ * (field report 03/01/2027): its days, hours and notes. On a No Parking row the minutes entered are the
+ * time on the sign; none entered (the form clears them when the code becomes NP) is the road rule's
+ * 2 minutes. Clearway and No Stopping have no time. Undefined for any other code.
  */
-export function signOfRedRow(r: Pick<TimedRestriction, 'code' | 'days' | 'allDay' | 'startTime' | 'endTime' | 'description'>): UntimedControl | undefined {
+export function signOfRedRow(r: Pick<TimedRestriction, 'code' | 'limitMinutes' | 'days' | 'allDay' | 'startTime' | 'endTime' | 'description'>): UntimedControl | undefined {
   const sign = redSignOfCode(r.code);
   return sign ? cleanSign({
     control: sign.sign, label: LABEL[sign.sign], days: r.days, allDay: r.allDay, startTime: r.startTime, endTime: r.endTime, description: r.description ?? '', extent: 'whole',
+    ...(sign.sign === 'no_parking' && Number.isFinite(r.limitMinutes) ? { signMinutes: r.limitMinutes } : {}),
   }) : undefined;
 }
+
+/** Both notes, once each: a sign entered twice keeps what the officer wrote on either. */
+const bothNotes = (a: string, b: string) => {
+  const x = a.trim();
+  const y = b.trim();
+  return !x ? y : !y || x === y ? x : `${x} · ${y}`;
+};
 
 /**
  * The restriction rows coded as red signs, moved to the kerb's signs before the list is saved: the rows
  * left are time limits (and PZ), each needing its allowance. A sign the kerb already has on the whole
- * kerb at the same days and hours is not added twice.
+ * kerb at the same days and hours (and, for No Parking, no other time on the sign) is not added twice;
+ * it takes the row's notes and time where it has none of its own (PR #215 review).
  */
 export function moveRedSignRows<R extends TimedRestriction>(restrictions: readonly R[], signs: readonly UntimedControl[] | undefined): { restrictions: R[]; untimedControls: UntimedControl[] | undefined } {
   const out = [...(signs ?? [])];
@@ -90,7 +100,11 @@ export function moveRedSignRows<R extends TimedRestriction>(restrictions: readon
   for (const r of restrictions) {
     const sign = signOfRedRow(r);
     if (!sign) { kept.push(r); continue; }
-    if (!out.some((c) => c.extent === 'whole' && !c.section && sameSign(c, sign))) out.push(sign);
+    const i = out.findIndex((c) => c.extent === 'whole' && !c.section && sameSign(c, sign)
+      && (c.signMinutes === undefined || sign.signMinutes === undefined || c.signMinutes === sign.signMinutes));
+    if (i < 0) { out.push(sign); continue; }
+    const was = out[i]!;
+    out[i] = { ...was, description: bothNotes(was.description ?? '', sign.description), ...(was.signMinutes === undefined && sign.signMinutes !== undefined ? { signMinutes: sign.signMinutes } : {}) };
   }
   return { restrictions: kept, untimedControls: out.length || signs ? out : undefined };
 }

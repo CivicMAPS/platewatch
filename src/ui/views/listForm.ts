@@ -401,14 +401,23 @@ export function listFormView(params: Record<string, string>, app: App): View {
               const code = (e.target as HTMLInputElement).value.toUpperCase();
               // A PZ row is a permit zone, not a time limit (field report 22/12/2026): no allowance to type.
               // A red sign (NS, CW, NP) has none either (field report 03/01/2027).
-              const mins = redSignOfCode(code) ? null : isPermitZoneCode(code) ? 1440 : minutesFromCode(code);
+              // The allowance left from the code before is cleared: it is not the time on a No Parking sign.
+              if (redSignOfCode(code)) return update(redSignOfCode(r.code) ? { code } : { code, limitMinutes: Number.NaN });
+              const mins = isPermitZoneCode(code) ? 1440 : minutesFromCode(code);
               update(mins ? { code, limitMinutes: mins } : { code });
             }} />
         </div>
-        ${redSign
+        ${redSign?.sign === 'no_parking'
+          ? html`<div>
+              <label class="field-label" for="limit-${r.id}">Time on sign (min)</label>
+              <input id="limit-${r.id}" class="field" type="number" inputmode="numeric" min="1" max="60" placeholder="2" data-testid="red-sign-minutes"
+                .value=${Number.isFinite(r.limitMinutes) ? String(r.limitMinutes) : ''}
+                @input=${(e: Event) => { const v = (e.target as HTMLInputElement).value.trim(); update({ limitMinutes: v ? Math.round(Number(v)) : Number.NaN }); }} />
+            </div>`
+          : redSign
           ? html`<div>
               <p class="field-label">Allowance</p>
-              <p class="min-h-12 text-sm text-neutral-800" data-testid="allowance-red-sign">${redSign.label} · no time allowance. Saved under Signs without a time limit.</p>
+              <p class="min-h-12 text-sm text-neutral-800" data-testid="allowance-red-sign">${redSign.label} · no time allowance.</p>
             </div>`
           : isPermitZoneCode(r.code)
           ? html`<div>
@@ -475,6 +484,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
         </div>
       </div>
       ${redSign ? nothing : paidWith(l, r, update)}
+      ${redSign ? html`<p class="mt-2 text-xs text-neutral-800" data-testid="red-sign-effect">Saved under Signs without a time limit, on the whole kerb: ${signEffect(signOfRedRow(r)!)}.</p>` : nothing}
       <p class="mt-2 text-xs text-neutral-600">${describeRestriction(r)}${!redSign && r.graceMinutes ? ` · +${r.graceMinutes}m grace` : ''}${paidByLabel(r.paidBy) ? ` · paid with ${paidByLabel(r.paidBy)}` : ''}</p>
       ${err(`r-${r.id}`)}
     </div>`;
